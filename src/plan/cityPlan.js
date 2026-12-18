@@ -300,6 +300,13 @@ export function generatePlan(seed = SEED) {
       length: Math.hypot(b.x - a.x, b.z - a.z),
       isBridge: c.isBridge,
       hasRailAbove: axis === 'x' && a.z === RAILWAY.z,
+      // ---- road data v2 (RFC 0001 B.6): optional fields, defaults == the legacy grid semantics (see AGENTS.md "道路数据 v2")
+      dir: { x: (b.x - a.x) / Math.hypot(b.x - a.x, b.z - a.z), z: (b.z - a.z) / Math.hypot(b.x - a.x, b.z - a.z) }, // unit a->b
+      kind: 'grid',
+      ya: c.isBridge ? LEVELS.bridgeDeck : LEVELS.road, yb: c.isBridge ? LEVELS.bridgeDeck : LEVELS.road, // surface height at a / b
+      lanesF: spec.lanes / 2, lanesB: spec.lanes / 2, // lanes per direction (F = a->b)
+      median: 0, speed: spec.speed,
+      oneway: 0, structure: c.isBridge ? 'bridge' : 'grade',
     });
     a.roads.push(c.id); b.roads.push(c.id);
   }
