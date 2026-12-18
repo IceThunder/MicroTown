@@ -6,7 +6,9 @@
 //  Pan = drag, zoom = wheel / trackpad pinch / two-finger pinch, hover = name, click = teleport (confirm).
 //    buildCityMap(ctx)  ->  ctx.cityMap = { open, close, toggle }
 // =====================================================================
-import { S, t, cjkFont } from '../core/i18n.js';
+import { S, t, cjkFont, pick } from '../core/i18n.js';
+import { districtAt } from '../plan/districts.js';
+import { buildDistrictHud } from './districtHud.js';
 import { ZONE_COLORS } from './minimap.js';
 import { getPlaces, goToPlace, placeName, teleportToSpot, pushRecent } from './places.js';
 import { ICON_KEYS, ICONS, drawIcon, iconURL } from './uiIcons.js';
@@ -32,6 +34,12 @@ const TXT = {
   you: S('当前位置', 'You are here', '現在地'),
   locate: S('定位到我', 'Locate me', '現在地へ'),
   fit: S('全图', 'Fit', '全体'),
+  districts: S('行政区', 'Districts', '行政区'),
+  tint: S('行政区着色', 'District tint', '地区の色分け'),
+  pop: S('人口', 'Population', '人口'), blocks: S('街区', 'Blocks', '街区'), lms: S('地标', 'Landmarks', 'ランドマーク'), sts: S('车站', 'Stations', '駅'),
+  zonemix: S('分区构成', 'Zone mix', '地区構成'),
+  tpHere: S('传送到点击处', 'Teleport to clicked spot', 'クリック位置へ'),
+  places: S('地点', 'Places', '地点'),
 };
 const ZONE_LABELS = {
   cbd: S('中心商务区', 'CBD', '中心業務'), commercial: S('商业区', 'Commercial', '商業'), resHigh: S('高层住宅', 'Res. High', '高層住宅'),
@@ -48,7 +56,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 export function buildCityMap(ctx) {
   const { plan } = ctx;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const layers = { transit: true, places: true, doors: false, labels: true };
+  const layers = { transit: true, places: true, doors: false, labels: true, districts: true, tint: true };
+  buildDistrictHud(ctx);
 
   // ---- DOM ----
   const root = el('div', 'mt-modal mt-map'); root.hidden = true;
@@ -64,7 +73,8 @@ export function buildCityMap(ctx) {
   const mk = (label, title, fn) => { const b = el('button', 'mt-qbtn', label); b.type = 'button'; b.title = title; b.addEventListener('click', fn); tools.append(b); return b; };
   mk('+', '+', () => zoomAt(W / 2, H / 2, 1.5)); mk('−', '−', () => zoomAt(W / 2, H / 2, 1 / 1.5));
   mk(TXT.fit, TXT.fit, () => { fit(); repaint(true); }); mk(TXT.locate, TXT.locate, () => { const p = playerPos(); if (p) { view.cx = p.x; view.cz = p.z; view.s = Math.max(view.s, 0.5); repaint(true); } });
-  root.append(canvas, top, side, tools, tip, conf);
+  const dcard = el('div', 'mt-glass mt-map-dcard mt-dcard'); dcard.hidden = true;
+  root.append(canvas, top, side, dcard, tools, tip, conf);
   document.body.append(root); // body, not #ui-root: must sit above the player's HUD hints (z 50)
 
   // ---- side panel: layers, in-world icon toggles, legend ----
@@ -75,11 +85,18 @@ export function buildCityMap(ctx) {
     l.append(el('span', null, label)); return l;
   }
   side.append(el('div', 'mt-label', TXT.layers),
+    check(TXT.districts, layers.districts, (v) => { layers.districts = v; if (!v) dcard.hidden = true; repaint(); }),
+    check(TXT.tint, layers.tint, (v) => { layers.tint = v; repaint(); }),
     check(TXT.transit, layers.transit, (v) => { layers.transit = v; repaint(); }),
     check(TXT.places, layers.places, (v) => { layers.places = v; repaint(); }),
     check(TXT.doors, layers.doors, (v) => { layers.doors = v; repaint(); }),
     check(TXT.labels, layers.labels, (v) => { layers.labels = v; repaint(); }));
   const fold = (title, open) => { const d = el('details', 'mt-map-fold'); d.open = open; d.append(el('summary', null, title)); side.append(d); return d; };
+  const distFold = fold(TXT.districts, false);
+  for (const d of plan.districts || []) {
+    const b = el('button', 'mt-map-dbtn'); b.type = 'button'; const i = el('i'); i.style.background = d.color;
+    b.append(i, el('span', null, pick(d.names))); b.addEventListener('click', () => { zoomToDistrict(d); showCard(d); }); distFold.append(b);
+  }
   const worldFold = fold(TXT.worldIcons, true);
   const worldBox = el('div'); worldFold.append(worldBox);
   function buildWorldToggles() {
@@ -157,6 +174,7 @@ export function buildCityMap(ctx) {
   }
 
   // ---- overlays ----
+  let hoverDist = -1, cardDist = -1;
   let hits = [];            // [{sx, sy, r, place|null, label, sub}] of the last paint
   const font = (px, w = 600) => `${w} ${px}px ${cjkFont()}`;
   function paintOverlay() {
@@ -166,6 +184,21 @@ export function buildCityMap(ctx) {
     const inView = (sx, sy) => sx > -margin && sx < W + margin && sy > -margin && sy < H + margin;
     const { all } = getPlaces(ctx);
 
+    // districts: tint + boundaries
+    const dists = plan.districts && layers.districts ? plan.districts : null;
+    if (dists) {
+      for (const d of dists) {
+        const r = d.rect, x0 = X(r.minX), y0 = Y(r.minZ), w = (r.maxX - r.minX) * s, h = (r.maxZ - r.minZ) * s;
+        if (x0 > W || y0 > H || x0 + w < 0 || y0 + h < 0) continue;
+        if (layers.tint) { g.globalAlpha = hoverDist === d.id ? 0.3 : 0.17; g.fillStyle = d.color; g.fillRect(x0, y0, w, h); g.globalAlpha = 1; }
+      }
+      g.lineWidth = 3; g.setLineDash([14, 8]); g.lineJoin = 'miter';
+      for (const d of dists) {
+        const r = d.rect; g.strokeStyle = d.color; g.globalAlpha = cardDist === d.id ? 1 : 0.85;
+        g.strokeRect(X(r.minX) + 0.5, Y(r.minZ) + 0.5, (r.maxX - r.minX) * s - 1, (r.maxZ - r.minZ) * s - 1);
+      }
+      g.setLineDash([]); g.globalAlpha = 1;
+    }
     // transit lines
     if (layers.transit) {
       g.lineJoin = 'round'; g.lineCap = 'round';
@@ -227,6 +260,22 @@ export function buildCityMap(ctx) {
         boxes.push([bx, by, w + 4, h]);
         g.lineWidth = 3.5; g.strokeStyle = 'rgba(255,255,255,.92)'; g.strokeText(lb.text, lb.sx, lb.sy);
         g.fillStyle = '#1d2330'; g.fillText(lb.text, lb.sx, lb.sy);
+      }
+    }
+    // large district names, fading out as you zoom in
+    if (dists) {
+      const a = Math.max(0, Math.min(1, (0.42 - s) / 0.25));
+      if (a > 0.02) {
+        g.globalAlpha = a; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+        const fs = Math.max(16, Math.min(46, 1440 * s * 0.11));
+        g.font = font(fs, 800);
+        for (const d of dists) {
+          const sx = X(d.cx), sy = Y(d.cz); if (!inView(sx, sy)) continue;
+          const nm = pick(d.names);
+          g.lineWidth = 5; g.strokeStyle = 'rgba(255,255,255,.85)'; g.strokeText(nm, sx, sy);
+          g.fillStyle = d.color; g.fillText(nm, sx, sy);
+        }
+        g.globalAlpha = 1;
       }
     }
     // player (arrow) or camera target
@@ -302,6 +351,7 @@ export function buildCityMap(ctx) {
     if (ptrs.size < 2) pinch0 = 0;
     if (ptrs.size === 0) downAt = null;
   };
+  canvas.addEventListener('pointerleave', () => { tip.hidden = true; if (hoverDist !== -1) { hoverDist = -1; repaint(); } });
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -310,40 +360,88 @@ export function buildCityMap(ctx) {
     zoomAt(e.clientX - r.left, e.clientY - r.top, f);
   }, { passive: false });
 
-  function pick(e) {
+  function pickHit(e) {
     const r = canvas.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top;
     let best = null, bd = 1e9;
     for (const h of hits) { const d = Math.hypot(h.sx - mx, h.sy - my); if (d < h.r && d < bd) { bd = d; best = h; } }
     return { hit: best, mx, my };
   }
   function hover(e) {
-    const { hit, mx, my } = pick(e);
+    const { hit, mx, my } = pickHit(e);
+    const dh = layers.districts && !hit ? districtAt(plan, wx(mx), wz(my)) : null;
+    const hid = dh ? dh.id : -1;
+    if (hid !== hoverDist) { hoverDist = hid; if (layers.tint) repaint(); }
+    if (dh) { canvas.style.cursor = 'pointer'; tip.textContent = `${pick(dh.names)} · ${TXT.districts}`; tip.hidden = false; tip.style.left = Math.min(W - 220, mx + 14) + 'px'; tip.style.top = Math.max(8, my - 8) + 'px'; return; }
     if (!hit) { tip.hidden = true; canvas.style.cursor = 'grab'; return; }
     canvas.style.cursor = hit.place ? 'pointer' : 'default';
     tip.textContent = hit.place ? `${placeName(hit.place)} · ${hit.place.sub}` : hit.label;
     tip.hidden = false; tip.style.left = Math.min(W - 220, mx + 14) + 'px'; tip.style.top = Math.max(8, my - 8) + 'px';
   }
-  function clickAt(e) {
-    const { hit, mx, my } = pick(e);
-    if (hit && !hit.place) return;
-    const place = hit && hit.place;
-    const x = wx(mx), z = wz(my);
-    if (!place && (Math.abs(x) > plan.HALF || Math.abs(z) > plan.HALF)) return;
-    const name = place ? placeName(place) : `${TXT.here} (${Math.round(x)}, ${Math.round(z)})`;
+  // confirm dialog: ask(name, action, mx, my)
+  function ask(name, action, mx, my) {
     conf.replaceChildren();
     const msg = el('div', 'mt-map-cmsg'); msg.append(document.createTextNode(TXT.confirm + ' '), el('b', null, name), document.createTextNode(' ?'));
     const ok = el('button', 'mt-qbtn on', TXT.go); ok.type = 'button';
     const no = el('button', 'mt-qbtn', TXT.cancel); no.type = 'button';
-    ok.addEventListener('click', () => {
-      if (place) goToPlace(ctx, place);
-      else { const sp = { x, z, lx: 0, lz: -1 }; teleportToSpot(ctx, sp); pushRecent(name, sp); }
-      hide();
-    });
+    ok.addEventListener('click', () => { action(); hide(); });
     no.addEventListener('click', () => { conf.hidden = true; });
     conf.append(msg, el('div', 'mt-map-cbtns')); conf.lastChild.append(ok, no);
     conf.hidden = false; tip.hidden = true;
     conf.style.left = Math.max(8, Math.min(W - 280, mx - 130)) + 'px'; conf.style.top = Math.max(60, Math.min(H - 100, my + 16)) + 'px';
     ok.focus();
+  }
+  const askPlace = (place, mx, my) => ask(placeName(place), () => goToPlace(ctx, place), mx, my);
+  const askSpot = (x, z, mx, my) => { const name = `${TXT.here} (${Math.round(x)}, ${Math.round(z)})`; ask(name, () => { const sp = { x, z, lx: 0, lz: -1 }; teleportToSpot(ctx, sp); pushRecent(name, sp); }, mx, my); };
+
+  // ---- district info card ----
+  function showCard(d, click) {
+    cardDist = d.id; dcard.hidden = false; dcard.replaceChildren();
+    const head = el('div', 'mt-dcard-head'); const dot = el('i'); dot.style.background = d.color;
+    const x = el('button', 'mt-x', '×'); x.type = 'button'; x.addEventListener('click', () => { dcard.hidden = true; cardDist = -1; repaint(); });
+    head.append(dot, el('b', null, pick(d.names)), x);
+    const st = d.stats;
+    const grid = el('div', 'mt-grid');
+    for (const [l, v] of [[TXT.pop, st.population.toLocaleString('en-US')], [TXT.blocks, st.blocks], [TXT.lms, st.landmarks], [TXT.sts, st.stations]]) {
+      const tl = el('div', 'mt-tile'); tl.append(el('b', null, String(v)), el('span', null, l)); grid.append(tl);
+    }
+    // zone mix (riverside / lake parks count as parks)
+    const mix = {}; for (const [z, n] of Object.entries(st.zones)) { const k = z === 'riverside' || z === 'lakePark' ? 'park' : z; mix[k] = (mix[k] || 0) + n; }
+    const bar = el('div', 'mt-dbar'); const legend = el('div', 'mt-lt-wrap');
+    for (const [z, n] of Object.entries(mix).sort((a, b) => b[1] - a[1])) {
+      const seg = el('i'); seg.style.background = ZONE_COLORS[z] || '#999'; seg.style.width = (n / st.blocks * 100) + '%'; seg.title = `${ZONE_LABELS[z] || z} ${n}`; bar.append(seg);
+      const lt = el('span', 'mt-lt'); const sw = el('i', 'mt-sw'); sw.style.background = ZONE_COLORS[z] || '#999'; lt.append(sw, el('span', null, `${ZONE_LABELS[z] || z} ${Math.round(n / st.blocks * 100)}%`)); legend.append(lt);
+    }
+    const list = el('div', 'mt-dcard-list');
+    const items = getPlaces(ctx).all.filter((p) => p.district === d.id && (p.cat === 'transit' || p.cat === 'landmark' || p.cat === 'residence' || p.cat === 'shopping'));
+    let lastSub = null;
+    items.sort((a, b) => (a.cat === b.cat ? 0 : ['transit', 'landmark', 'shopping', 'residence'].indexOf(a.cat) - ['transit', 'landmark', 'shopping', 'residence'].indexOf(b.cat)) || (a.subOrder ?? 0) - (b.subOrder ?? 0) || String(a.sub).localeCompare(String(b.sub)));
+    for (const p of items) {
+      if (p.sub !== lastSub) { lastSub = p.sub; list.append(el('div', 'mt-tp-sub', p.sub)); }
+      const b = el('button', 'mt-tp-item'); b.type = 'button'; b.append(el('span', 'mt-tp-name', placeName(p)));
+      b.addEventListener('click', () => { const r = b.getBoundingClientRect(); askPlace(p, r.right + 20, r.top); });
+      list.append(b);
+    }
+    dcard.append(head, el('p', null, pick(d.desc)), grid, el('div', 'mt-label', TXT.zonemix), bar, legend);
+    if (click) { const tb = el('button', 'mt-qbtn', TXT.tpHere); tb.type = 'button'; tb.addEventListener('click', () => askSpot(click.x, click.z, 330, 200)); dcard.append(tb); }
+    dcard.append(list);
+    repaint();
+  }
+  function zoomToDistrict(d) {
+    const r = d.rect, freeW = W > 720 ? W - 252 - 320 : W;
+    view.s = Math.min(S_MAX, Math.max(fitScale() * 0.8, Math.min(freeW, H - 40) / (r.maxX - r.minX) * 0.95));
+    view.cz = d.cz; view.cx = d.cx - (W > 720 ? (320 - 252) / 2 / view.s : 0);
+    repaint(true);
+  }
+
+  function clickAt(e) {
+    const { hit, mx, my } = pickHit(e);
+    if (hit && !hit.place) return;
+    const x = wx(mx), z = wz(my);
+    if (!(hit && hit.place) && (Math.abs(x) > plan.HALF || Math.abs(z) > plan.HALF)) return;
+    if (hit && hit.place) { askPlace(hit.place, mx, my); return; }
+    const d = layers.districts ? districtAt(plan, x, z) : null;
+    if (d) { conf.hidden = true; showCard(d, { x, z }); return; }
+    askSpot(x, z, mx, my);
   }
 
   // ---- open / close ----
@@ -365,7 +463,7 @@ export function buildCityMap(ctx) {
     repaint(true);
   }
   function hide() {
-    root.hidden = true; conf.hidden = true; tip.hidden = true; ptrs.clear();
+    root.hidden = true; conf.hidden = true; tip.hidden = true; dcard.hidden = true; cardDist = hoverDist = -1; ptrs.clear();
     cancelAnimationFrame(raf); raf = 0; clearTimeout(settleT); gesture = false;
     window.removeEventListener('resize', onResize);
     closeModal('map');
