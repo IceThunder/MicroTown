@@ -1,0 +1,35 @@
+name: 功能 / 任务
+description: 一项可以由一个人或一个 Agent 在一个 PR 内完成的工作
+title: "feat(<area>): "
+labels: ["type:feature"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 区域（决定负责人与可编辑目录）
+      options: [core, plan, world, roads, buildings, hollow, interior, traffic, player, ui, tooling, docs]
+    validations: { required: true }
+  - type: textarea
+    id: goal
+    attributes: { label: 目标与背景 }
+    validations: { required: true }
+  - type: textarea
+    id: files
+    attributes:
+      label: 可编辑文件清单（Agent 只能改这些文件）
+      placeholder: "src/traffic/**\n只读：src/core/signals.js（需要改动请提 rfc）"
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准（可量化）
+      placeholder: "- 早高峰平均车速 ≥ 4 m/s\n- 24 小时模拟中卡住车辆不随时间上涨\n- overview 绘制调用 ≤ 500"
+    validations: { required: true }
+  - type: textarea
+    id: deps
+    attributes: { label: 依赖的 Issue 或接口（needs:api / blocked） }
+  - type: dropdown
+    id: who
+    attributes:
+      label: 执行者
+      options: [人类开发者, AI Agent, 都可以]

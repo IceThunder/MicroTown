@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 设计讨论 / Discussions
+    url: https://github.com/IceThunder/MicroTown/discussions
+    about: 美术方向、玩法、开放问题先在 Discussions 讨论，结论再转 Issue。

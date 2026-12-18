@@ -1,0 +1,36 @@
+name: Bug 报告
+description: 游戏里遇到的问题（卡住、穿墙、掉落、报错、画面异常……）
+title: "fix(<area>): "
+labels: ["type:bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 区域
+      options: [core, plan, world, roads, buildings, hollow, interior, traffic, player, ui, tooling, 不确定]
+    validations: { required: true }
+  - type: input
+    id: where
+    attributes:
+      label: 位置（传送坐标 x,z）与时间
+      placeholder: "65,-21，下午 14:00"
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: "1. 按 T 传送到 65,-8  2. 往北走进中央站  3. 人物掉出场景"
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: 期望 / 实际 }
+    validations: { required: true }
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 截图、控制台错误、浏览器和显卡
+  - type: textarea
+    id: route
+    attributes:
+      label: inspect 路线（可选，Agent 复现用）
+      render: json

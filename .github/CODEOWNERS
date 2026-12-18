@@ -1,0 +1,34 @@
+# Code owners: reviewers requested automatically per area (CONTRIBUTING.md §3).
+# Replace / extend the area owners with real GitHub users or teams (e.g. @IceThunder/traffic) as the team grows.
+# The last matching pattern wins.
+
+*                               @IceThunder
+
+# --- shared contracts: maintainer review required (CONTRIBUTING.md §4) ---
+/src/main.js                    @IceThunder
+/src/core/                      @IceThunder
+/src/plan/                      @IceThunder
+/src/hollow/index.js            @IceThunder
+/index.html                     @IceThunder
+/package.json                   @IceThunder
+/package-lock.json              @IceThunder
+/AGENTS.md                      @IceThunder
+/CONTRIBUTING.md                @IceThunder
+/HOLLOW.md                      @IceThunder
+/INTERIORS.md                   @IceThunder
+/.github/                       @IceThunder
+
+# --- areas (assign an owner per area) ---
+/src/world/                     @IceThunder
+/src/roads/                     @IceThunder
+/src/buildings/                 @IceThunder
+/src/signage/                   @IceThunder
+/src/props/                     @IceThunder
+/src/hollow/city/               @IceThunder
+/src/hollow/samples/            @IceThunder
+/src/interior/                  @IceThunder
+/src/interaction/               @IceThunder
+/src/traffic/                   @IceThunder
+/src/player/                    @IceThunder
+/src/ui/                        @IceThunder
+/scripts/                       @IceThunder

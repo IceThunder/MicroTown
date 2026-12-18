@@ -1,0 +1,17 @@
+# auto-generated release notes, grouped by PR labels (CONTRIBUTING.md §7)
+changelog:
+  exclude:
+    labels: [skip-changelog]
+  categories:
+    - title: 新功能
+      labels: [type:feature]
+    - title: 修复
+      labels: [type:bug]
+    - title: 性能
+      labels: [type:perf]
+    - title: 规划数据变更
+      labels: [plan-change]
+    - title: 接口 / 合约
+      labels: [rfc]
+    - title: 其他
+      labels: ["*"]

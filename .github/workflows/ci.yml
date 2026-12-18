@@ -1,0 +1,50 @@
+name: CI
+on:
+  pull_request:
+  merge_group:            # merge queue: re-run on the queued merge commit
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Build
+        run: npx vite build --outDir .scratch/ci/dist
+      - name: Plan stats (deterministic plan)
+        run: npm run plan:stats | tee .scratch/ci/plan-stats.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-stats
+          path: .scratch/ci/plan-stats.txt
+
+  smoke:
+    # loads the whole city headless (SwiftShader), fails on page errors, uploads screenshots + draw-call report
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Smoke screenshots
+        run: |
+          export CHROMIUM=$(node -e "console.log(require('playwright-core').chromium.executablePath())")
+          SMALL=1 NOUI=1 node scripts/shot.mjs "$PWD/.scratch/ci/shots" overview far | tee .scratch/ci/smoke.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-shots
+          path: .scratch/ci/
