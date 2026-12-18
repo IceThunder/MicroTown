@@ -44,7 +44,7 @@ npm run plan:stats   # 在 Node 中打印城市规划统计（不需要浏览器
 | `?lang=zh-CN\|en\|ja\|zh-en` | 界面语言 |
 | `?drive=right\|left` | 通行方向 |
 
-**无界面测试工具**（需要 Chromium；在 CI 中由 `npx playwright install chromium` 提供，本地用 `CHROMIUM=/path/to/chrome`）
+**无界面测试工具**（需要 Chromium；在 CI 中由 `npx playwright-core install chromium` 提供，本地用 `CHROMIUM=/path/to/chrome`）
 
 | 命令 | 作用 |
 |---|---|

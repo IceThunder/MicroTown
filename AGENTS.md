@@ -70,7 +70,7 @@
   - Presets: overview, cbd, river, lake, street, station, industrial, night, nightCbd, nightStreet, shopStreet, nightShop, far.
   - Custom presets: `"x,y,z,tx,tz@hour"`.
 - `node scripts/inspect.mjs <route.json> <absOutDir> --dist <absSnapDir> --small` – first-person field inspection (steps: tp/yaw, fp, time, walk, turn, drag, wait, shot, press); fixed-step simulation through `window.__city.debugStep(dt, n)`.
-- `CHROMIUM=/path/to/chrome` overrides the browser path. In CI it comes from `npx playwright install chromium`.
+- `CHROMIUM=/path/to/chrome` overrides the browser path. In CI it comes from `npx playwright-core install chromium`.
 
 ## B2. Coordinates & units
 - **Axes:** 1 unit = 1 m. +X east, −Z north, +Y up.

@@ -20,6 +20,7 @@ jobs:
       - run: npm ci
       - name: Build
         run: npx vite build --outDir .scratch/ci/dist
+      - run: mkdir -p .scratch/ci
       - name: Plan stats (deterministic plan)
         run: npm run plan:stats | tee .scratch/ci/plan-stats.txt
       - uses: actions/upload-artifact@v4
@@ -37,10 +38,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Chromium (version matching playwright-core)
+        run: npx playwright-core install --with-deps chromium
       - name: Smoke screenshots
         run: |
+          mkdir -p .scratch/ci
           export CHROMIUM=$(node -e "console.log(require('playwright-core').chromium.executablePath())")
           SMALL=1 NOUI=1 node scripts/shot.mjs "$PWD/.scratch/ci/shots" overview far | tee .scratch/ci/smoke.txt
       - uses: actions/upload-artifact@v4
