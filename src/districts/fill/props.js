@@ -151,3 +151,9 @@ export function tank(a, col, x, z, y, r) {
   const rr = 3 + r * 1.5, h = 6 + r * 3;
   a.cyl(x, y, z, rr, h, 12, 0xe4e7e9, 0xc9cdd0); a.cyl(x, y + h, z, rr * 0.9, 0.5, 12, 0x9aa1a6); col(x - rr, x + rr, z - rr, z + rr, y, y + h + 0.5);
 }
+/** flag pole with a small flag (public plazas: set of three) */
+export function flagPole(a, col, x, z, y, h = 11, flag = 0xffffff, red = true) {
+  a.cyl(x, y, z, 0.2, 0.3, 6, 0xb9b4a8); a.cyl(x, y + 0.3, z, 0.07, h, 5, 0xe8eaec, null, 0, false);
+  a.box(x + 0.85, y + h - 1.9, z, 1.6, 1.1, 0.04, flag); if (red) a.box(x + 0.85, y + h - 1.65, z, 0.55, 0.55, 0.06, 0xc4161c);
+  col(x - 0.25, x + 0.25, z - 0.25, z + 0.25, y, y + h);
+}

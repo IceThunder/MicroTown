@@ -96,7 +96,9 @@ export function buildX(ctx) { ... }   // may be async; registered in the pipelin
 **Shared systems**
 - `ctx.signals` (src/core/signals.js): traffic lights.
   - `has(ix)`, `state(ix, axis)` → 'green' | 'yellow' | 'red', `timeToGreen`, `ids`, `time`.
+  - `stateApproach(ix, roadIdOrRoad)` / `timeToGreenApproach`: phase by the leg a vehicle enters on (oblique legs use their dominant heading). Same cycle as `state`.
   - Uncontrolled junctions always report 'green'.
+- `ctx.roadQuery` (src/plan/roadQuery.js): the only sanctioned way to ask "what road surface / carriageway / lane is here?". See B4a.
 - `ctx.lod.register(obj, {far, near, center?, radius?})`: register chunked objects (~480 m tiles), never thousands of small ones.
 - `ctx.buildingRegistry`: masses of generic buildings, `{lotId, use, front, shopfront, roofY, supertall, boxes[{…role}], gf?, shopRow?}`. Signage attaches to these.
 - `ctx.postfx = {bloom, enabled}`: bloom threshold 0.82. Scale daytime emissive by `nightFactor`.
@@ -145,6 +147,35 @@ export function buildX(ctx) { ... }   // may be async; registered in the pipelin
   - `railway` is **deprecated**: there is no heavy rail any more.
   - Helpers: `distToRiver, riverSide, lakeNorm, isWater, terrainHeight, LANDMARK_USES, GENERIC_USES, PARK_ZONES`.
 - **Determinism:** the plan is deterministic (`SEED`). Changes need the `plan-change` label and a `plan:stats` diff.
+
+## B4a. 道路数据 v2 (road data v2, RFC 0001 B.6, phase P0a)
+Contract for the river-roads rework (docs/rfc/0001-river-roads.md). **P0a only adds the contract: geometry is unchanged.**
+After P0b, no module may re-derive road geometry from the grid (`i % 4`, `ROAD_TYPES[type]`, `CELL` loops, axis rectangles). Ask `ctx.roadQuery`.
+
+**Road fields** (all optional for readers; defaults reproduce today's grid semantics; each road's values are authoritative, never read `ROAD_TYPES[r.type]`):
+- `dir {x,z}` unit a→b. `axis` is `'x' | 'z'` today, `null` for oblique chords later; **never branch on axis, use `dir`**.
+- `kind` `'grid'|'boulevard'|'bridge'|'ramp'|'approach'|'connector'` (default `'grid'`), `structure` `'grade'|'bridge'|'viaduct'|'ramp'` (default `'grade'`, `'bridge'` for `isBridge`).
+- `ya, yb` surface height at a / b, linear between (default `LEVELS.road`, bridges `LEVELS.bridgeDeck`); optional `profile [{s,y}]`.
+- `lanesF, lanesB` lanes per direction (F = a→b; default `lanes/2`), `median` width in m (default 0, part of `carriageway`), `speed` (default `ROAD_TYPES[type].speed`), `oneway` 0|1 (1 = a→b only).
+- Later phases add `chainId`, `interchangeId`, `profile` users; readers must tolerate their absence.
+
+**Conventions:** `t` = unit a→b, `n = (-t.z, t.x)` is the RIGHT-hand normal of a→b (east heading → +Z). `lat > 0` = right of a→b, `s` = metres from a. Right/left traffic is read from `drivingSide()` (never hard-code).
+
+**API** (`createRoadQuery(plan, {terrainHeight, drivingSide})`; Node code uses `getRoadQuery(plan)`; pure functions, 40 m buckets):
+| call | meaning |
+|---|---|
+| `surfaceAt(x,z,yHint=Inf)` | `{type:'carriageway'\|'median'\|'sidewalk', y, roadId, s, lat, structure}` of the highest surface <= `yHint+0.6`, else `null`. Under a bridge you get the road below, on it the deck. |
+| `surfacesAt(x,z)` | every layer, highest first |
+| `groundY(x,z,yHint)` | terrain + road + deck level, drop-in for player/collision.js `groundY` (without ctx overrides / hollow holes); `gradeY(x,z)` = paving level ignoring bridges and terrain (undergroundLayout `lvl`) |
+| `onCarriageway(x,z,m=0,yHint)` | asphalt within m (kit.js passes 0.5); `touchesCarriageway(x0,x1,z0,z1,m)` for colliders `touchesRoad` (m 0.3) |
+| `clearOfCarriageway(x,z,m)`, `clearRect(x0,x1,z0,z1,m)`, `halfAlong(x,z,tx,tz)` | segment-true replacements of transit `roadInfo` clear / clearRect / half |
+| `nearestRoad(x,z,{maxDist,filter})`, `roadsInRect(x0,x1,z0,z1)` | lookup (ids ascending) |
+| `frame(roadId,s)` | `{x,y,z,tx,tz,nx,nz}` pose incl. profile height |
+| `laneCenter(roadId,dir,lane,s)` | lane centre; `dir` +1 = a→b; lane 0 = innermost (next to median); honours `median`, `lanesF/B`, `oneway`, `drivingSide` |
+| `frontage(block, side)` | `{roadId,type,width,carriageway,sidewalk}`, replaces `frontage/compound.js roadClass` |
+| `approaches(ixId)` | legs `{roadId, dirIn, heading, arm, inbound}` for signal phases / junction layout |
+
+**Compatibility:** while `plan.roadsV2` is falsy the "paving" queries (`surfaceAt`, `groundY`, `onCarriageway`, `touchesCarriageway`) also apply the legacy rule "every grid line is road along its whole length" (`gridFallback`), so they match the old formulas exactly. The rest are segment-true. `scripts/roadQueryCheck.mjs` proves parity (0 differences on 300k random points); run it after touching roadQuery or the road fields. The fallback is removed when roadsV2 becomes default (RFC P7).
 
 ## B5. Performance budgets
 - **Draw calls:** ≤ ~500 at the full overview / far presets (current ≈ 480). Report before/after for every visual PR.

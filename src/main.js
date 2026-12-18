@@ -12,6 +12,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { getPlan, terrainHeight } from './plan/cityPlan.js';
 import { createSignals } from './core/signals.js';
+import { createRoadQuery } from './plan/roadQuery.js';
 import { createLOD } from './core/lod.js';
 import { getRegion } from './core/region.js';
 
@@ -121,6 +122,8 @@ const ctx = {
   region: getRegion(),
   /** shared traffic-signal timing (src/core/signals.js); ctx.signals.time = sim seconds */
   signals: createSignals(plan),
+  /** road surface / carriageway / lane queries (src/plan/roadQuery.js, AGENTS.md "道路数据 v2"); drivingSide is read lazily from the region */
+  roadQuery: createRoadQuery(plan, { terrainHeight, drivingSide: () => getRegion().drivingSide }),
   /** distance LOD manager (src/core/lod.js): ctx.lod.register(obj, {far, near}) */
   lod: createLOD(camera),
   /** registry of generic building masses, filled by buildings.js (see AGENTS.md) */
