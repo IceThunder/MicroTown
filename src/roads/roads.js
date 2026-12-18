@@ -1,5 +1,5 @@
 // Roads: asphalt, sidewalks/kerbs, markings, intersections. Merged per 960 m tile & material.
-import { GeoBuf, getShared, layoutIntersections, emitRoad } from './util.js';
+import { GeoBuf, getShared, layoutIntersections, emitRoad, roadYFn } from './util.js';
 import { getRegion } from '../core/region.js';
 
 const WHITE = [0.93, 0.93, 0.9], YELLOW = [0.95, 0.72, 0.08];
@@ -10,9 +10,10 @@ const RIGHT_HAND = getRegion().drivingSide !== 'left';
 //  street: yellow dashed centre; avenue: yellow dashed centre + solid white edges + white lane dashes;
 //  arterial: double solid yellow centre + white edges + white lane dashes; white stop lines on the RIGHT-hand
 //  (approach) side of each direction.
-function emitCnMarkings({ axis, c, s0, s1, spec, B, hasRail, startCross, endCross, LV }) {
-  const cw = spec.carriageway, my = 0.04, y = LV.road + my, up = [0, 1, 0];
-  const P = (s, t) => (axis === 'x' ? [s, y, c + t] : [c + t, y, s]);
+function emitCnMarkings({ axis, c, s0, s1, spec, B, hasRail, startCross, endCross, LV, yFn }) {
+  const cw = spec.carriageway, my = 0.04, up = [0, 1, 0];
+  const med = hasRail ? 4 : (spec.median || 0);   // central strip (rail pier corridor / real median)
+  const P = (s, t) => (axis === 'x' ? [s, yFn(s) + my, c + t] : [c + t, yFn(s) + my, s]);
   const strip = (t, wid, rgb, dashed, a0, a1) => {
     B.dash.rgb(...rgb);
     const ua = dashed ? (a0 - s0) / 8 : 0.15, ub = dashed ? (a1 - s0) / 8 : 0.15;
@@ -20,13 +21,13 @@ function emitCnMarkings({ axis, c, s0, s1, spec, B, hasRail, startCross, endCros
   };
   const a0 = s0 + (startCross ? 2.2 : 0.3), a1 = s1 - (endCross ? 2.2 : 0.3);
   const edge = cw / 2 - 1.1;
-  const nl = Math.max(1, spec.lanes >> 1), laneW = cw / spec.lanes;
+  const nl = Math.max(1, Math.max(spec.lanesF ?? 0, spec.lanesB ?? 0, (spec.lanes ?? 2) >> 1)), laneW = cw / (spec.lanes ?? 2);
   if (a1 > a0) {
     if (spec.type === 'street') strip(0, 0.15, YELLOW, true, a0, a1);
     else {
       strip(edge, 0.15, WHITE, false, a0, a1); strip(-edge, 0.15, WHITE, false, a0, a1);
-      if (hasRail) {
-        strip((2 + edge) / 2, 0.15, WHITE, true, a0, a1); strip(-(2 + edge) / 2, 0.15, WHITE, true, a0, a1);
+      if (med > 0) {
+        strip((med / 2 + edge) / 2, 0.15, WHITE, true, a0, a1); strip(-(med / 2 + edge) / 2, 0.15, WHITE, true, a0, a1);
       } else {
         if (spec.type === 'avenue') strip(0, 0.15, YELLOW, true, a0, a1);
         else { strip(0.2, 0.14, YELLOW, false, a0, a1); strip(-0.2, 0.14, YELLOW, false, a0, a1); }
@@ -37,7 +38,7 @@ function emitCnMarkings({ axis, c, s0, s1, spec, B, hasRail, startCross, endCros
   // stop lines: heading +s the RIGHT side is +t for axis x, -t for axis z
   const rightB = axis === 'x' ? 1 : -1;
   const stop = (sa, sb, side) => {
-    const m = hasRail ? 2.2 : 0.3, t0 = side * m, t1 = side * (cw / 2 - 0.25);
+    const m = med > 0 ? med / 2 + 0.2 : 0.3, t0 = side * m, t1 = side * (cw / 2 - 0.25);
     B.dash.rgb(...WHITE);
     const lo = Math.min(t0, t1), hi = Math.max(t0, t1);
     B.dash.quad(P(sa, lo), P(sb, lo), P(sb, hi), P(sa, hi), up, [[0.15, 0], [0.15, 0], [0.15, 1], [0.15, 1]]);
@@ -61,7 +62,6 @@ export function buildRoads(ctx) {
     return t;
   };
   const up = [0, 1, 0];
-  const flat = () => LV.road;
 
   // ---- segments ----
   for (const r of plan.roads) {
@@ -71,19 +71,19 @@ export function buildRoads(ctx) {
     if (r.axis === 'x') { s0 = r.a.x + la.Wx / 2; s1 = r.b.x - lb.Wx / 2; c = r.a.z; }
     else { s0 = r.a.z + la.Wz / 2; s1 = r.b.z - lb.Wz / 2; c = r.a.x; }
     if (s1 <= s0) continue;
-    const B = bufs((r.a.x + r.b.x) / 2, (r.a.z + r.b.z) / 2);
+    const B = bufs((r.a.x + r.b.x) / 2, (r.a.z + r.b.z) / 2), yFn = roadYFn(r, LV);
     const crossA = r.axis === 'x' ? la.Wx > 0 : la.Wz > 0, crossB = r.axis === 'x' ? lb.Wx > 0 : lb.Wz > 0;
     if (RIGHT_HAND) {
-      emitRoad({ axis: r.axis, c, s0, s1, spec: r, ss: [s0, s1], yFn: flat, B: { ...B, dash: new GeoBuf() }, bridge: false, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
-      emitCnMarkings({ axis: r.axis, c, s0, s1, spec: r, B, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
-    } else emitRoad({ axis: r.axis, c, s0, s1, spec: r, ss: [s0, s1], yFn: flat, B, bridge: false, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
+      emitRoad({ axis: r.axis, c, s0, s1, spec: r, ss: [s0, s1], yFn, B: { ...B, dash: new GeoBuf() }, bridge: false, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
+      emitCnMarkings({ axis: r.axis, c, s0, s1, spec: r, B, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV, yFn });
+    } else emitRoad({ axis: r.axis, c, s0, s1, spec: r, ss: [s0, s1], yFn, B, bridge: false, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
   }
 
   // ---- intersections ----
-  const ry = LV.road, sy = LV.sidewalk;
   for (const L of lay.values()) {
     const ix = L.ix;
     if (ix.inWater) continue;
+    const ry = L.y ?? LV.road, sy = ry + (LV.sidewalk - LV.road);   // paving level of the arms meeting here
     const B = bufs(ix.x, ix.z);
     const asph = (x0, x1, z0, z1) => {
       if (x1 <= x0 || z1 <= z0) return;
