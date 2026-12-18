@@ -1,6 +1,6 @@
 // Bridges: decks following a gentle hump, sidewalks, railings, piers, abutments, steel arches on arterials.
 import { GeoBuf, getShared, layoutIntersections, emitRoad } from './util.js';
-import { ROAD_TYPES, RIVER, distToRiver } from '../plan/cityPlan.js';
+import { RIVER, distToRiver } from '../plan/cityPlan.js';
 
 const sm = (t) => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 
@@ -22,25 +22,27 @@ export function buildBridges(ctx) {
     const first = plan.roads[br.roadIds[0]], last = plan.roads[br.roadIds[br.roadIds.length - 1]];
     const la = lay.get(first.from), lb = lay.get(last.to);
     const axis = br.axis;
-    const spec = ROAD_TYPES[br.type]; const sp = { ...spec, type: br.type };
+    const sp = first;   // cross-section (width / carriageway / sidewalk / lanes / median / type) comes from the road itself
     let s0, s1, c;
     if (axis === 'x') { s0 = br.a.x + la.Wx / 2; s1 = br.b.x - lb.Wx / 2; c = br.a.z; }
     else { s0 = br.a.z + la.Wz / 2; s1 = br.b.z - lb.Wz / 2; c = br.a.x; }
-    const Ls = s1 - s0, W = spec.width, cw = spec.carriageway;
+    const Ls = s1 - s0, W = first.width, cw = first.carriageway;
+    const yDa = first.ya ?? LV.bridgeDeck, yDb = last.yb ?? yDa;   // deck level at the first / last road of the crossing
     const P = (s, t, y) => (axis === 'x' ? [s, y, c + t] : [c + t, y, s]);
     const wx = (s, t = 0) => (axis === 'x' ? [s, c + t] : [c + t, s]);
     const rd = (s) => { const [x, z] = wx(s); return distToRiver(x, z); };
     const yFn = (s) => {
       const e = Math.min(s - s0, s1 - s);
       const hump = 1.4 * sm(1 - rd(s) / (hw + 90));
-      return LV.road + (LV.bridgeDeck - LV.road) * sm(e / 25) + hump;
+      const deck = yDa === yDb ? yDa : yDa + (yDb - yDa) * Math.max(0, Math.min(1, (s - s0) / Ls));
+      return LV.road + (deck - LV.road) * sm(e / 25) + hump;
     };
     const ss = []; const n = Math.max(2, Math.ceil(Ls / 4));
     for (let i = 0; i <= n; i++) ss.push(s0 + (Ls * i) / n);
     const hasRail = br.hasRailAbove;
     emitRoad({ axis, c, s0, s1, spec: sp, ss, yFn, B, bridge: true, hasRail, startCross: la.Wz > 0 || la.Wx > 0 ? (axis === 'x' ? la.Wx > 0 : la.Wz > 0) : false, endCross: axis === 'x' ? lb.Wx > 0 : lb.Wz > 0, LV });
 
-    const steelStyle = br.type === 'arterial';
+    const steelStyle = first.type === 'arterial';
     const col = archColors[br.id % archColors.length];
     const slabT = steelStyle ? 0.7 : 1.0;
     const topOff = LV.sidewalk - LV.road;

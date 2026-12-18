@@ -1,5 +1,6 @@
 // Path smoothing, uniform resampling and vertical profile (at-grade in the centre, elevated elsewhere, river span).
 import { distToRiver, RIVER } from '../../plan/cityPlan.js';
+import { getRoadQuery } from '../../plan/roadQuery.js';
 
 export const DS = 5;
 export const H_EL = 9, H_GR = 0.2, SLOPE = 0.075;
@@ -56,26 +57,16 @@ function smooth(pts, loop, R) {
   return out;
 }
 
-/** carriageway rectangles of the plan roads: clear(x,z,m) = no carriageway within m metres; half(x,z,tx,tz) = half carriageway
- *  width of the road the path runs ALONG at that point (0 = on none, e.g. on a corner curve / inside an intersection) */
+/** road lookups for the transit path / viaduct / station code, answered by roadQuery (RFC 0001 B.6; carriageway fields per road,
+ *  no grid / axis-rectangle formulas): clear(x,z,m) = no carriageway within m metres; clearRect = same for an AABB;
+ *  half(x,z,tx,tz) = half carriageway width of the road the path runs ALONG at that point (0 = on none, e.g. on a corner curve /
+ *  inside an intersection). Same contract as before; plan/transit.js passes its own object with clear / half only. */
 export function roadInfo(plan) {
-  const rs = (plan.roads || []).map(r => {
-    const h = r.carriageway / 2;
-    return r.axis === 'x' ? { ax: 0, x0: r.a.x, x1: r.b.x, z0: r.a.z - h, z1: r.a.z + h, h, sw: r.sidewalk }
-      : { ax: 1, x0: r.a.x - h, x1: r.a.x + h, z0: r.a.z, z1: r.b.z, h, sw: r.sidewalk };
-  });
-  const dist = (r, x, z) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+  const q = getRoadQuery(plan);
   return {
-    clear: (x, z, m) => !rs.some(r => dist(r, x, z) < m),
-    /** no carriageway / intersection square within m metres of the axis-aligned box */
-    clearRect: (ax0, ax1, az0, az1, m) => !rs.some(r => r.x0 < ax1 + m && r.x1 > ax0 - m && r.z0 < az1 + m && r.z1 > az0 - m),
-    half: (x, z, tx, tz) => {
-      let b = 0;
-      for (const r of rs) if (dist(r, x, z) < 1 && (r.ax ? Math.abs(tz) : Math.abs(tx)) > 0.7) b = Math.max(b, r.h);
-      return b;
-    },
-    /** inside an intersection (carriageways of both axes within m) */
-    inCross: (x, z, m = 0) => { let a = 0, b = 0; for (const r of rs) if (dist(r, x, z) <= m) { if (r.ax) b = 1; else a = 1; } return !!(a && b); },
+    clear: (x, z, m) => q.clearOfCarriageway(x, z, m),
+    clearRect: (ax0, ax1, az0, az1, m) => q.clearRect(ax0, ax1, az0, az1, m),
+    half: (x, z, tx, tz) => q.halfAlong(x, z, tx, tz),
   };
 }
 

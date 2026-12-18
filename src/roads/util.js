@@ -143,12 +143,16 @@ export function layoutIntersections(plan) {
     const arms = { N: null, S: null, E: null, W: null };
     for (const rid of ix.roads) {
       const r = plan.roads[rid];
-      if (r.axis === 'x') { if (r.from === ix.id) arms.E = r; else arms.W = r; }
-      else { if (r.from === ix.id) arms.S = r; else arms.N = r; }
+      // direction of the arm as seen from the intersection: a road starting here leaves along +dir, one ending here along -dir
+      const sg = r.from === ix.id ? 1 : -1, d = r.dir || { x: r.axis === 'x' ? 1 : 0, z: r.axis === 'x' ? 0 : 1 };
+      const ax = sg * d.x, az = sg * d.z;
+      if (Math.abs(ax) > Math.abs(az)) { if (ax > 0) arms.E = r; else arms.W = r; }
+      else if (az > 0) arms.S = r; else arms.N = r;
     }
     const ns = arms.N || arms.S, ew = arms.E || arms.W;
+    const ar = ns || ew, y = ar ? (ar.from === ix.id ? ar.ya : ar.yb) : undefined;   // paving level at the intersection
     lay.set(ix.id, {
-      ix, arms, ns, ew,
+      ix, arms, ns, ew, y,
       Wx: ns ? ns.width : 0, cwX: ns ? ns.carriageway : 0, swX: ns ? ns.sidewalk : 0,
       Wz: ew ? ew.width : 0, cwZ: ew ? ew.carriageway : 0, swZ: ew ? ew.sidewalk : 0,
     });
@@ -158,6 +162,14 @@ export function layoutIntersections(plan) {
 
 const WHITE = [0.93, 0.93, 0.9], YELLOW = [0.95, 0.72, 0.08];
 
+/** surface height along a road as a function of the absolute along-axis coordinate s (linear ya -> yb, `LV.road` when unset). */
+export function roadYFn(r, LV) {
+  const ya = r.ya ?? LV.road, yb = r.yb ?? ya;
+  if (ya === yb) return () => ya;
+  const sa = r.axis === 'x' ? r.a.x : r.a.z, len = r.length || 1;
+  return (s) => ya + (yb - ya) * Math.max(0, Math.min(1, (s - sa) / len));
+}
+
 /**
  * Emit one road strip (carriageway, sidewalks, markings) along `axis` at line coordinate c, from s0 to s1.
  * yFn(s) gives asphalt height (flat for ground roads). B = {asph, pave, dash}. bridge: sidewalk bottoms follow deck.
@@ -165,6 +177,8 @@ const WHITE = [0.93, 0.93, 0.9], YELLOW = [0.95, 0.72, 0.08];
 export function emitRoad(o) {
   const { axis, c, s0, s1, spec, ss, yFn, B, bridge, hasRail, startCross, endCross, LV } = o;
   const W = spec.width, cw = spec.carriageway, sw = spec.sidewalk;
+  const med = hasRail ? 4 : (spec.median || 0);   // raised central strip (rail pier corridor or a real median), part of the carriageway
+  const nLane = Math.max(1, Math.max(spec.lanesF ?? 0, spec.lanesB ?? 0, (spec.lanes ?? 2) >> 1)), laneW = cw / (spec.lanes ?? 2);
   const dH = LV.sidewalk - LV.road;
   const P = (s, t, y) => (axis === 'x' ? [s, y, c + t] : [c + t, y, s]);
   const up = [0, 1, 0];
@@ -190,7 +204,7 @@ export function emitRoad(o) {
   const botFn = bridge ? (s) => yFn(s) - 0.03 : () => 0;
 
   // carriageway
-  if (hasRail) { asphaltStrip(-cw / 2, -2); asphaltStrip(2, cw / 2); solid(B.pave, -2, 2, dH, botFn, [0.78, 0.78, 0.76]); }
+  if (med > 0) { asphaltStrip(-cw / 2, -med / 2); asphaltStrip(med / 2, cw / 2); solid(B.pave, -med / 2, med / 2, dH, botFn, [0.78, 0.78, 0.76]); }
   else asphaltStrip(-cw / 2, cw / 2);
   // sidewalks with kerb stones
   for (const sg of [-1, 1]) {
@@ -214,11 +228,11 @@ export function emitRoad(o) {
   const edge = cw / 2 - 1.1;
   const cn = bridge && getRegion().drivingSide !== 'left'; // mainland-China markings on bridge decks (match roads.js)
   if (a1 > a0 && cn) {
-    const nl = Math.max(1, spec.lanes >> 1), laneW = cw / spec.lanes;
+    const nl = nLane;
     if (spec.type === 'street') strip(0, 0.15, YELLOW, true, a0, a1);
     else {
       strip(edge, 0.15, WHITE, false, a0, a1); strip(-edge, 0.15, WHITE, false, a0, a1);
-      if (hasRail) { strip((2 + edge) / 2, 0.15, WHITE, true, a0, a1); strip(-(2 + edge) / 2, 0.15, WHITE, true, a0, a1); }
+      if (med > 0) { strip((med / 2 + edge) / 2, 0.15, WHITE, true, a0, a1); strip(-(med / 2 + edge) / 2, 0.15, WHITE, true, a0, a1); }
       else {
         if (spec.type === 'avenue') strip(0, 0.15, YELLOW, true, a0, a1);
         else { strip(0.2, 0.14, YELLOW, false, a0, a1); strip(-0.2, 0.14, YELLOW, false, a0, a1); }
@@ -232,14 +246,14 @@ export function emitRoad(o) {
       strip(edge, 0.15, WHITE, false, a0, a1); strip(-edge, 0.15, WHITE, false, a0, a1);
     } else {
       strip(edge, 0.15, WHITE, false, a0, a1); strip(-edge, 0.15, WHITE, false, a0, a1);
-      if (hasRail) { strip((2 + edge) / 2, 0.15, WHITE, true, a0, a1); strip(-(2 + edge) / 2, 0.15, WHITE, true, a0, a1); }
+      if (med > 0) { strip((med / 2 + edge) / 2, 0.15, WHITE, true, a0, a1); strip(-(med / 2 + edge) / 2, 0.15, WHITE, true, a0, a1); }
       else { strip(0.2, 0.14, YELLOW, false, a0, a1); strip(-0.2, 0.14, YELLOW, false, a0, a1); strip(edge / 2, 0.15, WHITE, true, a0, a1); strip(-edge / 2, 0.15, WHITE, true, a0, a1); }
     }
   }
   // stop lines (left-hand traffic): heading +s the left side is -t for axis x, +t for axis z
   const leftB = axis === 'x' ? -1 : 1;
   const stop = (sa, sb, side) => {
-    const m = hasRail ? 2.2 : 0.3; const t0 = side * m, t1 = side * (cw / 2 - 0.25);
+    const m = med > 0 ? med / 2 + 0.2 : 0.3; const t0 = side * m, t1 = side * (cw / 2 - 0.25);
     B.dash.rgb(...WHITE);
     const y = yFn((sa + sb) / 2) + my;
     B.dash.quad(P(sa, Math.min(t0, t1), y), P(sb, Math.min(t0, t1), y), P(sb, Math.max(t0, t1), y), P(sa, Math.max(t0, t1), y), up, [[0.15, 0], [0.15, 0], [0.15, 1], [0.15, 1]]);
