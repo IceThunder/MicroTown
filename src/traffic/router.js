@@ -64,14 +64,14 @@ export function createRouter(plan) {
     return t;
   }
   /** road to take at `node` towards the table's target, -1 when nothing is better than turning round */
-  function next(node, fromRoad, tab, rng, allow) {
+  function next(node, fromRoad, tab, rng, allow, pen, jit = 0.25) {
     let best = -1, bc = 1e18, fallback = -1;
     for (const rid of adj[node]) {
       if (allow && !allow(rid)) continue;
       const m = rFrom[rid] === node ? rTo[rid] : rFrom[rid];
       if (rid === fromRoad) { fallback = rid; continue; }
       if (tab[m] >= 1e8) continue;                       // other component (water / isolated)
-      const c = (rTime[rid] + tab[m]) * (1 + 0.25 * rng());
+      const c = (rTime[rid] + tab[m] + (pen ? pen(rid) : 0)) * (1 + jit * rng());
       if (c < bc) { bc = c; best = rid; }
     }
     return best >= 0 ? best : fallback;
