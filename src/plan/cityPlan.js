@@ -14,6 +14,7 @@ import * as PROFILE from './profile.js';
 import { planTransitSites, buildTransit } from './transit.js';
 import { buildFacilities, countFacilities } from './facilities.js';
 import { planCompounds, COMPOUND_FLOOR_H } from './compounds.js';
+import { buildDistricts } from './districts.js';
 const { LAYOUT: PL, COUNT, categoryOfUse } = PROFILE;
 
 export const SEED = 20261214;
@@ -869,6 +870,8 @@ export function generatePlan(seed = SEED) {
   plan.transit = buildTransit(plan, transitSites); // pushes station doors after the generated ones
   plan.facilities = buildFacilities(plan);          // after transit: avoids sunken plazas
   plan.stats.facilities = countFacilities(plan.facilities);
+  plan.districts = buildDistricts(plan);           // after transit: stations get a districtId too (derived only, no RNG)
+  plan.stats.districts = plan.districts.map(d => ({ key: d.key, name: d.name, blocks: d.stats.blocks, population: d.stats.population, stations: d.stats.stations }));
   for (const c of compounds) { // station ids are known only now
     const st = plan.transit.stations.find(q => `${q.anchor.x},${q.anchor.z}` === c.stationKey);
     c.stationId = st ? st.id : null; delete c.stationKey;
