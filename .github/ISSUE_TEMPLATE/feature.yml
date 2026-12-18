@@ -1,6 +1,7 @@
 name: 功能 / 任务
 description: 一项可以由一个人或一个 Agent 在一个 PR 内完成的工作
 title: "feat(<area>): "
+projects: ["IceThunder/2"]
 labels: ["type:feature"]
 body:
   - type: dropdown
