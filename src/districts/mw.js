@@ -9,8 +9,7 @@ const TRI_BUDGET = 125000, HOT_P = 0.13, HOT = 0.75, COLD = 0.035;   // hot 'lif
 export async function refine(kit) {
   const { THREE, ctx, plan, d, rng } = kit;
   const T0 = performance.now(), ph = {}, lap = (n) => { ph[n] = +(performance.now() - T0).toFixed(1); };
-  const K = buildItems(THREE), CELL = plan.CELL, HALF = plan.HALF, R = plan.ROAD_TYPES;
-  const typeFor = (i) => (i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street');
+  const K = buildItems(THREE), CELL = plan.CELL, HALF = plan.HALF, lineRoad = kit.lineRoad;
   const rect = d.rect;
 
   // ---- doors near the district (positions may have been moved by the hollow modules) ----
@@ -82,15 +81,15 @@ export async function refine(kit) {
 
   const i0 = Math.round((rect.minX + HALF) / CELL), i1 = Math.round((rect.maxX + HALF) / CELL);
   const j0 = Math.round((rect.minZ + HALF) / CELL), j1 = Math.round((rect.maxZ + HALF) / CELL);
-  const crossHalf = (idx) => R[typeFor(idx)].width / 2;
+  const crossHalf = (axis, idx) => lineRoad(axis, idx).width / 2;   // half right-of-way of the road along line idx
 
   const hotMemo = new Map(), hotList = [];
   const hotSeg = (axis, idx, s) => { const k = axis + idx + ':' + s; if (!hotMemo.has(k)) { const h = rng() < HOT_P; hotMemo.set(k, h); if (h) hotList.push([axis, idx, s]); } return hotMemo.get(k); };
   function walkLine(axis, idx, side) {          // axis 'z': N-S road at x = line idx; 'x': E-W road at z
-    const type = typeFor(idx), hw = R[type].width / 2, sw = R[type].sidewalk, W = WEIGHTS[type];
+    const lr = lineRoad(axis, idx), type = lr.type, hw = lr.width / 2, sw = lr.sidewalk, W = WEIGHTS[type], cross = axis === 'z' ? 'x' : 'z';
     const L = -HALF + idx * CELL, a0 = axis === 'z' ? j0 : i0, a1 = axis === 'z' ? j1 : i1;
     for (let s = a0; s < a1; s++) {
-      const base = -HALF + s * CELL, lo = base + crossHalf(s) + 7, hi = base + CELL - crossHalf(s + 1) - 7;
+      const base = -HALF + s * CELL, lo = base + crossHalf(cross, s) + 7, hi = base + CELL - crossHalf(cross, s + 1) - 7;
       const hot = hotSeg(axis, idx, s), dens = hot ? HOT : COLD;
       let t = lo + rng() * 3;
       while (t < hi) {
@@ -111,13 +110,13 @@ export async function refine(kit) {
   // ---- Earth-God shrines: one beside some street corners ----
   for (let i = i0 + 1; i < i1; i++) for (let j = j0 + 1; j < j1; j++) {
     if (rng() > 0.3) continue;
-    const X = -HALF + i * CELL, Z = -HALF + j * CELL, hx = crossHalf(i), hz = crossHalf(j);
+    const X = -HALF + i * CELL, Z = -HALF + j * CELL, hx = crossHalf('z', i), hz = crossHalf('x', j);
     const sx = rng() < 0.5 ? -1 : 1, sz = rng() < 0.5 ? -1 : 1;
     // on the z-line (north-south road) side of the corner, 9 m from the junction centre
     const ry = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
     for (let n = 0; n < 8; n++) {
       const t = Z + sz * (hz + 7 + n * 1.6 + rng() * 2);
-      if (tryPlace('shrine', X + sx * (hx + 0.65), t, ry, 0.1) || (R[typeFor(i)].sidewalk >= 4 && tryPlace('shrine', X + sx * (hx - 0.7), t, ry, 0.18))) break;
+      if (tryPlace('shrine', X + sx * (hx + 0.65), t, ry, 0.1) || (lineRoad('z', i).sidewalk >= 4 && tryPlace('shrine', X + sx * (hx - 0.7), t, ry, 0.18))) break;
     }
   }
 
@@ -127,7 +126,7 @@ export async function refine(kit) {
   lap('walk');
   // ---- clothes lines across the lanes: two poles at the lane edges, line at ~5 m (no collision at line height) ----
   const tryLaundry = (axis, idx, t) => {
-    const hw = R.street.width / 2, L = -HALF + idx * CELL, ry = axis === 'z' ? 0 : Math.PI / 2, e = hw + 0.2;
+    const hw = lineRoad(axis, idx).width / 2, L = -HALF + idx * CELL, ry = axis === 'z' ? 0 : Math.PI / 2, e = hw + 0.2;
     const cx = axis === 'z' ? L : t, cz = axis === 'z' ? t : L;
     const ends = [-e, e].map(o => axis === 'z' ? [L + o, t] : [t, L + o]);
     const b = { minX: Math.min(ends[0][0], ends[1][0]) - 0.1, maxX: Math.max(ends[0][0], ends[1][0]) + 0.1, minZ: Math.min(ends[0][1], ends[1][1]) - 0.1, maxZ: Math.max(ends[0][1], ends[1][1]) + 0.1 };
@@ -136,11 +135,11 @@ export async function refine(kit) {
     for (const [x, z] of ends) { const q = { minX: x - 0.08, maxX: x + 0.08, minZ: z - 0.08, maxZ: z + 0.08 }; mineAdd(q); kit.collider({ ...q, y0: 0, y1: 6 }); }
     triRun += K.laundry.tri; inst.laundry.push({ x: cx, y: 0.1, z: cz, ry });
   };
-  for (let i = i0 + 1; i < i1; i++) if (typeFor(i) === 'street') for (let s = j0; s < j1; s++) {
+  for (let i = i0 + 1; i < i1; i++) if (lineRoad('z', i).type === 'street') for (let s = j0; s < j1; s++) {
     const base = -HALF + s * CELL, hot = hotSeg('z', i, s);
     for (let t = base + 22; t < base + CELL - 20; t += 30 + rng() * 25) if (rng() < (hot ? 0.8 : 0.2)) tryLaundry('z', i, t);
   }
-  for (let j = j0 + 1; j < j1; j++) if (typeFor(j) === 'street') for (let s = i0; s < i1; s++) {
+  for (let j = j0 + 1; j < j1; j++) if (lineRoad('x', j).type === 'street') for (let s = i0; s < i1; s++) {
     const base = -HALF + s * CELL, hot = hotSeg('x', j, s);
     for (let t = base + 22; t < base + CELL - 20; t += 30 + rng() * 25) if (rng() < (hot ? 0.8 : 0.2)) tryLaundry('x', j, t);
   }
