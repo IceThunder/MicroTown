@@ -12,6 +12,7 @@
 // See src/hollow/samples/lrtStation.js (lrtLayouts) for the planning step and the exported hooks.
 import { cjkFont, S, pair, pick } from '../../core/i18n.js';
 import { lrtLayouts } from '../samples/lrtStation.js';
+import { patchInterior } from '../materials.js';
 
 const WT = 0.3, HW = 5.6, HK = 13.4;
 const CW = 0xd8d5cc, TEAL = 0x1e8a92, CONC = 0xcfcdc6;
@@ -43,12 +44,26 @@ function writer(api, T) {
     rng,
   };
 }
-const tools = (api, T, metal = 'metal') => {
+/** LRT-only materials: clones of the shared 'wall' / 'metal' (outdoor buildings keep the originals, untouched). Patched like the
+ *  hospital interiors so the downward faces (canopies, stair soffits, platform undersides) take the neutral ceiling level, not the brown ground bounce. */
+function lrtMats(lib) {
+  const m = lib.mats;
+  if (!m.lrtWall) {
+    m.lrtWall = patchInterior(m.wall.clone());
+    m.lrtWall.color.setHex(0xe4edf4);          // cool neutral multiplier: the station's beige vertex colours read as light grey, not brown
+    m.lrtMetal = patchInterior(m.metal.clone());
+    m.lrtMetal.color.setHex(0xdde4ea);
+    m.lrtMetal.metalness = 0.2; m.lrtMetal.roughness = 0.5;
+  }
+  return m;
+}
+const tools = (api, T, metal = 'lrtMetal', wall = 'lrtWall') => {
+  lrtMats(api.lib);
   const w = writer(api, T);
   return {
     w,
     C: w.col,
-    W: (x0, y0, z0, x1, y1, z1, c, o) => w.box('wall', x0, y0, z0, x1, y1, z1, { color: c, ...o }),
+    W: (x0, y0, z0, x1, y1, z1, c, o) => w.box(wall, x0, y0, z0, x1, y1, z1, { color: c, ...o }),
     M: (x0, y0, z0, x1, y1, z1, c, o) => w.box(metal, x0, y0, z0, x1, y1, z1, { color: c, ...o }),
     V: (x0, y0, z0, x1, y1, z1, c, o) => w.box('vc', x0, y0, z0, x1, y1, z1, { color: c, ...o }),
     Lm: (x0, y0, z0, x1, y1, z1, c, o) => w.box('lamp', x0, y0, z0, x1, y1, z1, { color: c, ...o }),
@@ -335,7 +350,7 @@ function upStairs(t, G) {
 function shell(api, L, G, slot) {
   const { X0, XK, X1, ZF, ZB, DX, PT, PB, bxc, bxP } = G;
   // shell: metal parts share the 'wall' material (one draw call less per 480 m chunk); the interior keeps the shiny 'metal'
-  const c = tools(api, G.ac, 'wall'), p = tools(api, G.ap, 'wall');
+  const c = tools(api, G.ac, 'lrtWall'), p = tools(api, G.ap, 'lrtWall');
   const { W, M, GL, C } = c;
   const lc = L.info.primary ? L.info.primary.colorN : 0x2fa84f;
   const XP = XK - WT;     // partition wall x0
@@ -389,7 +404,7 @@ function shell(api, L, G, slot) {
 
   platformShell(p, { PT, PB, lc, bxP, gaps: G.gaps, cut: null, gapSg: 1 });
   if (G.bp) {   // upper line: its own platform pair at deck level + the two stairs down to the lower platform
-    const bw = tools(api, G.bp, 'wall');
+    const bw = tools(api, G.bp, 'lrtWall');
     platformShell(bw, { PT: G.PTu, PB: G.PBu, lc: L.cross.info.primary ? L.cross.info.primary.colorN : lc, bxP: null, gaps: G.gapsB, cut: null, gapSg: 0 });
     upStairs(bw, G);
   }

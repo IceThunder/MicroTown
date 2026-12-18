@@ -161,6 +161,7 @@ export function buildUnderground(ctx) {
       }
       for (const b of u.basementLinks || []) {
         if (hollowSt && b.lobby) continue;
+        if (hollowLayout.linkByLot.has(b.lotId)) continue;   // built as a hollow link (src/hollow/city/undergroundLayout.js): its lobby / basement / corridor are drawn by the hollow layer
         const lot = plan.lots[b.lotId]; if (!lot) continue;
         const x0 = lot.minX ?? lot.x - lot.w / 2, x1 = lot.maxX ?? lot.x + lot.w / 2, z0 = lot.minZ ?? lot.z - lot.d / 2, z1 = lot.maxZ ?? lot.z + lot.d / 2;
         if (!rects.some((r) => r.lot === b.lotId)) {
