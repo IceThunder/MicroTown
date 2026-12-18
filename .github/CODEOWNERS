@@ -31,4 +31,8 @@
 /src/traffic/                   @IceThunder
 /src/player/                    @IceThunder
 /src/ui/                        @IceThunder
+/src/districts/                 @IceThunder
+/src/districts/kit.js           @IceThunder
+/src/districts/index.js         @IceThunder
+/DISTRICTS.md                   @IceThunder
 /scripts/                       @IceThunder

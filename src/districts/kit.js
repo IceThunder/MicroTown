@@ -1,0 +1,73 @@
+// Helpers handed to each district refinement module (DISTRICTS.md). Keeps every district self-contained:
+// own seeded RNG, own layer, placement checks against the shared world, cheap instancing + colliders.
+import * as THREE from 'three';
+import { mulberry32 } from '../core/rng.js';
+import { getColliders } from '../core/colliders.js';
+import { metroEntranceRects } from '../hollow/city/metro.js';
+
+export function createDistrictKit(ctx, d) {
+  const { plan } = ctx;
+  const group = new THREE.Group(); group.name = 'district:' + d.key;
+  const col = getColliders(ctx); col.ensure();
+  const keepOut = (() => { try { return metroEntranceRects(plan) || []; } catch { return []; } })();
+  const inRect = (x, z, r, q) => x + r > q.minX && x - r < q.maxX && z + r > q.minZ && z - r < q.maxZ;
+  const boxes = [];
+  // walk-in buildings (hollow entries; shells may stream in later) bucketed in a 40 m grid, only those touching this district
+  const HG = 40, hollowGrid = new Map();
+  if (ctx.hollow) for (const e of ctx.hollow.entries.values()) {
+    const q = e.bounds; if (!q || !inRect((q.minX + q.maxX) / 2, (q.minZ + q.maxZ) / 2, Math.max(q.maxX - q.minX, q.maxZ - q.minZ), d.rect)) continue;
+    for (let i = Math.floor(q.minX / HG); i <= Math.floor(q.maxX / HG); i++) for (let j = Math.floor(q.minZ / HG); j <= Math.floor(q.maxZ / HG); j++) {
+      const k = i + ',' + j; (hollowGrid.get(k) || hollowGrid.set(k, []).get(k)).push(q);
+    }
+  }
+  const R = plan.ROAD_TYPES, CELL = plan.CELL, HALF = plan.HALF;
+  const typeFor = (i) => (i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street');
+  /** on a carriageway (cars drive here)? */
+  function onCarriageway(x, z, m = 0.5) {
+    const ii = Math.round((x + HALF) / CELL), jj = Math.round((z + HALF) / CELL);
+    if (Math.abs(x - (-HALF + ii * CELL)) <= R[typeFor(ii)].carriageway / 2 + m) return true;
+    if (Math.abs(z - (-HALF + jj * CELL)) <= R[typeFor(jj)].carriageway / 2 + m) return true;
+    return false;
+  }
+  return {
+    THREE, ctx, plan, d, group,
+    rng: mulberry32(0x5eed ^ (d.id * 7919 + 17)),          // deterministic per district
+    inside: (x, z) => inRect(x, z, 0, d.rect),
+    onCarriageway,
+    /** free spot for an object of radius r standing on the ground: inside the district, off the carriageway, not in metro /
+     *  underground entrances, not overlapping any existing collider (buildings, props, hollow shells, piers…) */
+    placeable(x, z, r = 0.6) {
+      if (!inRect(x, z, -r, d.rect) || onCarriageway(x, z) || Math.abs(ctx.terrainHeight(x, z)) > 0.3) return false;
+      for (const q of keepOut) if (inRect(x, z, r + 1, q)) return false;
+      if (col.hasHoles && col.inHole(x, z)) return false;
+      for (const q of hollowGrid.get(Math.floor(x / HG) + ',' + Math.floor(z / HG)) || []) if (inRect(x, z, r + 0.5, q)) return false;
+      return !hitBox(x, z, r);
+    },
+    /** InstancedMesh from geometry + material + [{x,y,z,ry,s}] — one draw call; static */
+    instanced(geo, mat, items, { cast = true, receive = false } = {}) {
+      if (!items.length) return null;
+      const m = new THREE.InstancedMesh(geo, mat, items.length), o = new THREE.Object3D();
+      items.forEach((t, i) => { o.position.set(t.x, t.y ?? 0, t.z); o.rotation.set(0, t.ry || 0, 0); o.scale.setScalar(t.s || 1); o.updateMatrix(); m.setMatrixAt(i, o.matrix); });
+      m.castShadow = cast; m.receiveShadow = receive; m.matrixAutoUpdate = false; m.userData.noCollide = true;
+      group.add(m); return m;
+    },
+    /** solid obstacle for player + vehicles (world AABB) */
+    collider(b) { boxes.push({ role: 'prop', ...b }); },
+    _finish() {
+      if (boxes.length) col.addSet('district:' + d.key, boxes);
+      if (group.children.length) {
+        ctx.addLayer('district:' + d.key, group);
+        ctx.lod?.register(group, { far: 1400, center: new THREE.Vector3(d.cx, 10, d.cz), radius: Math.hypot(d.rect.maxX - d.rect.minX, d.rect.maxZ - d.rect.minZ) / 2 });
+      }
+      return { meshes: group.children.length, colliders: boxes.length };
+    },
+  };
+  function hitBox(x, z, r) {
+    const G = 40;
+    for (let i = Math.floor((x - r) / G); i <= Math.floor((x + r) / G); i++) for (let j = Math.floor((z - r) / G); j <= Math.floor((z + r) / G); j++) {
+      const a = col.cell(i, j); if (!a) continue;
+      for (const b of a) if (b.y0 < 2 && b.y1 > 0.3 && inRect(x, z, r, b)) return true;
+    }
+    return false;
+  }
+}
