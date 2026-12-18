@@ -3,7 +3,8 @@
 //  Click = ctx.player.teleport to a spot in front of the entrance, facing it (player mode is enabled when off).
 //    buildTeleportList(ctx)  ->  ctx.teleportList = { open, close, toggle }
 // =====================================================================
-import { S, t } from '../core/i18n.js';
+import { S, t, pick } from '../core/i18n.js';
+import { districtAt } from '../plan/districts.js';
 import { getPlaces, getRecents, goToPlace, teleportToSpot, placeName } from './places.js';
 import { iconURL } from './uiIcons.js';
 import { openModal, closeModal, registerHotkey, addQuickButton } from './modal.js';
@@ -14,6 +15,8 @@ const TXT = {
   none: S('无匹配结果', 'No match', '該当なし'),
   empty: S('暂无记录。传送后会出现在这里。', 'Nothing yet. Places you teleport to appear here.', 'まだありません。'),
   hint: S('点击目的地传送 · Esc 关闭', 'Click a destination to teleport · Esc to close', '行き先をクリックで移動 · Escで閉じる'),
+  allDist: S('全部行政区', 'All districts', '全地区'),
+  dist: S('行政区', 'District', '地区'),
   btn: S('传送', 'Teleport', 'テレポート'),
 };
 
@@ -28,17 +31,22 @@ export function buildTeleportList(ctx) {
   const search = el('input', 'mt-input'); search.type = 'search'; search.placeholder = TXT.search; search.setAttribute('aria-label', TXT.title);
   head.append(title, close);
   const list = el('div', 'mt-tp-list');
-  card.append(head, search, list, el('p', 'mt-hint', TXT.hint));
+  const filt = el('label', 'mt-tp-filter'); const sel = el('select'); filt.append(el('span', null, TXT.dist), sel);
+  sel.append(new Option(TXT.allDist, ''));
+  for (const d of ctx.plan.districts || []) sel.append(new Option(pick(d.names), String(d.id)));
+  sel.addEventListener('change', render);
+  card.append(head, search, filt, list, el('p', 'mt-hint', TXT.hint));
   root.append(card);
   document.body.append(root); // body, not #ui-root: must sit above the player's HUD hints (z 50)
 
   const openGroups = new Set(['transit']);  // category / sub-group keys the user expanded
 
-  function itemBtn(name, sub, icon, lines, onclick) {
+  function itemBtn(name, sub, icon, lines, onclick, dist) {
     const b = el('button', 'mt-tp-item'); b.type = 'button'; b.title = name;
     if (icon) { const im = el('img', 'mt-tp-ic'); im.src = iconURL(icon, 40); im.alt = ''; b.append(im); }
     b.append(el('span', 'mt-tp-name', name));
     if (lines && lines.length) { const w = el('span', 'mt-tp-lines'); for (const l of lines) { const i = el('i'); i.style.background = l.color; i.title = l.name || l.id; w.append(i); } b.append(w); }
+    if (dist != null && ctx.plan.districts) { const d = ctx.plan.districts[dist]; if (d) { const w = el('span', 'mt-tp-dist'); const i = el('i'); i.style.background = d.color; w.append(i, document.createTextNode(pick(d.names))); b.append(w); } }
     if (sub) b.append(el('small', null, sub));
     b.addEventListener('click', onclick);
     return b;
@@ -53,20 +61,21 @@ export function buildTeleportList(ctx) {
 
   function render() {
     const q = search.value.trim().toLowerCase();
-    const searching = !!q;
+    const searching = !!q || !!sel.value;
+    const dsel = sel.value === '' ? null : +sel.value;
     const { cats } = getPlaces(ctx);
     const frag = document.createDocumentFragment();
     let total = 0;
     for (const cat of cats) {
       if (cat.id === 'recent') {
-        const rec = getRecents().filter((r) => !q || r.label.toLowerCase().includes(q));
+        const rec = getRecents().filter((r) => (!q || r.label.toLowerCase().includes(q)) && (dsel == null || districtAt(ctx.plan, r.x, r.z)?.id === dsel));
         if (!rec.length && searching) continue;
         const d = section('recent', cat.label, rec.length, searching);
         if (!rec.length) d.append(el('p', 'mt-empty', TXT.empty));
-        for (const r of rec) d.append(itemBtn(r.label, `${Math.round(r.x)}, ${Math.round(r.z)}`, null, null, () => { teleportToSpot(ctx, r); hide(); }));
+        for (const r of rec) d.append(itemBtn(r.label, `${Math.round(r.x)}, ${Math.round(r.z)}`, null, null, () => { teleportToSpot(ctx, r); hide(); }, districtAt(ctx.plan, r.x, r.z)?.id));
         total += rec.length; frag.append(d); continue;
       }
-      const items = cat.items.filter((p) => !q || placeName(p).toLowerCase().includes(q) || String(p.sub).toLowerCase().includes(q) || cat.label.toLowerCase().includes(q));
+      const items = cat.items.filter((p) => (dsel == null || p.district === dsel) && (!q || placeName(p).toLowerCase().includes(q) || String(p.sub).toLowerCase().includes(q) || cat.label.toLowerCase().includes(q) || (p.district != null && pick(ctx.plan.districts[p.district].names).toLowerCase().includes(q))));
       if (!items.length) continue;
       total += items.length;
       const d = section(cat.id, cat.label, items.length, searching);
@@ -75,7 +84,7 @@ export function buildTeleportList(ctx) {
       const order = [...subs.entries()].sort((a, b) => (a[1][0].subOrder ?? 0) - (b[1][0].subOrder ?? 0));
       for (const [sub, ps] of order) {
         if (order.length > 1) d.append(el('div', 'mt-tp-sub', `${sub} · ${ps.length}`));
-        for (const p of ps) d.append(itemBtn(placeName(p), null, p.noIcon ? null : p.icon, p.lines, () => { if (goToPlace(ctx, p)) hide(); }));
+        for (const p of ps) d.append(itemBtn(placeName(p), null, p.noIcon ? null : p.icon, p.lines, () => { if (goToPlace(ctx, p)) hide(); }, p.district));
       }
       frag.append(d);
     }
@@ -86,7 +95,7 @@ export function buildTeleportList(ctx) {
   function show() {
     root.hidden = false;
     openModal('teleport', hide);
-    search.value = ''; render(); search.focus();
+    search.value = ''; sel.value = ''; render(); search.focus();
   }
   function hide() { root.hidden = true; search.blur(); closeModal('teleport'); }
   const toggle = () => (root.hidden ? show() : hide());

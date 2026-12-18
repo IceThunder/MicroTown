@@ -5,6 +5,7 @@
 //  All names come from the plan (names objects) or S()/N(); nothing is hard-coded text.
 // =====================================================================
 import { N, S, pick, nameOf } from '../core/i18n.js';
+import { districtAt } from '../plan/districts.js';
 
 export const FACE = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 
@@ -106,7 +107,7 @@ export function getPlaces(ctx) {
   if (cache) return cache;
   const plan = ctx.plan;
   const all = [];
-  const add = (p) => { p.id = all.length; all.push(p); return p; };
+  const add = (p) => { p.id = all.length; p.district = districtAt(plan, p.x, p.z)?.id ?? null; all.push(p); return p; };
 
   // doors of open (hollow / public) buildings per lot; first ground-floor room door per lot
   const openByLot = new Map(), roomByLot = new Map();

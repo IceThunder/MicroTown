@@ -77,6 +77,13 @@ function renderBase(plan, px) {
     line(r.a, r.b);
   }
 
+  // district boundaries (arterial grid), thin dashed
+  if (plan.districts) {
+    g.save(); g.strokeStyle = 'rgba(40,50,70,.75)'; g.lineWidth = Math.max(1, px / SIZE); g.setLineDash([4 * px / SIZE, 3 * px / SIZE]);
+    for (const d of plan.districts) g.strokeRect(X(d.rect.minX), Y(d.rect.minZ), (d.rect.maxX - d.rect.minX) * s, (d.rect.maxZ - d.rect.minZ) * s);
+    g.restore();
+  }
+
   // elevated railway along z = railway.z
   const rw = plan.railway;
   g.strokeStyle = RAIL;
