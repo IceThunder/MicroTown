@@ -1,6 +1,7 @@
 name: Bug 报告
 description: 游戏里遇到的问题（卡住、穿墙、掉落、报错、画面异常……）
 title: "fix(<area>): "
+projects: ["IceThunder/2"]
 labels: ["type:bug"]
 body:
   - type: dropdown

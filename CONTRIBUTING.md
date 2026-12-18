@@ -117,7 +117,7 @@ CI（`.github/workflows/ci.yml`）会自动执行构建、规划统计和无界�
 |---|---|
 | **Issues + 表单** | Bug、功能、任务、RFC 四种模板（`.github/ISSUE_TEMPLATE/`），必填区域和验收标准 |
 | **标签** | `area:*`（区域）、`type:*`（类型）、`rfc`、`plan-change`、`needs:api`、`blocked`、`good first issue`、`agent`（由 AI Agent 执行） |
-| **Projects 看板** | Backlog → Ready → In progress → Review → Done；自定义字段：区域、迭代、预估 |
+| **Projects 看板** | [MicroTown 开发看板](https://github.com/users/IceThunder/projects/2)：Backlog → Ready → In progress → Review → Done；字段：区域、执行者、优先级、预估(天)、迭代。用表单新建的 Issue 会自动加入看板 |
 | **Milestones** | 每轮迭代一个里程碑，例如「交通效率」「分区地图与细化」「剧情」 |
 | **Draft PR** | 认领任务的信号。看板上能看到谁在改哪个区域 |
 | **CODEOWNERS** | 按目录自动请负责人评审（`.github/CODEOWNERS`） |

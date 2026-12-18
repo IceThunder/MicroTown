@@ -1,6 +1,7 @@
 name: RFC / 接口变更
 description: 修改共享文件或接口（main.js、core、plan、hollow/index.js、合约文档、新依赖）
 title: "rfc(<area>): "
+projects: ["IceThunder/2"]
 labels: ["rfc"]
 body:
   - type: textarea
