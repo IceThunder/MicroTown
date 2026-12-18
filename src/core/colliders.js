@@ -2,14 +2,16 @@
 // baked street-prop / park meshes (poles, lamps, signals, shelters, vending machines, guard rails, benches, trunks).
 // One 40 m grid for people (all boxes) and one for vehicles (only boxes that touch a carriageway).
 // Box: { minX, maxX, minZ, maxZ, y0, y1, role?, noVeh? }  (noVeh: sits under a deck, vehicles drive over it)
+import { getRoadQuery } from '../plan/roadQuery.js';
+
 const GC = 40;
 const key = (i, j) => (i + 256) * 512 + (j + 256);
 
 export function getColliders(ctx) {
   if (ctx._colliders) return ctx._colliders;
   if (!ctx.colliders) ctx.colliders = [];
-  const plan = ctx.plan, HALF = plan.HALF, CELL = plan.CELL, RT = plan.ROAD_TYPES;
-  const typeFor = (i) => (i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street');
+  const plan = ctx.plan, HALF = plan.HALF;
+  const rq = ctx.roadQuery || getRoadQuery(plan);
   const grid = new Map(), vgrid = new Map();
   let derived = null, builtReg = -1, builtExtra = -1;
   const stats = { derived: 0, total: 0, veh: 0, buildMs: 0, deriveMs: 0 };
@@ -76,18 +78,8 @@ export function getColliders(ctx) {
     stats.derived = derived.length; stats.deriveMs = performance.now() - t0;
   }
 
-  function touchesRoad(b) {
-    const m = 0.3; // boxes touching the carriageway (+ a little) matter to vehicles
-    for (let ax = 0; ax < 2; ax++) {
-      const lo = ax === 0 ? b.minX : b.minZ, hi = ax === 0 ? b.maxX : b.maxZ;
-      const i0 = Math.max(0, Math.floor((lo - 12 + HALF) / CELL)), i1 = Math.min(plan.N_CELLS, Math.ceil((hi + 12 + HALF) / CELL));
-      for (let i = i0; i <= i1; i++) {
-        const c = -HALF + i * CELL, h = RT[typeFor(i)].carriageway / 2 + m;
-        if (c + h > lo && c - h < hi) return true;
-      }
-    }
-    return false;
-  }
+  // boxes touching the carriageway (+ 0.3 m) matter to vehicles; the 12 m lookup pad is the legacy grid-strip pad
+  const touchesRoad = (b) => rq.touchesCarriageway(b.minX, b.maxX, b.minZ, b.maxZ, 0.3);
   const owned = new Set();
   function put(map, b, pad, own) {
     const i0 = Math.floor((b.minX - pad) / GC), i1 = Math.floor((b.maxX + pad) / GC);

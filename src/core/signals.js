@@ -49,6 +49,14 @@ export function timeToGreen(ix, axis, t) {
   return mine < GREEN ? 0 : CYCLE - mine;
 }
 
+/** phase axis ('x' | 'z') of the approach on road `road` (id or object). */
+function approachAxis(plan, road) {
+  const r = typeof road === 'number' ? plan.roads[road] : road;
+  if (r.axis === 'x' || r.axis === 'z') return r.axis;
+  const d = r.dir || { x: r.b.x - r.a.x, z: r.b.z - r.a.z };
+  return Math.abs(d.x) >= Math.abs(d.z) ? 'x' : 'z';
+}
+
 /** Build ctx.signals (called by main.js before modules build). */
 export function createSignals(plan) {
   const ids = new Set();
@@ -59,6 +67,10 @@ export function createSignals(plan) {
     /** 'green'|'yellow'|'red' for movement along axis; uncontrolled intersections are always 'green' */
     state: (ixId, axis) => (ids.has(ixId) ? axisState(plan.intersections[ixId], axis, sig.time) : 'green'),
     timeToGreen: (ixId, axis) => (ids.has(ixId) ? timeToGreen(plan.intersections[ixId], axis, sig.time) : 0),
+    /** per-approach state (RFC 0001 B.7): `road` = road id (or road object) of the leg the vehicle enters on. Axis-aligned legs
+     *  use their axis phase; oblique legs (axis null, boulevard / ramp T-junctions, P1+) use the dominant heading. Same phases as state(). */
+    stateApproach: (ixId, road) => (ids.has(ixId) ? axisState(plan.intersections[ixId], approachAxis(plan, road), sig.time) : 'green'),
+    timeToGreenApproach: (ixId, road) => (ids.has(ixId) ? timeToGreen(plan.intersections[ixId], approachAxis(plan, road), sig.time) : 0),
   };
   return sig;
 }

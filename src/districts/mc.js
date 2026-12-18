@@ -8,10 +8,10 @@ import { Builder, Frame, C, lightColumn, bollard, planter, treePit, bench, bikeD
 
 const DISC = new THREE.CylinderGeometry(1, 1, 1, 24);
 const SIDEWALK_Y = 0.18, PAD_Y = 0.1;
-const roadHalf = (c, R) => { const t = c % 480 === 0 ? 'arterial' : c % 240 === 0 ? 'avenue' : 'street'; return R[t]; };
 
 export async function refine(kit) {
-  const t0 = performance.now(), { ctx, plan, d, rng, group } = kit, R = plan.ROAD_TYPES, rect = d.rect;
+  const t0 = performance.now(), { ctx, plan, d, rng, group } = kit, rect = d.rect;
+  const lineAt = (axis, c) => kit.lineRoad(axis, Math.round((c + plan.HALF) / plan.CELL));   // road along the grid line at coordinate c
   const B = new Builder(), E = new Builder(), scr = [];
   const occ = new Map(), OG = 8;                       // own occupancy {x,z,r}, 8 m grid
   const free = (x, z, r) => {
@@ -55,14 +55,14 @@ export async function refine(kit) {
   // ---------------- sidewalk furniture strip along arterials / avenues ----------------
   const lines = [-480, -240, 0, 240, 480];
   for (const vert of [true, false]) for (const L of lines) {
-    const lt = roadHalf(L, R), art = L % 480 === 0;
+    const lt = lineAt(vert ? 'z' : 'x', L), art = lt.type === 'arterial', crossAxis = vert ? 'x' : 'z';
     for (const s of [-1, 1]) {
       if ((L === 480 && s === 1) || (L === -480 && s === -1)) continue;        // outside the district
       const F = new Frame(B, E, vert, L, s, SIDEWALK_Y);
       const off = art ? 11.9 : 7.85;  // furniture centre line distance from road centre
       for (let k = 0; k < 8; k++) {
         const c0 = -480 + 120 * k, c1 = c0 + 120;
-        const u0 = c0 + roadHalf(c0, R).width / 2 + 7, u1 = c1 - roadHalf(c1, R).width / 2 - 7;   // crosswalk setbacks
+        const u0 = c0 + lineAt(crossAxis, c0).width / 2 + 7, u1 = c1 - lineAt(crossAxis, c1).width / 2 - 7;   // crosswalk setbacks
         const mid = (u0 + u1) / 2, r = rng();
         const kind = art
           ? (r < 0.22 ? 'dock' : r < 0.42 ? 'rider' : r < 0.62 ? 'totem' : r < 0.85 ? 'trees' : 'planters')

@@ -11,6 +11,7 @@ import { createFillWorld, CS, GAP } from './world.js';
 import { Acc, makeFillMaterial, rgb } from './geo.js';
 import { themeOf, coverColors } from './themes.js';
 import { fillLot, LEVEL } from './recipes.js';
+import { fillPublicLot } from './landmarks.js';
 
 const PAD_ZONES = new Set(['cbd', 'commercial', 'resHigh', 'resLow', 'industrial', 'civic']);
 const SOLID_TILE = 960, COVER_TILE = 1920, MAX_TRIS = 1000000;
@@ -18,7 +19,7 @@ const SOLID_TILE = 960, COVER_TILE = 1920, MAX_TRIS = 1000000;
 export async function buildFill(ctx) {
   const t0 = performance.now(), { plan } = ctx, HALF = plan.HALF;
   if (typeof location !== 'undefined' && /[?&]nofill\b/.test(location.search)) return null;
-  const world = createFillWorld(ctx);
+  const world = createFillWorld(ctx), nopublic = typeof location !== 'undefined' && /[?&]nopublic\b/.test(location.search);   // ?nopublic: before/after screenshots
   const nT = Math.ceil(HALF * 2 / SOLID_TILE), tiles = new Array(nT * nT).fill(null);
   const boxes = [];
   const S = {
@@ -47,6 +48,7 @@ export async function buildFill(ctx) {
     const rng = mulberry32(Math.imul(b.id + 1, 2654435761) ^ 0x1f33a5);
     for (const id of b.lots) {
       const lot = plan.lots[id];
+      if (world.isPublicLot(lot)) { if (!nopublic && fillPublicLot(bd, lot, th, rng, S)) stats.public = (stats.public || 0) + 1; continue; }
       if (!world.generic.has(lot.use) || lot.landmarkId != null) continue;
       fillLot(bd, lot, th, rng, S, b.zone); stats.lots++;
     }
@@ -77,7 +79,7 @@ export async function buildFill(ctx) {
   const tm0 = performance.now(); world.col.addSet('fill', boxes); const tAdd = performance.now() - tm0;
   const covMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const covGroup = new THREE.Group(); covGroup.name = 'fillCover';
-  const report = { blocks: stats.blocks, lots: stats.lots, gaps: stats.gaps, trees: S.trees, lamps: S.lamps, colliders: boxes.length, solidTris: tris, solidCalls: calls, addSetMs: +tAdd.toFixed(1), geoMs: +tGeo.toFixed(1), fillMs: +tFill.toFixed(1), rasterMs: +tRaster.toFixed(1), phase1Ms: +(performance.now() - t0).toFixed(1) };
+  const report = { blocks: stats.blocks, lots: stats.lots, publicLots: stats.public || 0, gaps: stats.gaps, trees: S.trees, lamps: S.lamps, colliders: boxes.length, solidTris: tris, solidCalls: calls, addSetMs: +tAdd.toFixed(1), geoMs: +tGeo.toFixed(1), fillMs: +tFill.toFixed(1), rasterMs: +tRaster.toFixed(1), phase1Ms: +(performance.now() - t0).toFixed(1) };
 
   function finalize() {
     const t1 = performance.now();
