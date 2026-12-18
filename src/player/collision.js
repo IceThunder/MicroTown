@@ -1,31 +1,22 @@
 // Spatial grid over ctx.buildingRegistry boxes + ground-surface helpers for the player.
 import { distToRiver, lakeNorm } from '../plan/cityPlan.js';
 import { getColliders } from '../core/colliders.js';
+import { createRoadQuery } from '../plan/roadQuery.js';
 
 const GCELL = 40;
 
 export function createWorldQuery(ctx) {
   const { plan, terrainHeight } = ctx;
-  const L = plan.LEVELS, HALF = plan.HALF, CELL = plan.CELL;
-  const RT = plan.ROAD_TYPES;
-  const typeFor = (i) => (i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street');
+  const HALF = plan.HALF;
+  const rq = ctx.roadQuery || createRoadQuery(plan, { terrainHeight });
   const col = getColliders(ctx);
   let stamp = 0;
 
-  // bridge rectangles (decks stay walkable over water)
-  const bridgeRects = [];
-  for (const r of plan.roads) {
-    if (!r.isBridge) continue;
-    const h = r.width / 2;
-    bridgeRects.push({ minX: Math.min(r.a.x, r.b.x) - (r.axis === 'x' ? 0 : h), maxX: Math.max(r.a.x, r.b.x) + (r.axis === 'x' ? 0 : h),
-      minZ: Math.min(r.a.z, r.b.z) - (r.axis === 'z' ? 0 : h), maxZ: Math.max(r.a.z, r.b.z) + (r.axis === 'z' ? 0 : h) });
-  }
-  for (const ix of plan.intersections) if (ix.inWater) bridgeRects.push({ minX: ix.x - 17, maxX: ix.x + 17, minZ: ix.z - 17, maxZ: ix.z + 17 });
-
   const ensure = () => col.ensure();
 
+  /** a bridge deck (any non-grade surface) covers (x,z) */
   function onBridge(x, z) {
-    for (const r of bridgeRects) if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) return true;
+    for (const o of rq.surfacesAt(x, z)) if (o.structure !== 'grade') return true;
     return false;
   }
   function waterAt(x, z) {
@@ -38,22 +29,7 @@ export function createWorldQuery(ctx) {
     const ov = ctx.groundOverride && ctx.groundOverride(x, z);   // underground stations (open interior): the interior boxes are the only floors
     if (ov !== undefined && ov !== null) return ov;
     if (col.hasHoles) { const h = col.inHole(x, z); if (h) return h.y ?? -40; }   // hollow-building terrain hole: only standable colliders count
-    if (onBridge(x, z)) return L.bridgeDeck;
-    const t = terrainHeight(x, z);
-    if (t < -0.05) return t;
-    const ii = Math.round((x + HALF) / CELL), jj = Math.round((z + HALF) / CELL);
-    let best = Infinity;
-    if (ii >= 0 && ii <= plan.N_CELLS) {
-      const d = Math.abs(x - (-HALF + ii * CELL)), s = RT[typeFor(ii)];
-      if (d <= s.carriageway / 2) best = L.road; else if (d <= s.width / 2) best = L.sidewalk;
-    }
-    if (jj >= 0 && jj <= plan.N_CELLS) {
-      const d = Math.abs(z - (-HALF + jj * CELL)), s = RT[typeFor(jj)];
-      const h = d <= s.carriageway / 2 ? L.road : d <= s.width / 2 ? L.sidewalk : Infinity;
-      if (h < best) best = h;
-    }
-    if (best === Infinity) best = L.ground;
-    return best;
+    return rq.groundY(x, z);   // paved level (road / sidewalk / ground) incl. bridge decks, terrain below -0.05 wins
   }
   /** highest building top that can be stood on at (x,z) given feet height */
   function supportY(x, z, feetY, step) {
