@@ -61,8 +61,12 @@ export function buildParking(plan, { side = -1 } = {}) {
     const lx = bx + tx * s + side * tz * off, lz = bz + tz * s - side * tx * off;
     const nx = side * tz, nz = -side * tx;
     const out = road.width / 2 - off + 0.4;                  // lane -> block edge
+    // exits leave from a second mouth 9 m further along the road, so a car turning in and a car waiting to pull out never need the same spot
+    const es = Math.min(s + 9, L - 17);                 // always downstream of the entrance (merge ends at es + 6, before the junction box)
+    const elx = bx + tx * es + side * tz * off, elz = bz + tz * es - side * tx * off;
     return {
-      r, d, s, lane: k, lx, lz, nx, nz, mx: lx + nx * out, mz: lz + nz * out, ix: lx + nx * (out + 5.5), iz: lz + nz * (out + 5.5),
+      r, d, s, es, elx, elz, emx: elx + nx * out, emz: elz + nz * out,
+      lane: k, lx, lz, nx, nz, mx: lx + nx * out, mz: lz + nz * out, ix: lx + nx * (out + 5.5), iz: lz + nz * (out + 5.5),
       U: d > 0 ? road.from : road.to, node: d > 0 ? road.to : road.from, rank: rank[road.type], roadType: road.type,
     };
   }
@@ -104,6 +108,7 @@ export function buildParking(plan, { side = -1 } = {}) {
     const site = mk(KIND_PUBLIC, f.name, lot.x, lot.z, f.capacity || 40, 1, acc, { facilityId: f.id, lotId: lot.id, surface, rot, lw: w, ld: d, face });
     if (surface) layoutSurface(site, lot, rot, w, d);
     if (surface && site.nBays > 0) { site.cap = site.nBays; site.vis = true; }
+    if (site.vis) { site.es = site.s; site.elx = site.lx; site.elz = site.lz; site.emx = site.mx; site.emz = site.mz; }
     site.w = Math.pow(site.cap, 0.6) * (site.vis ? 3 : 1);          // small surface lots are popular: they are what fills up
   }
   function layoutSurface(site, lot, rot, w, d) {
