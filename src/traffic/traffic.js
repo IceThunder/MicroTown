@@ -116,6 +116,7 @@ const BOX_M = QP0.has('boxM') ? +QP0.get('boxM') : 0.5, BOX_LK = QP0.has('boxLK'
 const BIKE_LANE = QP0.get('bike') === '1', BIKE_EDGE = 0.42;   // two-wheelers ride in a kerb strip; cars pass them
 const CONFLICT_WINDOWS = QP0.get('win') === '1', WIN_M = QP0.has('winM') ? +QP0.get('winM') : 1.0;   // (off by default: 1 overlap of 0.3 m seen at WIN_M 0.5)   // junction conflicts as time windows at the crossing point
 const PEND_FREE = QP0.has('pend') ? +QP0.get('pend') : 0.4;   // a lane counts as free for the next car once the one turning into it is this far through its turn
+const NOBOX = QP0.get('nobox') === '1', NORED = QP0.get('nored') === '1';   // diagnostics only: upper bounds on what junction logic / signals cost
 const STUCK_REMOVE = 180;                           // s: a vehicle standing this long out of view is taken off the road
 const K_COUNT = KD.map(k => Math.round(k[7] * FLEET_SCALE * (k[14] === 1 ? CAR_MUL : 1)));
 const K_ALLOW = KD.map(k => k[8]);
@@ -347,6 +348,7 @@ export function buildTraffic(ctx) {
   let frameNo = 0;
   // 0 green, 1 yellow, 2 red for travel along axis index ax (cached per frame)
   function lightState(n, ax) {
+    if (NORED) return 0;
     const k = n * 2 + ax;
     if (stStamp[k] !== frameNo) {
       const st = sig.state(n, ax === 0 ? 'x' : 'z');
@@ -952,7 +954,10 @@ export function buildTraffic(ctx) {
     const dx = qX[i] - camP.x, dz = qZ[i] - camP.z;
     if (dx * dx + dz * dz < 80 * 80) return false;
     flow.removed++;
-    if (flow.remLog.length < 40) flow.remLog.push(`${KD[vKind[i]][0]} road${vRoad[i]} s${vS[i].toFixed(0)} why${vWhy[i]} hit${vHit[i]} gb${vGB[i]} box${vBoxJ[i]} site${vSite[i]} q${vQ[i]} t${hourNow().toFixed(1)}`);
+    if (flow.remLog.length < 40) {
+      const bj = vGB[i] >= 0 ? vGB[i] : vHit[i], bl = bj >= 0 ? `${KD[vKind[bj]][0]} m${vMode[bj]} road${vRoad[bj]} d${vDir[bj]} L${vLane[bj]} s${vS[bj].toFixed(1)} v${vV[bj].toFixed(1)} turn${vInTurn[bj]} stop${vStop[bj].toFixed(0)} gb${vGB[bj]} hit${vHit[bj]} dist${Math.hypot(qX[bj] - qX[i], qZ[bj] - qZ[i]).toFixed(1)}` : '-';
+      flow.remLog.push(`${KD[vKind[i]][0]} road${vRoad[i]} d${vDir[i]} L${vLane[i]} s${vS[i].toFixed(1)} turn${vInTurn[i]} why${vWhy[i]} hit${vHit[i]} gb${vGB[i]} t${hourNow().toFixed(1)} || blocker: ${bl}`);
+    }
     if (MANAGED[vKind[i]]) toAbstract(i); else { vAct[i] = 0; vLeave[i] = 0; if (!vPend[i]) { vPend[i] = 1; pendCount++; } }
     vStop[i] = 0;
     return true;
@@ -999,17 +1004,17 @@ export function buildTraffic(ctx) {
   }
   function startMerge(i, st) {
     const t0x = tdx(st.r, st.d), t0z = tdz(st.r, st.d);
-    rawP[0] = qX[i]; rawP[1] = qZ[i]; rawP[2] = st.lx; rawP[3] = st.lz; rawP[4] = st.lx + t0x * 6; rawP[5] = st.lz + t0z * 6;
+    rawP[0] = qX[i]; rawP[1] = qZ[i]; rawP[2] = st.elx; rawP[3] = st.elz; rawP[4] = st.elx + t0x * 6; rawP[5] = st.elz + t0z * 6;
     setAnim(i, 3);
     vMode[i] = MD_MERGE;
   }
   // can a car pull out of the driveway onto the kerb lane right now? (time gap behind, room ahead)
   function laneGapOK(st) {
     const key = (st.r * 2 + (st.d > 0 ? 0 : 1)) * 2 + st.lane;
-    if (pendTo[key] && st.s < 40) return false;
+    if (pendTo[key] && st.es < 40) return false;
     for (let p = bucket[key]; p < bucket[key + 1]; p++) {
       const j = order[p], sj = vS[j];
-      if (sj > st.s - 9 - 2.4 * vV[j] && sj < st.s + 10) return false;
+      if (sj > st.es - 9 - 2.4 * vV[j] && sj < st.es + 10) return false;
     }
     return true;
   }
@@ -1024,7 +1029,12 @@ export function buildTraffic(ctx) {
     v += Math.max(-3 * dt, Math.min(2 * dt, vt - v));
     if (v < 0.5) v = 0.5;
     vV[i] = v;
-    const S = Math.min(total, S0 + v * dt);
+    let S = Math.min(total, S0 + v * dt);
+    if (md === MD_EXITA) {                         // the mouth is taken by another exiting car: stop 6 m short instead of stacking on it
+      const ow = sites[vCur[i]].exitCar;
+      if (ow >= 0 && ow !== i && S > total - 6) { S = Math.max(S0, Math.min(S, total - 6)); v = 0; vV[i] = 0; }
+      else if (ow < 0 && S > total - 6) sites[vCur[i]].exitCar = i;      // claim the mouth before arriving at it
+    }
     vAnimS[i] = S;
     let k = vAnimK[i];
     while (k < n - 2 && animC[b + k + 1] < S) k++;
@@ -1038,7 +1048,7 @@ export function buildTraffic(ctx) {
     const hl = Math.hypot(hx, hz) || 1; hx /= hl; hz /= hl;
     pS = hx; pC = hz;
     // never drive a scripted path into another vehicle (a queue may have formed in the lane meanwhile): wait instead
-    if (md === MD_MERGE || md === MD_ENTER) {
+    {
       const cx0 = gCell(pX, -1), cx1 = gCell(pX, 1), cz0 = gCell(pZ, -1), cz1 = gCell(pZ, 1);
       let blocked = false;
       for (let cz = cz0; cz <= cz1 && !blocked; cz++) for (let cx = cx0; cx <= cx1 && !blocked; cx++) {
@@ -1046,6 +1056,7 @@ export function buildTraffic(ctx) {
           if (j === i) continue;
           const ddx = qX[j] - pX, ddz = qZ[j] - pZ, rr = 0.5 * (vLen[i] + vLen[j]) + 1;
           if (ddx * ddx + ddz * ddz > rr * rr) continue;
+          if (ddx * hx + ddz * hz < 0) continue;                 // behind us: moving forward cannot hit it (and it must not wait for us)
           if (obbGap(pX, pZ, hx, hz, vLen[i], vWid[i], qX[j], qZ[j], qHx[j], qHz[j], vLen[j], vWid[j]) < 0.35) { blocked = true; break; }
         }
       }
@@ -1062,7 +1073,7 @@ export function buildTraffic(ctx) {
     if (md === MD_ENTER) { parkCar(i, st, vBay[i]); }
     else if (md === MD_EXITA) { vMode[i] = MD_EXITW; vV[i] = 0; }
     else {                                       // merged: now an ordinary driver on the kerb lane
-      vRoad[i] = st.r; vDir[i] = st.d; vLane[i] = st.lane; vS[i] = st.s + 6;
+      vRoad[i] = st.r; vDir[i] = st.d; vLane[i] = st.lane; vS[i] = st.es + 6;
       vInTurn[i] = 0; vGo[i] = 0; vWait[i] = 0; vBlkT[i] = 0; vBrk[i] = 0; vRevLeft[i] = 0; vHold[i] = 0; vIgn[i] = -1; vStuckT[i] = 0; vStop[i] = 0; vHit[i] = -1; vGB[i] = -1;
       vMode[i] = MD_DRIVE; vCur[i] = -1; vTries[i] = 0; vT0[i] = simT; flow.dStartDep++;
       if (st.exitCar === i) st.exitCar = -1;
@@ -1115,7 +1126,7 @@ export function buildTraffic(ctx) {
       } else {
         leaveSite(i, st);
         st.exitCar = i;
-        qX[i] = st.mx; qZ[i] = st.mz; qHx[i] = -st.nx; qHz[i] = -st.nz;
+        qX[i] = st.emx; qZ[i] = st.emz; qHx[i] = -st.nx; qHz[i] = -st.nz;
         vMode[i] = MD_EXITW; vV[i] = 0; vAct[i] = 1;
       }
       vLen[i] = DIM[vKind[i]].L; vWid[i] = DIM[vKind[i]].W;
@@ -1568,6 +1579,7 @@ export function buildTraffic(ctx) {
   const vBoxJ = new Int32Array(N).fill(-1);   // who we are waiting for (debug)
   function boxConflict(i) {
     vBoxJ[i] = -1;
+    if (NOBOX) return false;
     const oi = i * 8;
     const vi = vV[i];
     const dC = Math.max(0, rLen[vRoad[i]] - TURN_R - vS[i]);
@@ -2236,6 +2248,20 @@ export function buildTraffic(ctx) {
           vPurp[i] = P_LEAVE; vDepG[i] = gT - 1; vMinS[i] = 0; vDepS[i] = 0; k++;
         }
         return k;
+      },
+      q(i, o) { o.x = qX[i]; o.z = qZ[i]; o.hx = qHx[i]; o.hz = qHz[i]; o.L = vLen[i]; o.W = vWid[i]; o.mode = vMode[i]; o.act = vAct[i] === 1; return o; },
+      animStuck() {   // scripted-drive cars standing still: what is next to them?
+        const o = [];
+        for (const i of MG) if (vAct[i] && vMode[i] >= MD_ENTER && vMode[i] <= MD_MERGE && vV[i] < 0.1) {
+          const nb = [];
+          for (let j = 0; j < N; j++) {
+            if (j === i || !vAct[j]) continue;
+            const dx = qX[j] - qX[i], dz = qZ[j] - qZ[i]; if (dx * dx + dz * dz > 100) continue;
+            nb.push(`${KD[vKind[j]][0]}#${j} m${vMode[j]} d${Math.hypot(dx, dz).toFixed(1)} proj${(dx * qHx[i] + dz * qHz[i]).toFixed(1)} gap${obbGap(qX[i], qZ[i], qHx[i], qHz[i], vLen[i], vWid[i], qX[j], qZ[j], qHx[j], qHz[j], vLen[j], vWid[j]).toFixed(2)}`);
+          }
+          o.push({ i, mode: vMode[i], site: vMode[i] === MD_ENTER ? vSite[i] : vCur[i], animS: +vAnimS[i].toFixed(1), nb });
+        }
+        return o;
       },
       nodeCross, turnCnt,
       profile: { n: 0, sv: 0, stopped: 0, cause: {}, green: {}, samples: 0 },
