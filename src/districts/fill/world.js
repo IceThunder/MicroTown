@@ -11,6 +11,10 @@ const GENERIC = new Set(['office', 'hotel', 'residentialTower', 'commercial', 'm
 const FAC_SIZE = { ebike_parking: [10, 4], ev_charging: [14, 6], battery_swap: [6, 5], ev_swap: [18, 10], express_point: [6, 5], express_hub: [30, 22], logistics_hub: [60, 34], waste_station: [22, 16], cleaning_depot: [26, 18], fuel_station: [28, 18], parking_garage: [50, 50], parking_surface: [40, 40] };
 const SIDE = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 const G = 40;
+/** block-scale public landmarks whose grounds the fill dresses (src/districts/fill/landmarks.js) */
+export const PUBLIC_GROUNDS = new Set(['cityHall', 'government', 'policeHQ', 'fireStation', 'hospital', 'library', 'museum', 'stadium', 'university',
+  'schoolElementary', 'schoolJunior', 'schoolHigh', 'parkHouse', 'communityHall']);
+const PAD_Y = 0.155;      // landmark builders paint the lot pad at y 0.14; anything above that is their own ground detail / props
 
 export function createFillWorld(ctx) {
   const { plan } = ctx, col = getColliders(ctx); col.ensure();
@@ -19,12 +23,14 @@ export function createFillWorld(ctx) {
   // walk-in shells (surface part only)
   const hollow = new Map();
   if (ctx.hollow) for (const e of ctx.hollow.entries.values()) { const q = e.bounds; if (q && q.y1 > 0.5) bucket(hollow, q, q); }
+  const isPublicLot = (lot) => !!lot && lot.landmarkId != null && PUBLIC_GROUNDS.has(lot.use) && plan.landmarks[lot.landmarkId]?.scale === 'block';
   // ground-floor door lanes (runtime positions: hollow modules may have moved them)
   const doors = new Map();
   for (const d of plan.doors || []) {
     if ((d.floor || 0) !== 0 || d.lobbyGhost) continue;
-    const f = SIDE[d.facing] || [0, 1], hw = d.kind === 'room' ? 2.4 : 3.2;
-    const q = { x: d.x, z: d.z, fx: f[0], fz: f[1], hw, out: d.type === 'shop' || d.type === 'mall' ? 7 : 6 };
+    const f = SIDE[d.facing] || [0, 1], pub = isPublicLot(plan.lots[d.lotId]);
+    const hw = d.kind === 'room' ? 2.4 : pub ? 4 : 3.2;
+    const q = { x: d.x, z: d.z, fx: f[0], fz: f[1], hw, out: pub ? 16 : d.type === 'shop' || d.type === 'mall' ? 7 : 6 };
     // lane rect (axis aligned): outward `out` m, 1.5 m behind the door, +-hw across
     const ax = f[0] !== 0;
     q.minX = ax ? Math.min(d.x - f[0] * 1.5, d.x + f[0] * q.out) : d.x - hw; q.maxX = ax ? Math.max(d.x - f[0] * 1.5, d.x + f[0] * q.out) : d.x + hw;
@@ -76,6 +82,12 @@ export function createFillWorld(ctx) {
     const lots = b.lots.map(id => plan.lots[id]);
     for (const lot of lots) {
       const q = { minX: lot.minX, maxX: lot.maxX, minZ: lot.minZ, maxZ: lot.maxZ };
+      if (isPublicLot(lot)) {      // public grounds: claim the lot; what the landmark builder drew on it is blocked further down
+        const i0 = Math.max(0, Math.floor((q.minX - x0) / CS)), i1 = Math.min(nx - 1, Math.ceil((q.maxX - x0) / CS) - 1);
+        const j0 = Math.max(0, Math.floor((q.minZ - z0) / CS)), j1 = Math.min(nz - 1, Math.ceil((q.maxZ - z0) / CS) - 1);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const c = j * nx + i; if (lotOf[c] < 0) { lotOf[c] = lot.id; fillable++; } }
+        continue;
+      }
       if (!GENERIC.has(lot.use) || lot.landmarkId != null || facLots.has(lot.id)) { mark(q); continue; }
       const i0 = Math.max(0, Math.floor((q.minX - x0) / CS)), i1 = Math.min(nx - 1, Math.ceil((q.maxX - x0) / CS) - 1);
       const j0 = Math.max(0, Math.floor((q.minZ - z0) / CS)), j1 = Math.min(nz - 1, Math.ceil((q.maxZ - z0) / CS) - 1);
@@ -115,6 +127,7 @@ export function createFillWorld(ctx) {
     for (const q of drives) if (hit(q, b)) mark(q, 0, 6);
     for (const q of facRects) if (hit(q, b)) { if (q.soft) { if (q.fx > b.minX - 4 && q.fx < b.maxX + 4 && q.fz > b.minZ - 4 && q.fz < b.maxZ + 4) mark({ minX: q.fx - q.r, maxX: q.fx + q.r, minZ: q.fz - q.r, maxZ: q.fz + q.r }, 0, 7); } else mark(q, 0, 7); }
     for (const q of keepOut) if (hit(q, b)) mark(q, 3, 8);
+    if (lots.some(isPublicLot)) for (const q of paintedOf(b)) mark(q, q.m, 10);
     // ground that is not flat ground (river banks, basins)
     const sample = ctx.terrainHeight;
     let near = false;
@@ -131,7 +144,49 @@ export function createFillWorld(ctx) {
     for (let i = Math.floor(b.minX / G); i <= Math.floor(b.maxX / G); i++) for (let j = Math.floor(b.minZ / G); j <= Math.floor(b.maxZ / G); j++) out.push(i + ',' + j);
     return out;
   }
-  return { rasterBlock, col, generic: GENERIC };
+  // ---- what the landmark builders drew on the public lots (fences, poles, trees, cars, courts, tracks, plazas, parking ...) ----
+  let painted = null;
+  function scanPainted() {
+    painted = new Map();
+    const lots = plan.lots.filter(isPublicLot), gs = new Map();
+    for (const l of lots) for (let i = Math.floor(l.minX / 100); i <= Math.floor(l.maxX / 100); i++) for (let j = Math.floor(l.minZ / 100); j <= Math.floor(l.maxZ / 100); j++) (gs.get(i + ',' + j) || gs.set(i + ',' + j, []).get(i + ',' + j)).push(l);
+    const add = (x0, x1, z0, z1, m) => {
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, l = (gs.get(Math.floor(cx / 100) + ',' + Math.floor(cz / 100)) || []).find((q) => cx > q.minX && cx < q.maxX && cz > q.minZ && cz < q.maxZ);
+      if (!l) return;
+      (painted.get(l.blockId) || painted.set(l.blockId, []).get(l.blockId)).push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, m });
+    };
+    const root = ctx.layers?.get('landmarks'); if (!root) return;
+    const v = { x: 0, y: 0, z: 0 };
+    root.traverse((o) => {
+      if (!o.isMesh || !o.geometry || o.material?.blending === 2) return;     // additive light pools: not solid
+      const g = o.geometry, pos = g.attributes.position, idx = g.index, col = g.attributes.color;
+      if (o.isInstancedMesh) {
+        if (!g.boundingBox) g.computeBoundingBox();
+        const bb = g.boundingBox, M = o.instanceMatrix.array, ex = Math.max(bb.max.x, -bb.min.x, bb.max.z, -bb.min.z);
+        for (let n = 0; n < o.count; n++) {
+          const sx = Math.hypot(M[n * 16], M[n * 16 + 2]), r = ex * sx, px = M[n * 16 + 12], pz = M[n * 16 + 14];
+          add(px - r, px + r, pz - r, pz + r, 0.1);
+        }
+        return;
+      }
+      const n = idx ? idx.count : pos.count;
+      const X = [0, 0, 0], Y = [0, 0, 0], Z = [0, 0, 0];
+      for (let t = 0; t < n; t += 3) {
+        for (let k = 0; k < 3; k++) { const i = idx ? idx.getX(t + k) : t + k; X[k] = pos.getX(i); Y[k] = pos.getY(i); Z[k] = pos.getZ(i); }
+        const yMax = Math.max(Y[0], Y[1], Y[2]), yMin = Math.min(Y[0], Y[1], Y[2]);
+        if (yMax <= PAD_Y || yMin > 2.6) continue;
+        const x0 = Math.min(X[0], X[1], X[2]), x1 = Math.max(X[0], X[1], X[2]), z0 = Math.min(Z[0], Z[1], Z[2]), z1 = Math.max(Z[0], Z[1], Z[2]);
+        if (x1 - x0 > 60 && z1 - z0 > 60) continue;
+        if (yMax - yMin < 0.002 && yMax <= 0.21) {      // flat ground paint: skip painted lines and pale plaza paving (the fill re-dresses those)
+          if (Math.min(x1 - x0, z1 - z0) < 0.4) continue;
+          if (yMax <= 0.2 && col && (0.3 * col.getX(idx ? idx.getX(t) : t) + 0.59 * col.getY(idx ? idx.getX(t) : t) + 0.11 * col.getZ(idx ? idx.getX(t) : t)) > 0.62) continue;
+        }
+        add(x0, x1, z0, z1, Math.max(Y[0], Y[1], Y[2]) - Math.min(Y[0], Y[1], Y[2]) > 0.5 ? 0.2 : 0);
+      }
+    });
+  }
+  const paintedOf = (b) => { if (!painted) scanPainted(); return painted.get(b.id) || []; };
+  return { rasterBlock, col, generic: GENERIC, isPublicLot };
 }
 
 /** metres from every free cell centre to the nearest blocked cell centre (3-4 chamfer, 0 for blocked) */
