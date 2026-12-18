@@ -14,8 +14,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - name: Build
@@ -23,7 +23,7 @@ jobs:
       - run: mkdir -p .scratch/ci
       - name: Plan stats (deterministic plan)
         run: npm run plan:stats | tee .scratch/ci/plan-stats.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: plan-stats
           path: .scratch/ci/plan-stats.txt
@@ -34,8 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - name: Install Chromium (version matching playwright-core)
@@ -45,7 +45,7 @@ jobs:
           mkdir -p .scratch/ci
           export CHROMIUM=$(node -e "console.log(require('playwright-core').chromium.executablePath())")
           SMALL=1 NOUI=1 node scripts/shot.mjs "$PWD/.scratch/ci/shots" overview far | tee .scratch/ci/smoke.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: smoke-shots
