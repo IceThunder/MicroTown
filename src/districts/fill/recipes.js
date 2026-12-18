@@ -5,7 +5,7 @@ import { T, themeOf } from './themes.js';
 import * as P from './props.js';
 
 const OWN_FLATS = new Set(['apartment', 'apartmentLow', 'factory', 'warehouse']);   // buildings.js paints lot flats up to y 0.21
-export const LEVEL = [0.13, 0.24];
+export const LEVEL = [0.13, 0.24, 0.23];      // [2] = public landmark grounds (above the landmark pad 0.14 and its paint lines 0.2)
 const HOUSE_Y = 0.19;                                                              // garden flat of houses (no cover on them)
 
 export function groupOf(lot, zone) {

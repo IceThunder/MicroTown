@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../core/rng.js';
 import { getColliders } from '../core/colliders.js';
+import { getRoadQuery } from '../plan/roadQuery.js';
 import { metroEntranceRects } from '../hollow/city/metro.js';
 
 export function createDistrictKit(ctx, d) {
@@ -20,20 +21,23 @@ export function createDistrictKit(ctx, d) {
       const k = i + ',' + j; (hollowGrid.get(k) || hollowGrid.set(k, []).get(k)).push(q);
     }
   }
-  const R = plan.ROAD_TYPES, CELL = plan.CELL, HALF = plan.HALF;
-  const typeFor = (i) => (i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street');
+  const rq = ctx.roadQuery || getRoadQuery(plan), CELL = plan.CELL, HALF = plan.HALF;
   /** on a carriageway (cars drive here)? */
-  function onCarriageway(x, z, m = 0.5) {
-    const ii = Math.round((x + HALF) / CELL), jj = Math.round((z + HALF) / CELL);
-    if (Math.abs(x - (-HALF + ii * CELL)) <= R[typeFor(ii)].carriageway / 2 + m) return true;
-    if (Math.abs(z - (-HALF + jj * CELL)) <= R[typeFor(jj)].carriageway / 2 + m) return true;
-    return false;
+  const onCarriageway = (x, z, m = 0.5) => rq.onCarriageway(x, z, m);
+  /** road along grid line idx: axis 'z' = N-S road at x = -HALF+idx*CELL, 'x' = E-W road at z. -> {type,width,carriageway,sidewalk} (cached;
+   *  sampled at the middle of the district along the line via roadQuery.frontage, which falls back to the grid rule where the segment was dropped) */
+  const lineMemo = new Map();
+  function lineRoad(axis, idx) {
+    const k = axis + idx; let v = lineMemo.get(k); if (v) return v;
+    const c = -HALF + idx * CELL, m = axis === 'z' ? (d.rect.minZ + d.rect.maxZ) / 2 : (d.rect.minX + d.rect.maxX) / 2;
+    v = axis === 'z' ? rq.frontage({ i: idx, minX: c + 1, cz: m }, 'west') : rq.frontage({ j: idx, minZ: c + 1, cx: m }, 'north');
+    lineMemo.set(k, v); return v;
   }
   return {
     THREE, ctx, plan, d, group,
     rng: mulberry32(0x5eed ^ (d.id * 7919 + 17)),          // deterministic per district
     inside: (x, z) => inRect(x, z, 0, d.rect),
-    onCarriageway,
+    onCarriageway, lineRoad, roadQuery: rq,
     /** free spot for an object of radius r standing on the ground: inside the district, off the carriageway, not in metro /
      *  underground entrances, not overlapping any existing collider (buildings, props, hollow shells, piers…) */
     placeable(x, z, r = 0.6) {
