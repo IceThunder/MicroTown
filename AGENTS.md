@@ -190,3 +190,12 @@ Pipeline order (src/main.js):
   - Tower outline lighting at night.
 - **Religious sites:** Chinese Taoist (道观) and Buddhist (寺庙) temples. No Japanese shrine elements.
 - **Brands:** fictional only.
+
+## B8. Space classification (INTERIORS.md §0)
+- **Public spaces are hollow walk-in buildings** (src/hollow, no scene switch). This covers public buildings and facilities, schools, stations, shops, malls, underground streets and ground-floor lobbies.
+- **Private spaces are separately loaded detail rooms** (src/interior, E to enter). This covers high-floor offices, cinema auditoriums, homes, villas and hotel rooms.
+- Ownership, renting and access permissions come only after multiplayer, and need an RFC first.
+
+## B9. Out of scope
+- **Story content** is not part of this project. Others may build it in forks or branches. It is not merged into main unless a shared interface is needed (RFC).
+- **Vehicle driving** (roadmap) must be built together with road-maintenance and traffic-police systems so player vehicles can never gridlock the city. RFC first.
