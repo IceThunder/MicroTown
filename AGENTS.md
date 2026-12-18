@@ -172,11 +172,12 @@ export function buildX(ctx) { ... }   // may be async; registered in the pipelin
 | traffic | src/traffic/** | vehicles, parking, trips, routing, gateways |
 | player | src/player/** | character, collision queries, camera |
 | ui | src/ui/** | HUD, minimap, city map, teleport list, door icons |
+| districts | src/districts/<key>.js | per-district refinement, one file per district (DISTRICTS.md); kit.js / index.js are maintainer-owned |
 
 Pipeline order (src/main.js):
 1. World: terrain, water, parks, roads, bridges, railway.
 2. Buildings: buildings, compounds, landmarks, entrances, facilities, streetProps, frontage, signage.
-3. Traffic and walk-in buildings: traffic, hollow.
+3. Traffic and walk-in buildings: traffic, hollow, districts.
 4. UI: hud, minimap, underground, undergroundToggle.
 5. Player and interiors: player, interior, interactables, openInterior, doorInteraction.
 6. Navigation UI: doorIcons, teleportList, cityMap.

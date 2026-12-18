@@ -85,6 +85,7 @@ src/
   player/            角色、碰撞查询、相机
   interaction/       门交互（E 提示）
   ui/                HUD、小地图、城市地图、传送列表、门图标
+  districts/         分区细化：每个区一个文件（nw.js … se.js），见 DISTRICTS.md
 scripts/             planStats / shot / inspect 测试工具
 docs:                AGENTS.md（Agent 合约）、CONTRIBUTING.md（协作流程）、HOLLOW.md（空心建筑合约）、INTERIORS.md（室内合约）
 ```
@@ -97,6 +98,7 @@ docs:                AGENTS.md（Agent 合约）、CONTRIBUTING.md（协作流�
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Issue、分支、PR、评审、合并流程，模块归属，防冲突规则 |
 | [HOLLOW.md](HOLLOW.md) | 空心建筑框架合约与全城推广记录 |
 | [INTERIORS.md](INTERIORS.md) | 住宅房间与室内 builder 合约 |
+| [DISTRICTS.md](DISTRICTS.md) | 9 个行政区与分区细化合约（一区一文件） |
 
 ## 路线图
 

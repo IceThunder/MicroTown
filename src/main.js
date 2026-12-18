@@ -34,6 +34,7 @@ import { buildDoorInteraction } from './interaction/doorInteraction.js';
 import { buildDoorIcons } from './ui/doorIcons.js';
 import { buildTeleportList } from './ui/teleportList.js';
 import { buildCityMap } from './ui/cityMap.js';
+import { buildDistrictDetails } from './districts/index.js';
 import { buildOpenInteriors } from './interior/open/manager.js';
 import { createInteractables } from './interior/interact/interactables.js';
 import { buildEntrances } from './buildings/entrances.js';
@@ -194,7 +195,9 @@ const pipeline = [
   ['roads', buildRoads], ['bridges', buildBridges], ['railway', buildRailway],
   ['buildings', buildBuildings], ['compounds', buildCompounds], ['landmarks', buildLandmarks], ['entrances', buildEntrances], ['facilities', buildFacilities],
   ['streetProps', buildStreetProps], ['frontage', buildFrontage], ['signage', buildSignage], ['traffic', buildTraffic],
-  ['hollow', buildHollowSamples], ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
+  ['hollow', buildHollowSamples],
+  ['districts', buildDistrictDetails],   // per-district refinement (src/districts/<key>.js, DISTRICTS.md); after hollow: avoids walk-in buildings
+  ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
 ];
 const buildReport = [];
 async function build() {
