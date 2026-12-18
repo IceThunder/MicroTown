@@ -50,7 +50,7 @@ export function createMaterialLib(ctx) {
 
   mats.wall = vc();
   mats.metal = vc({ roughness: 0.35, metalness: 0.6 });
-  mats.vc = patchInterior(vc({ emissive: 0xffe2b0, emissiveIntensity: 0.12 }));
+  mats.vc = patchInterior(vc({ emissive: 0xfff6ea, emissiveIntensity: 0.12 }));   // near-neutral: the old 0xffe2b0 tinted every interior beige (#5)
   mats.lamp = patchInterior(vc({ emissive: 0xffffff, emissiveIntensity: 0.8, roughness: 0.4 }), { ceil: false, lamp: true });
   mats.glass = new THREE.MeshStandardMaterial({ color: 0x9cc3d4, roughness: 0.06, metalness: 0.25, transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide, emissive: 0xffd9a0, emissiveIntensity: 0 });
 
