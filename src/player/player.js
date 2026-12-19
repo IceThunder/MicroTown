@@ -164,8 +164,8 @@ export function buildPlayer(ctx) {
   // refFeet: level the free-spot search works on (0 = street; the player's own level while unsticking underground / on a platform,
   // so a player stuck in a metro concourse or on an LRT platform is freed on that level, not lifted to the street)
   let refFeet = 0;
-  const gY = (x, z) => Math.max(world.groundY(x, z), world.supportY(x, z, refFeet, STEP));
-  const clearAt = (x, z, r) => (refFeet === 0 || Math.abs(gY(x, z) - refFeet) < 1) && !world.waterAt(x, z) && !world.hitBox(x, z, r, gY(x, z), HEIGHT, STEP);
+  const gY = (x, z) => Math.max(world.groundY(x, z, refFeet), world.supportY(x, z, refFeet, STEP));
+  const clearAt = (x, z, r) => (refFeet === 0 || Math.abs(gY(x, z) - refFeet) < 1) && !world.waterAt(x, z, refFeet) && !world.hitBox(x, z, r, gY(x, z), HEIGHT, STEP);
   // strict = also at least 6 of 8 points 1.8 m around are clear, so the spot is not a closed pocket
   function openAt(x, z) {
     if (!clearAt(x, z, RADIUS + 0.15)) return false;
@@ -178,7 +178,7 @@ export function buildPlayer(ctx) {
     const seen = new Set([key(0, 0)]), q = [[0, 0]];
     for (let h = 0; h < q.length && q.length < 7000; h++) {
       const [i, j] = q[h], wx = x + i * S, wz = z + j * S;
-      if (Math.hypot(i, j) * S >= 6 && Math.abs(world.groundY(wx, wz) - ROAD) < 0.02) return true;
+      if (Math.hypot(i, j) * S >= 6 && Math.abs(world.groundY(wx, wz, refFeet) - ROAD) < 0.02) return true;
       for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const ni = i + di, nj = j + dj, k = key(ni, nj);
         if (seen.has(k) || Math.hypot(ni, nj) * S > 40) continue;
@@ -192,7 +192,7 @@ export function buildPlayer(ctx) {
   function findFree(x, z, fx = 0, fz = 0, maxR = 6, roadOnly = false, looseOnly = false) {
     const y0 = gY(x, z) + 1.0;
     const seen = (qx, qz) => { const dx = qx - x, dz = qz - z, L = Math.hypot(dx, dz); return L < 0.01 || world.rayBoxes(x, y0, z, dx / L, 0, dz / L, L) >= L; };
-    const ok = (qx, qz, strict) => (!looseOnly || seen(qx, qz)) && (!roadOnly || Math.abs(world.groundY(qx, qz) - ctx.plan.LEVELS.road) < 0.02) && (strict ? openAt(qx, qz) && reaches(qx, qz) : clearAt(qx, qz, RADIUS + 0.1));
+    const ok = (qx, qz, strict) => (!looseOnly || seen(qx, qz)) && (!roadOnly || Math.abs(world.groundY(qx, qz, refFeet) - ctx.plan.LEVELS.road) < 0.02) && (strict ? openAt(qx, qz) && reaches(qx, qz) : clearAt(qx, qz, RADIUS + 0.1));
     const fa = fx || fz ? Math.atan2(fz, fx) : 0;
     for (const strict of looseOnly ? [false] : [true, false]) for (let r = 0; r <= maxR; r += 0.5) {
       const n = r === 0 ? 1 : Math.max(8, Math.round(r * 8));
@@ -230,10 +230,14 @@ export function buildPlayer(ctx) {
     if (face !== false) leaveInteriors(); // a teleport while inside any interior first exits it cleanly
     const p = { x, z };
     if (face === false) { P.teleportCount++; pos.set(p.x, y ?? world.groundY(p.x, p.z), p.z); vy = 0; grounded = y == null; snap = true; return pos; } // exact placement (interiors)
-    if (world.waterAt(p.x, p.z)) { // spiral outwards to the nearest dry spot
+    // level of the destination (roadsV2): an explicit y > 2 means a deck; a point that is open water at grade but has a deck over it
+    // (a bridge landmark) lands on the deck instead of being pushed to the bank; anything else is street level
+    const lvl = ctx.plan.roadsV2 ? (y != null && +y > 2 ? +y : world.waterAt(p.x, p.z, 0) ? (world.deckBelowY(p.x, p.z, 40) ?? 0) : 0) : 0;
+    refFeet = lvl > 2 ? lvl : 0;
+    if (world.waterAt(p.x, p.z, refFeet)) { // spiral outwards to the nearest dry spot
       search: for (let r = 4; r < 400; r += 4) for (let a = 0; a < 16; a++) {
         const qx = x + Math.cos(a / 16 * 6.283) * r, qz = z + Math.sin(a / 16 * 6.283) * r;
-        if (!world.waterAt(qx, qz)) { p.x = qx; p.z = qz; break search; }
+        if (!world.waterAt(qx, qz, refFeet)) { p.x = qx; p.z = qz; break search; }
       }
     }
     placeFree(p, face ? face[0] : 0, face ? face[1] : 0);
@@ -241,6 +245,7 @@ export function buildPlayer(ctx) {
     // inside a hollow-building terrain hole groundY is the -40 kill floor: stand on the street slab / floor collider instead
     let g = gY(pos.x, pos.z);
     if (g < -30) g = ctx.terrainHeight(pos.x, pos.z);
+    refFeet = 0;
     pos.y = y !== undefined && y !== null ? +y : fly ? g + 2 : g;
     vy = 0; grounded = y === undefined || y === null; snap = true; P.teleportCount++;
     return pos;
@@ -337,9 +342,9 @@ export function buildPlayer(ctx) {
   function tryMove(dx, dz) {
     const nx = pos.x + dx, nz = pos.z + dz;
     if (fly) { pos.x = nx; pos.z = nz; return; }
-    if (world.waterAt(nx, nz)) return;
+    if (world.waterAt(nx, nz, pos.y)) return;
     if (world.hitBox(nx, nz, RADIUS, pos.y, HEIGHT, STEP)) return;
-    const g = Math.max(world.groundY(nx, nz), world.supportY(nx, nz, pos.y, STEP));
+    const g = Math.max(world.groundY(nx, nz, pos.y), world.supportY(nx, nz, pos.y, STEP));
     if (g - pos.y > STEP) return;
     pos.x = nx; pos.z = nz;
   }
@@ -376,12 +381,15 @@ export function buildPlayer(ctx) {
     // vertical
     if (fly) {
       const up = (k('Space') ? 1 : 0) - (k('ControlLeft') || k('ControlRight') ? 1 : 0);
+      const y0 = pos.y;
       pos.y += up * P.speed * (sprint ? SPRINT : 1) * dt;
-      const floor = world.floorY(pos.x, pos.z) + 0.2;   // terrain, or the hole floor (hollow stations)
+      let floor = world.floorY(pos.x, pos.z) + 0.2;   // terrain, or the hole floor (hollow stations)
+      const deck = world.deckBelowY(pos.x, pos.z, y0); if (deck !== null && deck + 0.2 > floor) floor = deck + 0.2;   // roadsV2: flying down onto a deck lands on it
       if (pos.y < floor) pos.y = floor;
+      const ceil = world.ceilingY(pos.x, pos.z, y0); if (ceil !== Infinity) pos.y = Math.min(pos.y, Math.max(y0, ceil - HEIGHT));   // roadsV2: the deck underside is a ceiling
       grounded = false; vy = 0;
     } else {
-      const g = Math.max(world.groundY(pos.x, pos.z), world.supportY(pos.x, pos.z, pos.y, STEP));
+      const g = Math.max(world.groundY(pos.x, pos.z, pos.y), world.supportY(pos.x, pos.z, pos.y, STEP));
       if (grounded && k('Space')) { vy = JUMP_V; grounded = false; }
       if (grounded) {
         if (pos.y - g <= 0.5) pos.y = g; else { grounded = false; vy = 0; }
@@ -426,8 +434,10 @@ export function buildPlayer(ctx) {
     if (hit < want + 0.5) want = Math.max(0.8, hit - 0.5);
     if (snap || want < dist) dist = want; else dist += (want - dist) * (1 - Math.exp(-dt * 5));
     camera.position.copy(pivotS).addScaledVector(tmp, dist);
-    const floorY = Math.max(world.groundY(camera.position.x, camera.position.z), world.floorY(camera.position.x, camera.position.z)) + 0.6;
+    const floorY = Math.max(world.groundY(camera.position.x, camera.position.z, pos.y + 1.5), world.floorY(camera.position.x, camera.position.z)) + 0.6;   // roadsV2: the deck the player stands on, not one far above
     if (camera.position.y < floorY) camera.position.y = floorY;
+    const ceilY = world.ceilingY(camera.position.x, camera.position.z, pos.y);   // roadsV2: camera behind a player under a bridge stays below the deck
+    if (ceilY !== Infinity && pivotS.y < ceilY && camera.position.y > ceilY - 0.1) camera.position.y = ceilY - 0.1;
     camera.lookAt(pivotS);
     snap = false;
     controls.target.copy(pos); // keeps the sun/shadow frustum (main.js) centred on the player
