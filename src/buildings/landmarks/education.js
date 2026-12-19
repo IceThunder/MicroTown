@@ -1,6 +1,8 @@
-import { t as tx } from '../../core/i18n.js';
-const POSTMARK = tx('sg.post');
-import { PAD, ASPH, PAINT, C, pad, fence, fenceRect, treeRow, treeRect, bays, flagPole, lamp, AC, noRec, hollowMass } from './helpers.js';
+// Education & cultural landmarks: school, university, library, museum.
+import { PAD, ASPH, PAINT, C, pad, fence, fenceRect, treeRow, treeRect, bays, flagPole, lamp, AC, noRec, hollowMass } from "./helpers.js";
+import { T } from "./kit.js";
+function K_SPH() { return T.sphere(); }
+function T_ICO() { return T.ico(); }
 
 // ---------------- Schools ----------------
 export function school(k, L) {
@@ -117,8 +119,6 @@ export function university(k, L) {
   k.sign(L.jp, 'MICROTOWN UNIV.', 'wood', 0, PAD + 5.6, d / 2 - 1.6, 12, 1.5, 0, true);
   if (HO) k.flat(0, (zf + d / 2) / 2, 5, d / 2 - zf, PAD + 0.12, 0xd8d3c7);   // paved approach
 }
-import { T } from './kit.js';
-function K_SPH() { return T.sphere(); }
 
 // ---------------- Library ----------------
 export function library(k, L) {
@@ -179,40 +179,4 @@ export function museum(k, L) {
   k.cyl(24, PAD, 32, 2.2, 0.5, 0xb8b8b8, 8); k.geo(T_ICO(), 24, PAD + 3, 32, 2.2, 2.8, 2.2, 0.5, 0xd24a2a);
   k.geo(T_ICO(), -26, PAD + 2, 36, 1.6, 2.0, 1.6, 0.2, 0x2a6ac4);
   treeRect(k, -w / 2 + 3, -d / 2 + 3, w / 2 - 3, d / 2 - 3, 8, 0.9);
-}
-import { T as TT } from './kit.js';
-function T_ICO() { return TT.ico(); }
-
-// ---------------- Post office ----------------
-export function postOffice(k, L) {
-  const { w, d } = L;
-  const fl = Math.max(2, Math.min(4, L.floors || 2));
-  pad(k, L, 0xc2beb3);
-  const bw = Math.min(w - 4, 46), bd = Math.min(d - 12, 24);
-  k.fbox('B', 0, PAD, -d / 2 + bd / 2 + 2, bw, bd, fl, 3.8, 0xefe7d2, 0x8e9094);
-  k.box(0, PAD + fl * 3.8 - 1.2, -d / 2 + bd + 2.2, bw + 0.2, 1.2, 0.2, 0xd9101c);
-  k.sign(POSTMARK, L.en.toUpperCase().slice(0, 22), 'post', 0, PAD + fl * 3.8 + 2.4, -d / 2 + bd + 2, Math.min(bw, 16), Math.min(bw, 16) / 8, 0, true);
-  k.sign(POSTMARK + ' ' + L.jp, 'POST OFFICE', 'post', 0, 3.4, -d / 2 + bd + 2.15, Math.min(bw, 14), Math.min(bw, 14) / 8, 0, false);
-  k.flat(0, d / 2 - 5, w - 4, 10, ASPH, C.asph);
-  k.box(-w / 2 + 4, PAD, d / 2 - 11, 0.9, 1.4, 0.9, 0xd9101c);
-  k.car(w / 2 - 6, d / 2 - 5, Math.PI / 2, 0xf2f2f2); k.car(w / 2 - 12, d / 2 - 5, Math.PI / 2, 0xd9101c);
-  k.tree(-w / 2 + 3, -d / 2 + 3, 0.7);
-}
-
-// ---------------- Bank ----------------
-export function bank(k, L) {
-  const { w, d } = L;
-  const fl = Math.max(3, L.floors || 4);
-  pad(k, L, 0xc6c2b8);
-  const bw = Math.min(w - 4, 40), bd = Math.min(d - 8, 36);
-  const z0 = -d / 2 + bd / 2 + 2;
-  k.box(0, PAD, z0, bw, 5, bd, 0x8c8478, 0, 0x6c675d);             // stone base
-  k.fbox('C', 0, PAD + 5, z0, bw - 2, bd - 2, Math.max(1, fl - 1), 3.9, 0xd9e4eb, 0x7a7f84);
-  k.box(0, PAD, z0 + bd / 2 + 0.5, bw - 6, 3.6, 0.3, 0x2c3a46);   // ground glass
-  for (let i = -2; i <= 2; i++) k.cyl(i * (bw - 8) / 4, PAD, z0 + bd / 2 + 1.2, 0.35, 5, 0xd8d3c6, 8);
-  k.box(0, PAD + 4.9, z0 + bd / 2 + 1.2, bw - 4, 0.5, 2.2, 0xd8d3c6);
-  k.sign(L.jp, L.en.toUpperCase().slice(0, 20), 'dark', 0, PAD + 6.6, z0 + bd / 2 + 1.0, Math.min(bw - 6, 16), Math.min(bw - 6, 16) / 8, 0, false);
-  k.sign(L.jp, '', 'dark', 0, PAD + 5 + (fl - 1) * 3.9 + 2.6, z0 + bd / 2 - 1, 11, 1.4, 0, true);
-  k.flat(0, d / 2 - 3, w - 2, 5, PAD + 0.03, 0xdad6ca);
-  k.car(-w / 4, d / 2 - 2.5, Math.PI / 2, 0x222428); k.tree(w / 2 - 3, d / 2 - 3, 0.6); k.tree(-w / 2 + 3, d / 2 - 3, 0.6);
 }

@@ -1,17 +1,36 @@
 // =====================================================================
 //  Door interaction: walk to a door (player mode), press E to enter the room,
 //  E / Esc inside leaves and puts the player 1.2 m outside the door.
-//    buildDoorInteraction(ctx)  -> ctx.doorInteraction = { nearest(), enterDoor(id), busy }
+//    buildDoorInteraction(ctx)  -> ctx.doorInteraction = { nearest(), enterDoor(id), canEnterDoor(door, actor), addAccessGuard(fn), busy }
 //  Needs ctx.plan.doors, ctx.player, ctx.interior (module order: after both).
 //  NOTE: kind 'open' doors go through the same interior.enter flow; the room
 //  manager currently rejects them (placeholder until open interiors exist).
 // =====================================================================
 import { t } from '../core/i18n.js';
+import { getEvents } from '../core/events.js';
 const lab = (p, k) => { const s = t(p + k); return s === p + k ? k : s; };
 const CELL = 40, RANGE = 2.5, OUT = 1.2, HZ = 10;
 const FACE = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 
 export function buildDoorInteraction(ctx) {
+  const events = getEvents(ctx);
+  const guards = new Set();
+  const addAccessGuard = (fn) => {
+    if (typeof fn !== 'function') return () => false;
+    guards.add(fn);
+    return () => guards.delete(fn);
+  };
+  function canEnterDoor(door, actor = ctx.player) {
+    if (!door) return false;
+    if (typeof ctx.canEnterDoor === 'function') {
+      try { if (!ctx.canEnterDoor(door, actor)) return false; } catch (e) { console.error(e); return false; }
+    }
+    for (const fn of [...guards]) {
+      try { if (fn(door, actor, ctx) === false) return false; } catch (e) { console.error(e); return false; }
+    }
+    return true;
+  }
+
   const doors = (ctx.plan?.doors || []).filter(d => d.kind === 'room' || d.kind === 'open');
   const byId = new Map(doors.map(d => [d.id, d]));
   const grid = new Map();
@@ -63,12 +82,20 @@ export function buildDoorInteraction(ctx) {
     const d = typeof id === 'object' ? id : byId.get(id);
     const I = d && mgr(d), P = ctx.player;
     if (!d || !I || busy || inside()) return false;
+    if (!canEnterDoor(d, P)) {
+      events.emit('door:denied', { door: d, actor: P });
+      return false;
+    }
     busy = true; el.style.display = 'none';
-    const wasOn = P.enabled;
+    const wasOn = P?.enabled;
     if (wasOn) P.setEnabled(false);
     let ok = false;
+    events.emit('door:beforeEnter', { door: d, actor: P });
     try { ok = await I.enter(d.kind === 'open' ? d : d.id); } finally { busy = false; }
-    if (ok) active = { door: d, restore: wasOn };
+    if (ok) {
+      active = { door: d, restore: wasOn };
+      events.emit('door:enter', { door: d, actor: P });
+    }
     else if (wasOn) P.setEnabled(true);
     return ok;
   }
@@ -80,6 +107,7 @@ export function buildDoorInteraction(ctx) {
     ctx.interiorOnly = false; ctx.groundOverride = null; // never leave interior-only collision state behind
     ctx.player.teleport(d.x + f[0] * OUT, d.z + f[1] * OUT, undefined, f); // finds a clear, open spot on the facing side
     if (restore) ctx.player.setEnabled(true);
+    events.emit('door:exit', { door: d, actor: ctx.player });
   }
 
   function update(dt) {
@@ -105,7 +133,7 @@ export function buildDoorInteraction(ctx) {
   // drop the pending 'walk back out' teleport (used when something else teleports the player out of the interior); returns restore flag
   const cancel = () => { const r = active ? active.restore : false; active = null; return r; };
   const api = { cancel, nearest: () => cur || (ctx.player ? nearestTo(ctx.player.position.x, ctx.player.position.z) : null), enterDoor,
-    get busy() { return busy; } };
+    canEnterDoor, addAccessGuard, get busy() { return busy; } };
   ctx.doorInteraction = api;
   return api;
 }

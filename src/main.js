@@ -14,6 +14,7 @@ import { getPlan, terrainHeight } from './plan/cityPlan.js';
 import { createSignals } from './core/signals.js';
 import { createRoadQuery } from './plan/roadQuery.js';
 import { createLOD } from './core/lod.js';
+import { createSpatial } from './core/spatial.js';
 import { getRegion } from './core/region.js';
 
 import { buildTerrain } from './world/terrain.js';
@@ -151,6 +152,7 @@ const ctx = {
   },
   setTime(h) { ctx.time = ((h % 24) + 24) % 24; applyTime(); },
 };
+ctx.spatial = createSpatial(ctx);
 window.__city = ctx; // debug handle
 
 // ---------- Day / night ----------
