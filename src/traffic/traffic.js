@@ -1594,12 +1594,6 @@ export function buildTraffic(ctx) {
   // cleared it (time-to-conflict from the constant-acceleration model), when it is not held by its red light and
   // not stuck in a queue behind a standing car. Yielding vehicles simply wait outside; no teleport, no forced entry.
   const goesStraight = (k) => tdx(vNRoad[k], vNDir[k]) * tdx(vRoad[k], vDir[k]) + tdz(vNRoad[k], vNDir[k]) * tdz(vRoad[k], vDir[k]) > 0.97;
-  const OPP_LEFT = QP0.get('oppl') !== '0';
-  function approachDot(i, j) {
-    const ri = vInTurn[i] ? vSrcKey[i] >> 2 : vRoad[i], di = vInTurn[i] ? (((vSrcKey[i] >> 1) & 1) ? -1 : 1) : vDir[i];
-    const rj = vInTurn[j] ? vSrcKey[j] >> 2 : vRoad[j], dj = vInTurn[j] ? (((vSrcKey[j] >> 1) & 1) ? -1 : 1) : vDir[j];
-    return tdx(ri, di) * tdx(rj, dj) + tdz(ri, di) * tdz(rj, dj);
-  }
   const BZ = 10;
   const bzx = new Float64Array(BZ + 1), bzz = new Float64Array(BZ + 1);
   const vBoxJ = new Int32Array(N).fill(-1);   // who we are waiting for (debug)
@@ -1636,7 +1630,6 @@ export function buildTraffic(ctx) {
         let u0, dJ = 0;
         const vj = vV[j];
         const turning = vInTurn[j] === 1;
-        if (vNTK[i] === 2 && vNTK[j] === 2 && OPP_LEFT && approachDot(i, j) < -0.7) continue;   // oncoming far-side turners pass nose to nose (hard guard still applies)
         if (turning) {
           if (vSrcKey[j] === ownKey) continue;                               // same approach lane: following
           u0 = Math.max(0, (tProg[j] - 0.5 * vLen[j]) / tL[j]);
