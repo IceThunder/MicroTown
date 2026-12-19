@@ -48,7 +48,7 @@ npm run plan:stats   # 在 Node 中打印城市规划统计（不需要浏览器
 
 | 命令 | 作用 |
 |---|---|
-| `node scripts/shot.mjs <outDir> overview far` | 截图，并打印绘制调用、三角面数和控制台错误 |
+| `node scripts/shot.mjs <outDir> overview far` | 截图，并打印绘制调用、三角面数和控制台错误（`QUERY=roads=v2` 附加 URL 参数） |
 | `node scripts/inspect.mjs <route.json> <outDir> --dist <绝对路径> --small` | 第一人称巡查：按路线传送、行走、按键、截图，输出遥测数据 |
 
 ## 操作说明
