@@ -55,10 +55,10 @@ export function createInteriorManager(ctx) {
 
   // ---- template cache (LRU) ----
   const cache = new Map();
-  const getTemplate = (layoutId, tier) => {
+  const getTemplate = (layoutId, tier, doorObj) => {
     let t = cache.get(layoutId);
     if (t) { cache.delete(layoutId); cache.set(layoutId, t); return t; }
-    t = resolveRoom(layoutId, tier).build(layoutId);
+    t = resolveRoom(layoutId, tier).build(layoutId, doorObj);
     cache.set(layoutId, t);
     while (cache.size > 4) {
       const [k, old] = cache.entries().next().value;
@@ -167,7 +167,8 @@ export function createInteriorManager(ctx) {
     try {
       await fadeTo(1);
       hideCity();
-      const tpl = getTemplate(d.layoutId, d.tier);
+      const layoutId = d.layoutId || (d.type ? `${d.type}_${d.tier || 'mid'}_a` : undefined);
+      const tpl = getTemplate(layoutId, d.tier, d);
       detachRoom();
       room = tpl; door = d;
       decor = decorate(tpl, d);
