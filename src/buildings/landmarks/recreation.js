@@ -1,4 +1,58 @@
-import { PAD, C, pad, fenceRect, treeRow, bays, flagPole, lamp, AC, noRec, hollowMass } from './helpers.js';
+// Sports & park landmarks: stadium, parkHouse.
+import { bi } from "../../core/i18n.js";
+import { PAD, ASPH, PAINT, C, pad, fence, fenceRect, treeRow, treeRect, bays, flagPole, lamp, AC, noRec, hollowMass } from "./helpers.js";
+
+// ---------------- Stadium (sports park) ----------------
+export function stadium(k, L) {
+  const { w, d } = L;
+  pad(k, L, 0xc6c2b6);
+  const A = 33, B = 24;
+  k.disc(0, 0, A + 1.5, B + 1.5, PAD + 0.06, 0xb5563a, 0.04, 40);
+  k.disc(0, 0, 25, 16, PAD + 0.1, 0x5c9c4a, 0.04, 40);
+  for (const [a, b] of [[27, 18], [29, 20], [31, 22], [33, 24]]) k.ring(0, 0, a, b, 0.12, PAD + 0.14, 0xf4f0e8, 40);
+  k.flat(0, 0, 42, 22, PAD + 0.15, 0x68a856);
+  for (let i = -2; i <= 2; i++) k.flat(i * 8.4, 0, 4.2, 22, PAD + 0.155, 0x5c9c4a);
+  k.flat(0, 0, 0.2, 22, PAD + 0.18, 0xffffff); k.flat(0, -11, 42, 0.2, PAD + 0.18, 0xffffff); k.flat(0, 11, 42, 0.2, PAD + 0.18, 0xffffff);
+  k.flat(-21, 0, 0.2, 22, PAD + 0.18, 0xffffff); k.flat(21, 0, 0.2, 22, PAD + 0.18, 0xffffff);
+  k.ring(0, 0, 4, 4, 0.2, PAD + 0.18, 0xffffff, 16);
+  // bowl
+  const a0 = 37, b0 = 28, N = 40, T_ = 5;
+  for (let t = 0; t < T_; t++) {
+    for (let i = 0; i < N; i++) {
+      const th = (i + 0.5) / N * Math.PI * 2;
+      const off = t * 2.0;
+      const ex = (a0 + off) * Math.cos(th), ez = (b0 + off) * Math.sin(th);
+      const dx = -(a0 + off) * Math.sin(th), dz = (b0 + off) * Math.cos(th);
+      const len = Math.hypot(dx, dz) * (Math.PI * 2 / N) * 1.12;
+      const col = (i + t) % 7 === 0 ? 0xe8e8e8 : (i % 4 < 2 ? 0x3a5aa0 : 0x4a68b0);
+      if (i % 10 === 0 && t === 0) continue; // entrances
+      k.box(ex, PAD, ez, len, 1.1 * (t + 1), 2.1, col, Math.atan2(-dz, dx), 0xb8b8b0);
+    }
+  }
+  // roof over the south (front) stand
+  k.box(0, PAD + 10.5, 33, 64, 0.5, 12, 0xf2f2ef);
+  for (let i = -3; i <= 3; i++) k.box(i * 10, PAD, 40.5, 0.7, 10.5, 0.7, 0xdedede);
+  // floodlights
+  for (const [sx, sz] of [[-40, -33], [40, -33], [-40, 33], [40, 33]]) {
+    k.cyl(sx, PAD, sz, 0.35, 26, 0xc8c8c8, 6, 0.6); k.box(sx, PAD + 26, sz, 5, 2.2, 0.8, 0x3a3c40);
+    k.box(sx, PAD + 26, sz + 0.42, 4.4, 1.8, 0.05, 0xfff6d0, 0, null, 'neon');
+    k.pool(sx * 0.55, sz * 0.55, 26, 0xfff2d8);
+  }
+  k.sign(L.jp, 'SPORTS PARK', 'blue', 0, 9, 39.5, 20, 2.5, 0, false);
+  k.pool(0, 0, 30, 0xfff2d8);
+  // tennis courts & trees in the corners
+  for (const sx of [-1, 1]) {
+    k.flat(sx * 34, d / 2 - 8, 22, 10.5, PAD + 0.05, 0x3a7a9a);
+    k.flat(sx * 34, d / 2 - 8, 18, 0.1, PAD + 0.09, 0xf4f0e8); k.flat(sx * 34, d / 2 - 8, 0.1, 10.5, PAD + 0.09, 0xf4f0e8);
+    k.ring(sx * 34, -d / 2 + 8, 0.01, 0.01, 0.01, PAD, 0xffffff, 3);
+  }
+  for (let i = 0; i < 26; i++) {
+    const x = (k.rng() - 0.5) * (w - 8), z = (k.rng() - 0.5) * (d - 8);
+    if ((x / 48) ** 2 + (z / 39) ** 2 < 1) continue;
+    if (z > d / 2 - 15) continue;
+    k.tree(x, z, 0.9 + k.rng() * 0.4);
+  }
+}
 
 // ---------------- Park house (公園館): glass-vaulted garden hall + roof-top cafe terrace + small car park ----------------
 export function parkHouse(k, L) {
@@ -55,59 +109,4 @@ export function parkHouse(k, L) {
   if (!HO) for (let i = 0; i < 3; i++) AC(k, -8 + i * 8, PAD + H + 0.1, bz - bd / 2 + 4, 0.8);
   // park trees on the lawn, clear of the hall, car park and entrance path
   for (const [tx, tz] of [[-31, -12], [32, -16], [31, 10], [-14, 38], [16, 42]]) k.tree(tx, tz, 1.2);
-}
-
-// ---------------- Community hall (公民館): 3 storeys, white + beige tiers, flagpole, bike park, plaza ----------------
-export function communityHall(k, L) {
-  const { w, d } = L;
-  pad(k, L, 0xd6d1c5);
-  const white = 0xf4f2ec, beige = 0xe2d3b4, fh = 3.9;
-  const HO = L.hollow;   // hollow (walk-in) community hall: the 3-tier building = shell + interior (src/hollow/city/public.js)
-  const bz = HO ? HO.zc : -d / 2 + 24, zf = HO ? HO.zf : bz + 12;   // building centre / front face
-  const pz = HO ? zf + 16 : bz + 32;                                  // plaza centre
-  let bx = 22, bzz = bz + 20;                                         // bicycle rack
-  if (HO) {
-    const ry = HO.yb + HO.Htot;
-    hollowMass(k, L);
-    noRec(k, () => { for (let i = 0; i < 3; i++) AC(k, -14 + i * 7, ry, bz + 4, 0.8); });
-    k.sign(L.jp, 'COMMUNITY HALL', 'blue', 0, 6.4, zf + 0.3, 12, 1.6, 0, false);
-    bx = 38; bzz = zf + 8;
-  } else {
-  // tier 1: wide two-storey white base, tier 2: set-back beige third floor, tier 3: small rooftop hall
-  k.fbox('H', 0, PAD, bz, 56, 24, 2, fh, white, 0x8d9094);
-  k.fbox('H', -5, PAD + 2 * fh, bz - 1, 38, 18, 1, fh, beige, 0x8d9094);
-  k.fbox('H', 14, PAD + 3 * fh, bz - 2, 12, 10, 1, 3.2, white, 0x8d9094);
-  // beige horizontal band + projecting entrance block with portico
-  k.box(0, PAD + 2 * fh - 0.5, bz + 12.25, 56.4, 0.8, 0.6, beige);
-  k.box(0, PAD, bz + 15, 16, 2 * fh, 6, beige);
-  k.box(0, PAD + 2 * fh, bz + 15, 17, 0.5, 7, white);
-  for (const sx of [-6.5, -2.2, 2.2, 6.5]) k.cyl(sx, PAD, bz + 17.8, 0.45, 2 * fh, white, 8);
-  k.sign(L.jp, 'COMMUNITY HALL', 'blue', 0, PAD + 2 * fh + 1.6, bz + 18.6, 12, 1.6, 0, false);
-  }
-  // entrance plaza: paving, circle, steps
-  k.flat(0, pz, 40, 24, PAD + 0.04, 0xe9e4d6);
-  k.disc(0, pz + 2, 7, 7, PAD + 0.06, 0xcfc6b0, 0.06, 24);
-  k.disc(0, pz + 2, 3.5, 3.5, PAD + 0.12, 0x78a85a, 0.06, 20);
-  if (!HO) k.box(0, PAD, bz + 18.8, 14, 0.3, 1.6, 0xcfc9bb);
-  // flagpole (large) + banner pole
-  flagPole(k, HO ? -36 : -17, HO ? zf + 6 : bz + 24, 15, 0xe8e8e8, 0xffffff, true);
-  k.cyl(HO ? -40 : -22, PAD, HO ? zf + 6 : bz + 24, 0.1, 9, 0xe8e8e8, 6);
-  // bicycle parking: covered rack with rows of bikes (small boxes)
-  k.flat(bx, bzz, 14, 6, PAD + 0.04, 0x6e7074);
-  k.box(bx, PAD + 2.3, bzz, 14.4, 0.2, 6.6, 0x5a7a9a);
-  for (const sx of [-7, 7]) for (const sz of [-3, 3]) k.box(bx + sx, PAD, bzz + sz, 0.2, 2.3, 0.2, 0x777b80, 0, null, 'small');
-  for (let i = 0; i < 12; i++) {
-    k.box(bx - 6 + i * 1.1, PAD + 0.05, bzz - 1.5, 0.12, 0.95, 1.7, i % 3 ? 0x3a3d42 : 0xb04a3a, 0, null, 'small');
-    k.box(bx - 6 + i * 1.1, PAD + 0.05, bzz + 1.5, 0.12, 0.95, 1.7, i % 4 ? 0x3a3d42 : 0x3a6ab0, 0, null, 'small');
-  }
-  // side car space, lamps, fence, trees
-  bays(k, -w / 2 + 10, HO ? zf - 2 : bz + 22, 3, 1, 2.6, 5.2, 0.6, 0, { margin: 1 });
-  lamp(k, -10, HO ? zf + 32 : bz + 44); lamp(k, 10, HO ? zf + 32 : bz + 44);
-  fenceRect(k, -w / 2 + 2, -d / 2 + 2, w / 2 - 2, d / 2 - 2, 16, 0x8a8f8a, 1.1);
-  treeRow(k, -w / 2 + 5, d / 2 - 5, w / 2 - 5, d / 2 - 5, 7, 0.9);
-  treeRow(k, -w / 2 + 5, -d / 2 + 5, w / 2 - 5, -d / 2 + 5, 7, 1.0);
-  treeRow(k, -w / 2 + 5, bz - 10, -w / 2 + 5, d / 2 - 8, 7, 0.9);
-  treeRow(k, w / 2 - 5, bz - 10, w / 2 - 5, d / 2 - 8, 7, 0.9);
-  if (!HO) for (let i = 0; i < 3; i++) AC(k, -14 + i * 7, PAD + 2 * fh + 0.1, bz + 4, 0.8);
-  void C;
 }
