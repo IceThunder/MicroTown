@@ -1,12 +1,12 @@
 // =====================================================================
 //  In-room interaction foundation.
-//    const it = createInteractables(ctx, roomScene);  // also sets ctx.interactables, ctx.story
+//    const it = createInteractables(ctx, roomScene);  // also sets ctx.interactables
 //    it.update(dt)   -> call every frame while inside (internally ~10 Hz)
 //    it.nearest()    -> current prompted interactable or null
 //  Reads ctx.interior (.isInside .room .current .camera). DOM only; nothing is added to the city.
 // =====================================================================
 import * as THREE from 'three';
-import { createStory } from './story.js';
+import { getEvents } from '../../core/events.js';
 import { lookup, register } from './registry.js';
 import { t as tr } from '../../core/i18n.js';
 
@@ -21,7 +21,12 @@ const KIND_DEFAULT = {
 };
 
 export function createInteractables(ctx, roomScene) {
-  const story = ctx.story || createStory(ctx);
+  const events = getEvents(ctx);
+  const flags = ctx ? (ctx._sessionFlags || (ctx._sessionFlags = {})) : {};
+  const state = {
+    get: (k) => (ctx?.story ? ctx.story.get(k) : flags[k]),
+    set: (k, v = true) => { flags[k] = v; if (ctx?.story) return ctx.story.set(k, v); return v; },
+  };
   const css = {
     background: 'var(--mt-glass, rgba(18,24,34,.56))', color: 'var(--mt-text, #eef3f8)',
     border: '1px solid var(--mt-line, rgba(255,255,255,.14))', borderRadius: '10px',
@@ -41,7 +46,7 @@ export function createInteractables(ctx, roomScene) {
 
   function applyScreens() {
     for (const r of list) if (r.kind === 'tv' && r.screen?.material) {
-      const on = !!story.get(r.flag || 'tv_on');
+      const on = !!state.get(r.flag || 'tv_on');
       r.screen.visible = on; r.screen.material.emissive.copy(on ? ON : OFF);
     }
   }
@@ -54,7 +59,7 @@ export function createInteractables(ctx, roomScene) {
     for (const r of list) if (r.kind === 'tv' && r.screen?.material) r.flag = r.flag || 'tv_on';
     closePanel(); applyScreens();
   }
-  const met = (r) => !r.requires || Object.entries(r.requires).every(([f, v]) => (v === true ? !!story.get(f) : story.get(f) === v));
+  const met = (r) => !r.requires || Object.entries(r.requires).every(([f, v]) => (v === true ? !!state.get(f) : state.get(f) === v));
 
   function pick() {
     const cam = camera(); if (!cam) return null;
@@ -99,10 +104,10 @@ export function createInteractables(ctx, roomScene) {
 
   // ---- game day counter (flag 'day'); increments when the clock wraps past midnight ----
   let lastT = ctx.time ?? 0;
-  const day = () => story.get('day') ?? 0;
+  const day = () => state.get('day') ?? 0;
   function trackDay() {
     const t = ctx.time ?? 0;
-    if (t < lastT - 12) story.set('day', day() + 1);
+    if (t < lastT - 12) state.set('day', day() + 1);
     lastT = t;
   }
   const isNight = () => { const t = ctx.time ?? 12; return t >= 19 || t < 5.5; };
@@ -111,16 +116,16 @@ export function createInteractables(ctx, roomScene) {
 
   const ACTIONS = {
     tv(r) {
-      const f = r.flag, on = !story.get(f); story.set(f, on); applyScreens();
+      const f = r.flag, on = !state.get(f); state.set(f, on); applyScreens();
       showSub(on ? (r.subtitle || tr('tv.news')) : tr('tv.off'));
     },
     fridge(r) {
       const items = r.items || tr('fridge.items');
-      story.set((r.id || 'fridge') + '_opened', true);
+      state.set((r.id || 'fridge') + '_opened', true);
       openPanel('<b>' + esc(r.label) + '</b><br>' + items.map(i => '· ' + esc(i)).join('<br>'));
     },
     note(r) {
-      story.set((r.id || 'note') + '_read', true);
+      state.set((r.id || 'note') + '_read', true);
       openPanel(esc(r.text || tr('note.late')));
     },
     async bed(r) {
@@ -133,37 +138,38 @@ export function createInteractables(ctx, roomScene) {
       try {
         await fadeTo(1, 1.2);
         const t = ctx.time ?? 12;
-        if (night) { ctx.setTime(7); if (t >= 7) story.set('day', day() + 1); }   // slept past midnight -> next day
-        else { const n = t + 2; ctx.setTime(n); if (n >= 24) story.set('day', day() + 1); }
+        if (night) { ctx.setTime(7); if (t >= 7) state.set('day', day() + 1); }   // slept past midnight -> next day
+        else { const n = t + 2; ctx.setTime(n); if (n >= 24) state.set('day', day() + 1); }
         lastT = ctx.time;
-        story.set('slept', true); story.set('lastSleepDay', day());
+        state.set('slept', true); state.set('lastSleepDay', day());
         await wait(250); await fadeTo(0, 0.6);
         showSub(night ? tr('bed.night') : tr('bed.day'));
       } finally { busy = false; }
     },
     desk(r) {
-      const first = !story.get('note_read'); story.set('note_read', true);
+      const first = !state.get('note_read'); state.set('note_read', true);
       openPanel(esc(r.text || tr('note.homework')));
       if (first) showSub(r.hint || tr('note.hint'));
     },
     async bath(r) {
-      if (story.get('lastBathDay') === day() && story.get('bathed')) { showSub(tr('bath.done')); return; }
+      if (state.get('lastBathDay') === day() && state.get('bathed')) { showSub(tr('bath.done')); return; }
       busy = true; clearSub();
       try {
         await fadeTo(1, 0.4); await wait(150);
-        story.set('bathed', true); story.set('lastBathDay', day());
+        state.set('bathed', true); state.set('lastBathDay', day());
         await fadeTo(0, 0.4);
         showSub(r.subtitle || tr('bath.ok'));
       } finally { busy = false; }
     },
     window(r) {
-      story.set('looked_out', true);
+      state.set('looked_out', true);
       showSub(r.subtitle || (isNight() ? tr('win.night') : tr('win.day')));
     },
   };
   function use(r) {
-    if (busy) return;
-    if (r.onUse) r.onUse(ctx, story, r); else ACTIONS[r.kind]?.(r);
+    if (busy || !r) return;
+    if (r.onUse) r.onUse(ctx, ctx?.story || state, r); else ACTIONS[r.kind]?.(r);
+    events.emit('interact:use', { id: r.id, kind: r.kind, item: r, door: ctx.interior?.current, layoutId: ctx.interior?.room?.layoutId });
   }
 
   addEventListener('keydown', (e) => {
@@ -193,7 +199,7 @@ export function createInteractables(ctx, roomScene) {
     }
   }
 
-  const api = { update, nearest: () => cur, use, register, story, get list() { return list; }, closePanel,
+  const api = { update, nearest: () => cur, use, register, state, get story() { return ctx?.story || state; }, get list() { return list; }, closePanel,
     dispose() { prompt.remove(); sub.remove(); panel.remove(); veil.remove(); } };
   ctx.interactables = api;
   return api;
