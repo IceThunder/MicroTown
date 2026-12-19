@@ -170,7 +170,7 @@ const LAT_M = 0.5, LONG_M = 1.2;               // safety margins around other fo
 const PRED_A = +QP0.get('pa') || 1.2, PRED_VC = 9; // look-ahead prediction: vehicles may accelerate at this rate up to this speed (m/s)
 const STATIC_YIELD_T = 4;   // s a vehicle waits against a static collider before it looks for another lane / exit
 const GUARD_GAP = 0.08;     // hard minimum footprint gap a move may leave (m)
-const LV_DY = 3;               // vehicles whose surfaces differ by more than this (m) are on different levels (deck / ramp over a street) and never interact
+const LV_DY = 2;               // vehicles whose surfaces differ by more than this (m) are on different levels (deck / ramp over a street) and never interact
 const RED_LEN = 23;           // s a signal stays red for one axis (CYCLE/2 + all-red)
 const REV_T = 3.5;          // s held by the hard guard before a junior vehicle backs out of a mutual block
 const REV_V = 1.4, REV_D = 4.5; // reverse speed (m/s) / distance (m) when giving way
@@ -353,6 +353,7 @@ export function buildTraffic(ctx) {
     for (let k = 0; k < rNL[q]; k++) { const key = rKey[q] + k; kRoad[key] = q >> 1; kDir[key] = (q & 1) ? -1 : 1; kLane[key] = k; kOff[key] = lm.off(k); }
   }
   laneModels.length = 0;
+  const laneEnter = new Uint32Array(NK);     // usage audit (see _debug.laneEnter)
   const kBlk = new Uint8Array(NK);           // lane has a fixed obstacle (pole, sign, pier) on its line: filled once the static colliders are known
   const laneKey = (r, d, k) => rKey[r * 2 + (d > 0 ? 0 : 1)] + k;
   // merge nodes (roadsV2): the leg that is a one-way ramp ending at a `merge` node gives way to the main line (lowest priority, RFC 0001 B.7)
@@ -604,6 +605,7 @@ export function buildTraffic(ctx) {
     if (rOne[r2] && d2 < 0) flow.wrongWay++;                     // assertion counter: nobody may enter a one-way road against its direction
     vRoad[i] = r2; vDir[i] = d2; vLane[i] = k2;
     vInTurn[i] = 1; vGo[i] = 0; vWait[i] = 0; vTurnAge[i] = 0;
+    laneEnter[laneKey(r2, d2, k2)]++;                              // usage audit: vehicles that entered each lane (turn exits / spawns)
     pendTo[laneKey(r2, d2, k2)] = 1;
   }
 
@@ -953,6 +955,7 @@ export function buildTraffic(ctx) {
   // ---- placing a car on the road (spawn gap check; `unseen`: never inside the camera frustum) ----
   function placeOnRoad(i, r, d, lane, s, v0, unseen) {
     if (rOne[r] && d < 0) { flow.wrongWay++; return false; }
+    laneEnter[laneKey(r, d, lane)]++;
     vRoad[i] = r; vDir[i] = d; vLane[i] = lane; vS[i] = s; vV[i] = v0; vLatD[i] = 0;
     vInTurn[i] = 0; vGo[i] = 0; vWait[i] = 0; vBlkT[i] = 0; vBrk[i] = 0; vRevLeft[i] = 0; vHold[i] = 0; vIgn[i] = -1; vStuckT[i] = 0;
     vStop[i] = 0; vArr[i] = 0; vDw[i] = 0; vAcc[i] = 0; vHit[i] = -1; vGB[i] = -1;
@@ -1695,6 +1698,9 @@ export function buildTraffic(ctx) {
         const turning = vInTurn[j] === 1;
         if (turning) {
           if (vSrcKey[j] === ownKey) continue;                               // same approach lane: following
+          // roadsV2 chain / ramp nodes: a vehicle inside that heads the same way (merge / diverge / bend) is handled by the probe + merge priority;
+          // waiting for it here deadlocks with its own hard guard (it is held by our footprint while we wait for it)
+          if (NODE_KEEP[vDir[i] > 0 ? rTo[vRoad[i]] : rFrom[vRoad[i]]] === 1 && qHx[j] * hxi + qHz[j] * hzi > 0.7) continue;
           u0 = Math.max(0, (tProg[j] - 0.5 * vLen[j]) / tL[j]);
         } else {
           if (qHx[j] * hxi + qHz[j] * hzi > 0.7) {                          // same direction: following in a lane, but
@@ -2209,7 +2215,12 @@ export function buildTraffic(ctx) {
           if (obs > 1e8 && dNode < TURN_R + 14 + 0.15 * v * v && boxCached(i)) {
             const os = sigCtl && front < stopS + 0.5 ? stopS : entryS;   // wait outside the junction if we still can
             const dist = os - front;
-            if (dist > -0.3 && v * v / 14 <= Math.max(dist, 0)) { obs = os; blockedByRoom = true; vWhy[i] |= 4; }
+            if (dist > -0.3 && v * v / 14 <= Math.max(dist, 0)) {
+              obs = os; blockedByRoom = true; vWhy[i] |= 4;
+              // we wait for a vehicle inside the junction that our own footprint holds (hard guard): give way by backing out
+              const bj = vBoxJ[i];
+              if (bj >= 0 && v < 0.3 && vV[bj] < 0.3 && vGB[bj] === i && (vBlkT[i] += dt) > REV_T + 2) tryReverse(i, bj);
+            }
           }
           if (obs < 1e8) {
             if (obs - front < vLim[i]) { vLim[i] = Math.max(0, obs - front); vLimV[i] = 0; }
@@ -2429,7 +2440,7 @@ export function buildTraffic(ctx) {
         }
         return k;
       },
-      q(i, o) { o.x = qX[i]; o.z = qZ[i]; o.hx = qHx[i]; o.hz = qHz[i]; o.L = vLen[i]; o.W = vWid[i]; o.mode = vMode[i]; o.act = vAct[i] === 1; return o; },
+      q(i, o) { o.y = qY[i]; o.x = qX[i]; o.z = qZ[i]; o.hx = qHx[i]; o.hz = qHz[i]; o.L = vLen[i]; o.W = vWid[i]; o.mode = vMode[i]; o.act = vAct[i] === 1; return o; },
       animStuck() {   // scripted-drive cars standing still: what is next to them?
         const o = [];
         for (const i of MG) if (vAct[i] && vMode[i] >= MD_ENTER && vMode[i] <= MD_MERGE && vV[i] < 0.1) {
@@ -2443,7 +2454,7 @@ export function buildTraffic(ctx) {
         }
         return o;
       },
-      nodeCross, turnCnt,
+      nodeCross, turnCnt, laneEnter, rKey, rNL,
       profile: { n: 0, sv: 0, stopped: 0, cause: {}, green: {}, samples: 0 },
       profileSample(radius = 1000) {   // where do vehicles in the bubble stand still? (heads of queues by cause, followers)
         const P = this.profile, r2 = radius * radius; P.samples++;
