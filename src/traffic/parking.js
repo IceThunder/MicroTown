@@ -204,17 +204,18 @@ export function buildParking(plan, { side = -1 } = {}) {
   const H = plan.HALF, gateways = [];
   for (const n of ints) {
     const onX = Math.abs(Math.abs(n.x) - H) < 1, onZ = Math.abs(Math.abs(n.z) - H) < 1;
-    if (onX === onZ || n.inWater || n.roads.length !== 3) continue;           // corners / not on the edge / odd
+    const isGate = n.kind === 'gate' && n.roads.length === 1;                      // roadsV2: a boulevard ends at the world edge (new entry)
+    if (!isGate && (onX === onZ || n.inWater || n.roads.length !== 3)) continue;   // corners / not on the edge / odd
     // inbound road = the one that is not along the edge
-    let inRoad = null;
+    let inRoad = isGate ? roads[n.roads[0]] : null;
     for (const rid of n.roads) {
       const r = roads[rid];
-      if (onX ? Math.abs(r.dir.x) > 0.7 : Math.abs(r.dir.z) > 0.7) inRoad = r;   // the leg that runs away from the edge, not along it
+      if (!isGate && (onX ? Math.abs(r.dir.x) > 0.7 : Math.abs(r.dir.z) > 0.7)) inRoad = r;   // the leg that runs away from the edge, not along it
     }
     if (!inRoad || inRoad.type === 'street' || inRoad.isBridge) continue;
     gateways.push({
       id: gateways.length, node: n.id, x: n.x, z: n.z, road: inRoad.id, dirIn: inRoad.from === n.id ? 1 : -1,
-      type: inRoad.type, w: inRoad.type === 'arterial' ? 3 : 1, nIn: 0, nOut: 0,
+      type: inRoad.type, w: inRoad.type === 'arterial' || inRoad.type === 'boulevard' ? 3 : 1, nIn: 0, nOut: 0,
     });
   }
   const byKind = [[], [], []];

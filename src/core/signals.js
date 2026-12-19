@@ -13,6 +13,11 @@ const GREEN = 14, YELLOW = 3, ALLRED = 1; // per axis: 14 + 3 + 1 = 18 = CYCLE /
 export function hasSignal(ix, plan) {
   if (ix.inWater) return false;
   const roads = ix.roads.map(id => plan.roads[id]);
+  // roadsV2 junctions (RFC 0001 B.7): the plan may state it (`ix.signal`); merge / diverge / shape / gate nodes never have lights;
+  // a boulevard T-junction is signalised when an arterial / avenue joins it (streets yield instead). Grid nodes keep the legacy rule below.
+  if (ix.signal !== undefined && ix.signal !== null) return !!ix.signal;
+  if (ix.kind === 'merge' || ix.kind === 'diverge' || ix.kind === 'shape' || ix.kind === 'gate' || ix.kind === 'dead') return false;
+  if (ix.kind === 'tee') return roads.length === 3 && roads.some(r => r.kind !== 'boulevard' && (r.type === 'arterial' || r.type === 'avenue'));
   const hasX = roads.some(r => r.axis === 'x'), hasZ = roads.some(r => r.axis === 'z');
   if (!hasX || !hasZ || roads.length < 3) return false;
   const major = (t) => t === 'arterial' || t === 'avenue';
@@ -21,6 +26,7 @@ export function hasSignal(ix, plan) {
 
 /** Per-intersection offset: a mild "green wave" along arterials + jitter. */
 export function signalOffset(ix) {
+  if (ix.i == null || ix.j == null) return (ix.id * 3.1 + hash2(ix.id, 7, 99) * 6) % CYCLE;   // roadsV2 nodes without grid indices
   return (ix.i * 3.1 + ix.j * 1.7 + hash2(ix.i, ix.j, 99) * 6) % CYCLE;
 }
 
