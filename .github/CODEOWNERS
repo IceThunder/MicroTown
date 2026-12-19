@@ -9,6 +9,7 @@
 /src/core/                      @IceThunder
 /src/plan/                      @IceThunder
 /src/hollow/index.js            @IceThunder
+/src/sdk/                       @IceThunder
 /index.html                     @IceThunder
 /package.json                   @IceThunder
 /package-lock.json              @IceThunder
@@ -16,6 +17,7 @@
 /CONTRIBUTING.md                @IceThunder
 /HOLLOW.md                      @IceThunder
 /INTERIORS.md                   @IceThunder
+/SDK.md                         @IceThunder
 /.github/                       @IceThunder
 
 # --- areas (assign an owner per area) ---
