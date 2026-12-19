@@ -1,5 +1,5 @@
 # dependencies / build output (dist is built and deployed by .github/workflows/pages.yml)
-node_modules/
+node_modules
 dist/
 # local scratch: screenshots, snapshot builds, probe scripts (AGENTS.md A3)
 .scratch/
