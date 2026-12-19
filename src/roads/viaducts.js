@@ -53,6 +53,55 @@ export function buildViaducts(ctx, style) {
     }
   };
 
+  // ---- shop door lanes (#55): embankment walls and parapets are cut where a walk-in shop door needs a clear lane ----
+  // The lane is LANE_W (3 m) wide in front of the door and LANE_OUT m out from the facade (lots.js LANE_D = 8 m; margin added for door shifts).
+  const LANE_HALF = 3.1, LANE_IN = 1.5, LANE_OUT = 8.5;
+  const FACE_DIR = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
+  const laneRects = [];
+  {
+    let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity;
+    for (const c of V.chains) for (const rows of c.rows) for (const w of rows) {
+      if (w.x < bx0) bx0 = w.x; if (w.x > bx1) bx1 = w.x; if (w.z < bz0) bz0 = w.z; if (w.z > bz1) bz1 = w.z;
+    }
+    bx0 -= 20; bx1 += 20; bz0 -= 20; bz1 += 20;
+    for (const d of plan.doors || []) {
+      const f = d.type === 'shop' && FACE_DIR[d.facing];
+      if (!f || d.x < bx0 || d.x > bx1 || d.z < bz0 || d.z > bz1) continue;
+      const lx = -f[1], lz = f[0];
+      const pts = [[-LANE_IN, -LANE_HALF], [-LANE_IN, LANE_HALF], [LANE_OUT, -LANE_HALF], [LANE_OUT, LANE_HALF]]
+        .map(([s, l]) => [d.x + f[0] * s + lx * l, d.z + f[1] * s + lz * l]);
+      laneRects.push({
+        x0: Math.min(...pts.map(q => q[0])), x1: Math.max(...pts.map(q => q[0])),
+        z0: Math.min(...pts.map(q => q[1])), z1: Math.max(...pts.map(q => q[1])),
+      });
+    }
+  }
+  /** sub-spans [u0,u1] of the segment P->Q (x = [0], z = [2]) that stay outside every lane rect */
+  const openSpans = (P, Q) => {
+    if (!laneRects.length) return [[0, 1]];
+    const cut = [];
+    for (const R of laneRects) {
+      let u0 = 0, u1 = 1, hit = true;
+      for (const ax of [0, 2]) {
+        const d = Q[ax] - P[ax], lo = ax === 0 ? R.x0 : R.z0, hi = ax === 0 ? R.x1 : R.z1;
+        if (Math.abs(d) < 1e-9) { if (P[ax] < lo || P[ax] > hi) { hit = false; break; } continue; }
+        let ta = (lo - P[ax]) / d, tb = (hi - P[ax]) / d;
+        if (ta > tb) { const q = ta; ta = tb; tb = q; }
+        u0 = Math.max(u0, ta); u1 = Math.min(u1, tb);
+        if (u0 >= u1) { hit = false; break; }
+      }
+      if (hit) cut.push([u0, u1]);
+    }
+    if (!cut.length) return [[0, 1]];
+    cut.sort((p, q) => p[0] - q[0]);
+    const out = [];
+    let s = 0;
+    for (const [c0, c1] of cut) { if (c0 > s) out.push([s, c0]); if (c1 > s) s = c1; }
+    if (s < 1) out.push([s, 1]);
+    return out.filter(([p, q]) => q - p > 0.01);
+  };
+  const lerp3 = (P, Q, u) => [P[0] + (Q[0] - P[0]) * u, P[1] + (Q[1] - P[1]) * u, P[2] + (Q[2] - P[2]) * u];
+
   // ---- deck chords ----
   const rgbOf = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
   const ptRow = (row, t, dy = 0) => [row.x + row.nx * t, row.y + dy, row.z + row.nz * t];
@@ -106,7 +155,7 @@ export function buildViaducts(ctx, style) {
       let anyHigh = false;
       for (const w of rows) if (w.y - T > w.gC + 0.3) anyHigh = true;
       if (anyHigh) { B.conc.rgb(0.56, 0.56, 0.54); strip(B.conc, -W / 2, W / 2, -T, DOWN); }
-      // fascia / embankment walls / parapets, per side
+      // fascia / embankment walls / parapets, per side (walls and parapets are cut at the shop door lanes, see openSpans)
       for (const sg of [-1, 1]) {
         const gk = sg > 0 ? 'gR' : 'gL';
         for (let i = 0; i < rows.length - 1; i++) {
@@ -117,10 +166,14 @@ export function buildViaducts(ctx, style) {
           const wall = lowA && lowB, buf = wall || !steelFascia ? B.conc : B.steel;
           if (wall) buf.rgb(0.7, 0.7, 0.68); else if (steelFascia) buf.rgb(...col); else buf.rgb(0.62, 0.62, 0.6);
           const t = sg * W / 2, hint = [sg * a.nx, 0, sg * a.nz];
-          buf.quad(ptRow(a, t, 0), ptRow(b, t, 0), [b.x + b.nx * t, botB, b.z + b.nz * t], [a.x + a.nx * t, botA, a.z + a.nz * t], hint);
-          if (lowA || lowB) {
-            const m = (a.y + b.y) / 2;
-            addWall([a.x + a.nx * t, a.z + a.nz * t], [b.x + b.nx * t, b.z + b.nz * t], 0.25, Math.min(botA, botB), m, 'wall');
+          const Pa = ptRow(a, t, 0), Pb = ptRow(b, t, 0), Ba = [Pa[0], botA, Pa[2]], Bb = [Pb[0], botB, Pb[2]];
+          const pieces = lowA || lowB ? openSpans(Pa, Pb) : [[0, 1]];
+          for (const [u0, u1] of pieces) {
+            buf.quad(lerp3(Pa, Pb, u0), lerp3(Pa, Pb, u1), lerp3(Ba, Bb, u1), lerp3(Ba, Bb, u0), hint);
+            if (lowA || lowB) {
+              const m = (a.y + b.y) / 2, P0 = lerp3(Pa, Pb, u0), P1 = lerp3(Pa, Pb, u1);
+              addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.25, Math.min(botA, botB), m, 'wall');
+            }
           }
         }
         // parapet + railing where the deck is above the ground
@@ -128,19 +181,28 @@ export function buildViaducts(ctx, style) {
         for (let i = 0; i < rows.length - 1; i++) {
           const a = rows[i], b = rows[i + 1];
           if (a.y - a[gk] < 0.6 && b.y - b[gk] < 0.6) continue;
-          if (big) {
-            B.conc.rgb(0.82, 0.82, 0.8); B.conc.obox(ptRow(a, tt, 0.2), ptRow(b, tt, 0.2), 0.4, 0.4, UP, true);
-            B.steel.rgb(0.87, 0.89, 0.9);
-            B.steel.obox(ptRow(a, tt, 1.1), ptRow(b, tt, 1.1), 0.14, 0.1, UP, true);
-                        const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.round(d / 6));
+          const at = (dy, u) => lerp3(ptRow(a, tt, dy), ptRow(b, tt, dy), u);
+          const spans = openSpans(ptRow(a, tt, 0), ptRow(b, tt, 0));
+          for (const [u0, u1] of spans) {
+            if (big) {
+              B.conc.rgb(0.82, 0.82, 0.8); B.conc.obox(at(0.2, u0), at(0.2, u1), 0.4, 0.4, UP, true);
+              B.steel.rgb(0.87, 0.89, 0.9);
+              B.steel.obox(at(1.1, u0), at(1.1, u1), 0.14, 0.1, UP, true);
+            } else {
+              B.conc.rgb(0.8, 0.8, 0.78); B.conc.obox(at(0.5, u0), at(0.5, u1), 0.4, 1.0, UP, true);
+            }
+            const P0 = at(0, u0), P1 = at(0, u1);
+            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(a.y, b.y), Math.max(a.y, b.y) + 1.1, 'rail');
+          }
+          if (big) {   // railing posts every ~6 m along the whole chord, only those outside the door lanes
+            const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.round(d / 6));
             for (let k = 0; k < n; k++) {
-              const u = (k + 0.5) / n, p = [a.x + (b.x - a.x) * u + (a.nx + (b.nx - a.nx) * u) * tt, a.y + (b.y - a.y) * u + 0.4, a.z + (b.z - a.z) * u + (a.nz + (b.nz - a.nz) * u) * tt];
+              const u = (k + 0.5) / n;
+              if (!spans.some(([u0, u1]) => u >= u0 && u <= u1)) continue;
+              const p = at(0.4, u);
               B.steel.obox(p, [p[0], p[1] + 0.7, p[2]], 0.12, 0.12, UP, true);
             }
-          } else {
-            B.conc.rgb(0.8, 0.8, 0.78); B.conc.obox(ptRow(a, tt, 0.5), ptRow(b, tt, 0.5), 0.4, 1.0, UP, true);
           }
-          addWall([a.x + a.nx * tt, a.z + a.nz * tt], [b.x + b.nx * tt, b.z + b.nz * tt], 0.2, Math.min(a.y, b.y), Math.max(a.y, b.y) + 1.1, 'rail');
         }
       }
     });
