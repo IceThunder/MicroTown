@@ -14,22 +14,47 @@ export function createWorldQuery(ctx) {
 
   const ensure = () => col.ensure();
 
-  /** a bridge deck (any non-grade surface) covers (x,z) */
-  function onBridge(x, z) {
+  // P4 (#53): with plan.roadsV2 the ground queries are level-aware (feet height as roadQuery yHint): under a bridge you get the
+  // road / terrain below, on a deck / ramp the deck. Flag off: hints are ignored, answers identical to before.
+  const ML = !!plan.roadsV2;
+  const hintOf = (yHint) => (ML && yHint !== undefined && yHint !== null && Number.isFinite(yHint) ? Math.max(yHint, 0) : Infinity);
+  /** a bridge deck (any non-grade surface) covers (x,z) (at the player's level when yHint is given and roadsV2) */
+  function onBridge(x, z, yHint) {
+    const h = hintOf(yHint);
+    if (h !== Infinity) { const s = rq.surfaceAt(x, z, h, true); return !!s && s.structure !== 'grade'; }
     for (const o of rq.surfacesAt(x, z)) if (o.structure !== 'grade') return true;
     return false;
   }
-  function waterAt(x, z) {
+  function waterAt(x, z, yHint) {
     if (Math.abs(x) > HALF || Math.abs(z) > HALF) return true; // world edge
     if (lakeNorm(x, z) >= 1 && distToRiver(x, z) >= plan.river.halfWidth) return false;
-    return !onBridge(x, z);
+    return !onBridge(x, z, yHint);
+  }
+  /** a ramp / slip-road railing that sits in the middle of the carriageway of the deck the player stands on (the ramp nose is cut into
+   *  the main deck where it merges): it is a hidden embedded fence, not a barrier. Own-deck railings sit over the sidewalk / shoulder strip. */
+  function buriedRail(b, feetY) {
+    const s = rq.surfaceAt((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2, feetY, true);
+    return !!s && s.structure !== 'grade' && (s.type === 'carriageway' || s.type === 'median') && s.y > b.y0 - 0.1 && Math.abs(s.y - feetY) < 1.0;
+  }
+  /** deck underside overhead: lowest non-grade surface clearly above the feet (underside ~1 m below its top), or Infinity. roadsV2 only. */
+  function ceilingY(x, z, feetY) {
+    if (!ML) return Infinity;
+    let best = Infinity;
+    for (const o of rq.surfacesAt(x, z, true)) if (o.structure !== 'grade' && o.y > feetY + 0.6 && o.y - 1.0 < best) best = o.y - 1.0;
+    return best;
+  }
+  /** fly mode: deck level at or below the feet (null if none). roadsV2 only. */
+  function deckBelowY(x, z, feetY) {
+    if (!ML) return null;
+    const s = rq.surfaceAt(x, z, feetY, true);
+    return s && s.structure !== 'grade' ? s.y : null;
   }
   /** terrain + road/sidewalk/bridge level (no buildings) */
-  function groundY(x, z) {
+  function groundY(x, z, yHint) {
     const ov = ctx.groundOverride && ctx.groundOverride(x, z);   // underground stations (open interior): the interior boxes are the only floors
     if (ov !== undefined && ov !== null) return ov;
     if (col.hasHoles) { const h = col.inHole(x, z); if (h) return h.y ?? -40; }   // hollow-building terrain hole: only standable colliders count
-    return rq.groundY(x, z);   // paved level (road / sidewalk / ground) incl. bridge decks, terrain below -0.05 wins
+    return rq.groundY(x, z, hintOf(yHint), ML);   // paved level (road / sidewalk / ground) incl. bridge decks, terrain below -0.05 wins
   }
   /** highest building top that can be stood on at (x,z) given feet height */
   function supportY(x, z, feetY, step) {
@@ -49,7 +74,10 @@ export function createWorldQuery(ctx) {
       for (const b of a) {
         if (ctx.interiorOnly && b.role !== 'interior') continue;   // inside a station interior only its own boxes count
         if (feetY >= b.y1 - step || feetY + h <= b.y0) continue;
-        if (x + r > b.minX && x - r < b.maxX && z + r > b.minZ && z - r < b.maxZ) return b;
+        if (x + r > b.minX && x - r < b.maxX && z + r > b.minZ && z - r < b.maxZ) {
+          if (ML && b.role === 'rail' && buriedRail(b, feetY)) continue;
+          return b;
+        }
       }
     }
     return null;
@@ -100,5 +128,5 @@ export function createWorldQuery(ctx) {
     if (col.hasHoles) { const h = col.inHole(x, z); if (h) return h.y ?? -40; }
     return terrainHeight(x, z);
   }
-  return { ensure, waterAt, groundY, floorY, supportY, hitBox, pushOut, rayBoxes, onBridge };
+  return { ensure, waterAt, groundY, floorY, ceilingY, deckBelowY, supportY, hitBox, pushOut, rayBoxes, onBridge };
 }

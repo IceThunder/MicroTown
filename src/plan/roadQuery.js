@@ -129,12 +129,12 @@ export function createRoadQuery(plan, opts = {}) {
   };
 
   // ---------------- surfaces ----------------
-  const layerOf = (structure, y) => (structure === 'grade' ? 0 : 1 + Math.round(y / 3));
+  const layerOf = (structure, y, split) => (structure === 'grade' ? 0 : split ? structure + Math.round(y / 3) : 1 + Math.round(y / 3));
   /** every road surface at (x,z), one per vertical layer, highest first */
-  function surfacesAt(x, z) {
+  function surfacesAt(x, z, split = false) {   // split: keep a ramp / slip road and the deck it merges into as separate surfaces (player walking)
     let out = null;
     const add = (type, y, roadId, s, lat, structure) => {
-      const lay = layerOf(structure, y);
+      const lay = layerOf(structure, y, split);
       if (!out) out = [];
       for (const o of out) {
         if (o._l !== lay) continue;
@@ -163,8 +163,8 @@ export function createRoadQuery(plan, opts = {}) {
     return out;
   }
   /** highest surface not above yHint + 0.6 (a player under a bridge gets the road below, on the deck gets the deck). null = no road here. */
-  function surfaceAt(x, z, yHint = Infinity) {
-    const all = surfacesAt(x, z), lim = yHint + 0.6;
+  function surfaceAt(x, z, yHint = Infinity, split = false) {
+    const all = surfacesAt(x, z, split), lim = yHint + 0.6;
     for (const o of all) if (o.y <= lim) return o;
     return null;
   }
@@ -174,8 +174,8 @@ export function createRoadQuery(plan, opts = {}) {
     return L.ground;
   }
   /** terrain + road + bridge level (no buildings): drop-in for player/collision.js groundY minus the ctx overrides / hollow holes */
-  function groundY(x, z, yHint = Infinity) {
-    const s = surfaceAt(x, z, yHint);
+  function groundY(x, z, yHint = Infinity, split = false) {
+    const s = surfaceAt(x, z, yHint, split);
     if (s && s.structure !== 'grade') return s.y;               // decks stay walkable over water
     const t = terrainHeight ? terrainHeight(x, z) : 0;
     if (t < -0.05) return t;                                    // river channel / lake basin
