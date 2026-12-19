@@ -20,6 +20,18 @@ const FRONT_ROT = { south: 0, east: Math.PI / 2, north: Math.PI, west: -Math.PI 
 const RES = new Set(['resLow', 'resHigh']);
 const WORK_ZONES = new Set(['cbd', 'commercial', 'industrial', 'civic']);
 
+/**
+ * Lane slots of one direction of a road (axis-aligned today; offsets are lateral distances from the centre line).
+ * Streets: 1 car lane + a narrow kerb strip (slot 1, two-wheelers only). Avenues / arterials: 2 car lanes (slot 1 = kerb lane,
+ * shared by everybody; heavy vehicles and two-wheelers keep to it and can be passed in lane 0).
+ */
+const _q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
+const EXP_AV1 = _q.get('av1') === '1', EXP_STRIP = _q.get('strip') === '1';   // experiments
+export function laneModel(road) {
+  const half = road.carriageway / 2, nCar = road.type === 'street' || (EXP_AV1 && road.type === 'avenue') ? 1 : Math.max(2, road.lanes >> 1);
+  const laneW = half / nCar, strip = road.type === 'street' && EXP_STRIP;
+  return { nCar, nSlots: nCar + (strip ? 1 : 0), laneW, hasStrip: strip, off: (k) => (k < nCar ? (k + 0.5) * laneW : half - 0.4) };
+}
 export function buildParking(plan, { side = -1 } = {}) {
   const roads = plan.roads, ints = plan.intersections;
   const NR = roads.length;
@@ -55,7 +67,7 @@ export function buildParking(plan, { side = -1 } = {}) {
     if (tLo !== undefined) { const lo = Math.max(tLo, D_MIN), hi = Math.min(tHi, L - D_MIN); if (lo <= hi) t = Math.min(hi, Math.max(lo, 0.5 * (lo + hi))); }
     t = Math.min(L - D_MIN, Math.max(D_MIN, t));
     const s = d > 0 ? t : L - t;
-    const nl = Math.max(1, road.lanes >> 1), laneW = road.carriageway / road.lanes, k = nl - 1, off = (k + 0.5) * laneW;
+    const lm = laneModel(road), k = lm.nCar - 1, off = lm.off(k);
     const tx = d > 0 ? fx : -fx, tz = d > 0 ? fz : -fz;
     const bx = d > 0 ? rax[r] : rax[r] + fx * L, bz = d > 0 ? raz[r] : raz[r] + fz * L;
     const lx = bx + tx * s + side * tz * off, lz = bz + tz * s - side * tx * off;
