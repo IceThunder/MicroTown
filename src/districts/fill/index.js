@@ -14,6 +14,7 @@ import { fillLot, LEVEL } from './recipes.js';
 import { fillPublicLot } from './landmarks.js';
 
 const PAD_ZONES = new Set(['cbd', 'commercial', 'resHigh', 'resLow', 'industrial', 'civic']);
+const _X = new Float64Array(3), _Y = new Float64Array(3), _Z = new Float64Array(3);
 const SOLID_TILE = 960, COVER_TILE = 1920, MAX_TRIS = 1000000;
 
 export async function buildFill(ctx) {
@@ -74,15 +75,19 @@ export async function buildFill(ctx) {
     ctx.onTimeChange?.((c) => { pm.color.setScalar(Math.min(1, c.nightFactor * 0.9)); mesh.visible = c.nightFactor > 0.05; });
   }
   ctx.addLayer('fill', group);
-  for (const m of group.children) if (m.name !== 'fillPools') ctx.lod?.register(m, { far: 1300 });
+  const _bc = new THREE.Vector3(), _bs = new THREE.Vector3();   // lod bounds straight from the (identity-placed) geometry box: same numbers as setFromObject, without the vertex walk
+  for (const m of group.children) if (m.name !== 'fillPools') {
+    const bb = m.geometry.boundingBox;
+    ctx.lod?.register(m, { far: 1300, center: bb.getCenter(_bc).clone(), radius: bb.getSize(_bs).length() / 2 });
+  }
   ctx.onTimeChange?.((c) => { mat.userData.glow.value = c.nightFactor; });
   const tm0 = performance.now(); world.col.addSet('fill', boxes); const tAdd = performance.now() - tm0;
   const covMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const covGroup = new THREE.Group(); covGroup.name = 'fillCover';
   const report = { blocks: stats.blocks, lots: stats.lots, publicLots: stats.public || 0, gaps: stats.gaps, trees: S.trees, lamps: S.lamps, colliders: boxes.length, solidTris: tris, solidCalls: calls, addSetMs: +tAdd.toFixed(1), geoMs: +tGeo.toFixed(1), fillMs: +tFill.toFixed(1), rasterMs: +tRaster.toFixed(1), phase1Ms: +(performance.now() - t0).toFixed(1) };
 
-  function finalize() {
-    const t1 = performance.now();
+  function* finalizeSteps() {
+    let t1 = performance.now(), busy = 0;
     // ground that refine modules (MC plazas, MW paving ...) painted at pad level: no cover there
     const rects = [], RG = 40, rg = new Map();
     const addRect = (r) => { for (let i = Math.floor(r.minX / RG); i <= Math.floor(r.maxX / RG); i++) for (let j = Math.floor(r.minZ / RG); j <= Math.floor(r.maxZ / RG); j++) { const k = i + ',' + j; (rg.get(k) || rg.set(k, []).get(k)).push(r); } rects.push(r); };
@@ -104,11 +109,18 @@ export async function buildFill(ctx) {
       }
       const pos = g.attributes.position, idx = g.index, e = o.matrixWorld.elements, n = idx ? idx.count : pos.count;
       const id = e[0] === 1 && e[5] === 1 && e[10] === 1 && e[12] === 0 && e[13] === 0 && e[14] === 0;
-      const X = [0, 0, 0], Y = [0, 0, 0], Z = [0, 0, 0];
+      const affine = e[3] === 0 && e[7] === 0 && e[11] === 0 && e[15] === 1;
+      const raw = !pos.isInterleavedBufferAttribute && pos.itemSize === 3 && pos.array instanceof Float32Array && (id || affine), pa = pos.array, ia = idx ? idx.array : null;
+      const X = _X, Y = _Y, Z = _Z;
       for (let t = 0; t < n; t += 3) {
         for (let k = 0; k < 3; k++) {
-          const v = idx ? idx.getX(t + k) : t + k;
-          if (id) { X[k] = pos.getX(v); Y[k] = pos.getY(v); Z[k] = pos.getZ(v); } else { _v.set(pos.getX(v), pos.getY(v), pos.getZ(v)).applyMatrix4(o.matrixWorld); X[k] = _v.x; Y[k] = _v.y; Z[k] = _v.z; }
+          const v = ia ? ia[t + k] : t + k;
+          if (raw) {
+            const x = pa[v * 3], y = pa[v * 3 + 1], z = pa[v * 3 + 2];
+            if (id) { X[k] = x; Y[k] = y; Z[k] = z; }
+            else { X[k] = e[0] * x + e[4] * y + e[8] * z + e[12]; Y[k] = e[1] * x + e[5] * y + e[9] * z + e[13]; Z[k] = e[2] * x + e[6] * y + e[10] * z + e[14]; }
+          } else if (id) { X[k] = pos.getX(v); Y[k] = pos.getY(v); Z[k] = pos.getZ(v); }
+          else { _v.set(pos.getX(v), pos.getY(v), pos.getZ(v)).applyMatrix4(o.matrixWorld); X[k] = _v.x; Y[k] = _v.y; Z[k] = _v.z; }
         }
         if (Math.max(Y[0], Y[1], Y[2]) > 0.45 || Math.min(Y[0], Y[1], Y[2]) < 0.07) continue;
         addRect({ minX: Math.min(X[0], X[1], X[2]), maxX: Math.max(X[0], X[1], X[2]), minZ: Math.min(Z[0], Z[1], Z[2]), maxZ: Math.max(Z[0], Z[1], Z[2]) });
@@ -116,11 +128,14 @@ export async function buildFill(ctx) {
     });
     for (const [name, obj] of ctx.layers || []) if (name.startsWith('district:')) scan(obj);
     const tScan = performance.now() - t1; let carved = 0;
+    busy += performance.now() - t1; yield; t1 = performance.now();
     const cov = [null, null, null, null], nC = 2;
     const cacc = (x, z) => { const i = x < 0 ? 0 : 1, j = z < 0 ? 0 : 1, k = j * nC + i; return cov[k] || (cov[k] = new Acc(1 << 17)); };
     const cc = coverColors, themeColors = new Map();
     let covTris = 0;
+    let bi = 0;
     for (const bd of blocks) {
+      if ((bi++ & 15) === 15) { busy += performance.now() - t1; yield; t1 = performance.now(); }
       const { nx, nz, x0, z0, gt, occ, lv, b } = bd;
       const rr = new Set();
       for (let i = Math.floor(b.minX / RG); i <= Math.floor(b.maxX / RG); i++) for (let j = Math.floor(b.minZ / RG); j <= Math.floor(b.maxZ / RG); j++) for (const r of rg.get(i + ',' + j) || []) rr.add(r);
@@ -151,11 +166,20 @@ export async function buildFill(ctx) {
       covGroup.add(m); covTris += a.tris;
     });
     ctx.addLayer('fillCover', covGroup);
-    Object.assign(report, { carvedCells: carved, coverTris: covTris, coverCalls: covGroup.children.length, scanMs: +tScan.toFixed(1), rects: rects.length, phase2Ms: +(performance.now() - t1).toFixed(1) });
-    ctx.fillReport = report;
+    Object.assign(report, { carvedCells: carved, coverTris: covTris, coverCalls: covGroup.children.length, scanMs: +tScan.toFixed(1), rects: rects.length, phase2Ms: +(busy + performance.now() - t1).toFixed(1) });
     return report;
+  }
+  function finalize() { const it = finalizeSteps(); let r; while (!(r = it.next()).done); return r.value; }
+  /** same work, paced: ~6 ms slices between timers so the first frames are not blocked (resolves with the report) */
+  function finalizeLater() {
+    return new Promise((resolve) => {
+      const it = finalizeSteps();
+      const tick = () => { const t = performance.now(); let r; do r = it.next(); while (!r.done && performance.now() - t < 6); if (r.done) resolve(r.value); else setTimeout(tick, 0); };
+      const start = () => (window.__ready ? setTimeout(tick, 50) : requestAnimationFrame(start));
+      start();
+    });
   }
   ctx.fillReport = report;
   ctx._fillBlocks = blocks; ctx._fillBoxes = boxes;   // debug handles (probe scripts)
-  return { finalize, report };
+  return { finalize, finalizeLater, report };
 }

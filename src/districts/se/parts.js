@@ -4,29 +4,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { S } from '../../core/i18n.js';
+import { Builder as BaseBuilder } from '../builder.js';
 
-export class Builder {
-  constructor() { this.pos = []; this.nor = []; this.col = []; this.m = new THREE.Matrix4(); this.n3 = new THREE.Matrix3(); this.q = new THREE.Quaternion(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); this.p = new THREE.Vector3(); this.s = new THREE.Vector3(1, 1, 1); this.c = new THREE.Color(); this.cache = new Map(); }
-  _src(geo) { let c = this.cache.get(geo); if (c) return c; const g = geo.index ? geo.toNonIndexed() : geo; c = { p: g.attributes.position.array, n: g.attributes.normal.array }; this.cache.set(geo, c); return c; }
-  add(geo, x, y, z, col, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-    this.e.set(rx, ry, rz); this.q.setFromEuler(this.e); this.p.set(x, y, z); this.s.set(sx, sy, sz);
-    this.m.compose(this.p, this.q, this.s); this.n3.getNormalMatrix(this.m);
-    const { p, n } = this._src(geo), e = this.m.elements, k = this.n3.elements, c = this.c.set(col), P = this.pos, N = this.nor, Cc = this.col;
-    for (let i = 0; i < p.length; i += 3) {
-      const X = p[i], Y = p[i + 1], Z = p[i + 2], nx = n[i], ny = n[i + 1], nz = n[i + 2];
-      P.push(e[0] * X + e[4] * Y + e[8] * Z + e[12], e[1] * X + e[5] * Y + e[9] * Z + e[13], e[2] * X + e[6] * Y + e[10] * Z + e[14]);
-      const ax = k[0] * nx + k[3] * ny + k[6] * nz, ay = k[1] * nx + k[4] * ny + k[7] * nz, az = k[2] * nx + k[5] * ny + k[8] * nz, l = Math.hypot(ax, ay, az) || 1;
-      N.push(ax / l, ay / l, az / l); Cc.push(c.r, c.g, c.b);
-    }
-  }
-  get tris() { return this.pos.length / 9; }
-  build() {
-    if (!this.pos.length) return null;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.computeBoundingSphere(); g.computeBoundingBox(); return g;
-  }
-}
+export class Builder extends BaseBuilder { constructor() { super('YXZ', true); } }
 
 const BOX = new THREE.BoxGeometry(1, 1, 1), CYL8 = new THREE.CylinderGeometry(1, 1, 1, 8), CYL12 = new THREE.CylinderGeometry(1, 1, 1, 12), CONE8 = new THREE.ConeGeometry(1, 1, 8);
 
