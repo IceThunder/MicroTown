@@ -7,6 +7,13 @@ import { roadInfo } from '../src/roads/transit/path.js';
 import { mulberry32 } from '../src/core/rng.js';
 
 const plan = generatePlan();
+
+if (plan.roadsV2) {   // roadsV2: the legacy grid formulas no longer apply; check the V2 invariants + a few roadQuery assertions instead
+  const { checkRoadsV2, checkRoadQueryV2 } = await import('./roadsV2Report.mjs');
+  const bad = [...checkRoadsV2(plan), ...checkRoadQueryV2(plan, terrainHeight)];
+  console.log(bad.length ? 'roadsV2 checks FAILED:\n  ' + bad.join('\n  ') : 'roadsV2 checks OK (no road-carrying intersection in water; B4 deck / boulevard surfaces answered by roadQuery)');
+  process.exit(bad.length ? 1 : 0);
+}
 const rq = createRoadQuery(plan, { terrainHeight });
 const L = plan.LEVELS, HALF = plan.HALF, CELL = plan.CELL, RT = plan.ROAD_TYPES;
 const typeFor = (i) => (i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street');
