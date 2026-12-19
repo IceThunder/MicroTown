@@ -178,9 +178,10 @@ export function buildSignage(ctx) {
         const off = road.width / 2 - 0.9;
         let x = road.a.x + (road.b.x - road.a.x) * t, z = road.a.z + (road.b.z - road.a.z) * t;
         if (isWater(x, z)) continue;
-        if (road.axis === 'x') z += side * off; else x += side * off;
-        // panel faces along the road (readable by approaching drivers): rotate 90° about pole
-        const dirx = road.axis === 'x' ? 1 : 0, dirz = road.axis === 'x' ? 0 : 1;
+        // outside kerb: a->b normal flipped so x + z > 0 (south of E-W roads, east of N-S roads), by direction not axis
+        const dl = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z) || 1, dirx = road.dir?.x ?? (road.b.x - road.a.x) / dl, dirz = road.dir?.z ?? (road.b.z - road.a.z) / dl;      // panel faces along the road (readable by approaching drivers)
+        let snx = -dirz, snz = dirx; if (snx + snz < 0) { snx = -snx; snz = -snz; }
+        x += snx * side * off; z += snz * side * off;
         // panel normal along the road axis, panel plane perpendicular to road, set outside kerb
         const w = 8 + rr() * 3, h = w * 0.45, y0 = 4.5 + rr() * 1.5; // low, street-scale hoardings
         // keep clear of buildings

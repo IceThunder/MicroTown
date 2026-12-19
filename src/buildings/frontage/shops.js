@@ -1,7 +1,7 @@
 // Sample: one commercial block beside a station: awnings + dining strip on the shop side, zebra crossing from the entrance plaza,
 // painted kerb bays + one taxi bay, bus lay-by with shelter / bench / timetable. Pure planning (world-space Ops).
 import { Ops, makeFrame, Y, inter } from './kit.js';
-import { roadClass } from './compound.js';
+import { roadFront } from './compound.js';
 import { hollowShopLots } from '../../hollow/lots.js';
 import { getRegion } from '../../core/region.js';
 
@@ -35,7 +35,7 @@ export function shopLanes(plan, blockId) {
 export function pickShopBlock(plan) {
   const st = plan.transit.stations;
   const cand = plan.blocks.filter(b => b.zone === 'commercial' && b.stationDir).map(b => {
-    const rc = plan.ROAD_TYPES[roadClass(plan, b, b.stationDir)];
+    const rc = roadFront(plan, b, b.stationDir);
     const fr = b.lots.map(i => plan.lots[i]).filter(l => l.frontage === b.stationDir && l.use === 'commercial').length;
     const s = st.reduce((a, q) => Math.hypot(q.x - b.cx, q.z - b.cz) < Math.hypot(a.x - b.cx, a.z - b.cz) ? q : a);
     const entr = (s.entrances || []).some(e => e.x >= b.minX - 1 && e.x <= b.maxX + 1 && e.z >= b.minZ - 1 && e.z <= b.maxZ + 1);
@@ -47,7 +47,7 @@ export function pickShopBlock(plan) {
 export function planShops(plan, pick, occ = () => false) {
   const ops = new Ops(), { b, s } = pick, side = b.stationDir;
   const F = makeFrame(b, side), R = F.rect;
-  const rt = plan.ROAD_TYPES[roadClass(plan, b, side)], sw = rt.sidewalk, cw = rt.carriageway;
+  const rt = roadFront(plan, b, side), sw = rt.sidewalk, cw = rt.carriageway;
   const flow = kerbFlowU(side);                                        // traffic on the near kerb lane moves towards +u (flow = 1) or -u
   const info = { block: b.id, side, station: s.id, sidewalk: sw, carriageway: cw, flowU: flow };
   const WHITE = 0xf2f2ee, YEL = 0xe6c200;

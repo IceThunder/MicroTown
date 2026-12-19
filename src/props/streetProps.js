@@ -75,18 +75,22 @@ export function buildStreetProps(ctx) {
   // Clears the cross road's full width plus 1 m, never less than 8 m.
   function clearAt(road, ixId) {
     let c = 8;
-    for (const r of roadsAt(ixId)) if (r !== road && r.axis !== road.axis) c = Math.max(c, r.width / 2 + 1);
+    for (const r of roadsAt(ixId)) if (r !== road && Math.abs(dirOf(r).x * dirOf(road).x + dirOf(r).z * dirOf(road).z) < 0.7) c = Math.max(c, r.width / 2 + 1);   // crossing roads only (by direction, not axis)
     return c;
   }
   const clearA = (r) => clearAt(r, r.from);
   const clearB = (r) => clearAt(r, r.to);
 
-  // Point on road at distance s from end a, offset o toward side (+1 / -1).
-  // Side +1 = south (axis x) or east (axis z); outward normal n = (nx, nz).
+  // unit a->b of a road (v2 field, falls back to the chord)
+  const dirOf = (road) => road.dir || (() => { const L = Math.hypot(road.b.x - road.a.x, road.b.z - road.a.z) || 1; return { x: (road.b.x - road.a.x) / L, z: (road.b.z - road.a.z) / L }; })();
+  // Side normal of a road: the a->b normal (-dz, dx) flipped so that its x + z component is positive, i.e. side +1 = south
+  // for east-west roads and east for north-south roads (same sides as the old grid code); never branches on axis.
+  const sideNormal = (road) => { const d = dirOf(road); let nx = -d.z, nz = d.x; if (nx + nz < 0) { nx = -nx; nz = -nz; } return { nx: nx + 0, nz: nz + 0 }; };
+
+  // Point on road at distance s from end a, offset o toward side (+1 / -1); outward normal n = side * sideNormal.
   function pt(road, s, o, side) {
-    const L = road.length;
-    const dx = (road.b.x - road.a.x) / L, dz = (road.b.z - road.a.z) / L;
-    const nx = road.axis === 'x' ? 0 : side, nz = road.axis === 'x' ? side : 0;
+    const { x: dx, z: dz } = dirOf(road), sn = sideNormal(road);
+    const nx = sn.nx * side, nz = sn.nz * side;
     return { x: road.a.x + dx * s + nx * o, z: road.a.z + dz * s + nz * o, dx, dz, nx, nz };
   }
   // Inward (toward road centre) unit vector for a point returned by pt().
@@ -171,12 +175,13 @@ export function buildStreetProps(ctx) {
     const lines = new Map();
     for (const r of plan.roads) {
       if (r.type !== 'arterial') continue;
-      const key = r.axis + ':' + (r.axis === 'x' ? r.a.z : r.a.x);
+      const d = dirOf(r), sn = sideNormal(r);
+      const key = Math.round(Math.abs(d.x) * 1e3) + ',' + Math.round(Math.abs(d.z) * 1e3) + ':' + Math.round((r.a.x * sn.nx + r.a.z * sn.nz) * 100);   // collinear segments form one line
       if (!lines.has(key)) lines.set(key, []);
       lines.get(key).push(r);
     }
     for (const rs of lines.values()) {
-      rs.sort((p, q) => (p.axis === 'x' ? p.a.x - q.a.x : p.a.z - q.a.z));
+      rs.sort((p, q) => (p.a.x * dirOf(p).x + p.a.z * dirOf(p).z) - (q.a.x * dirOf(q).x + q.a.z * dirOf(q).z));
       let S0 = 0, cursor = 200, idx = 0;
       for (const r of rs) {
         const L = r.length, cA = clearA(r), cB = clearB(r);
@@ -266,7 +271,7 @@ export function buildStreetProps(ctx) {
   for (const ix of plan.intersections) {
     if (!ctx.signals.has(ix.id)) continue;
     const rs = roadsAt(ix.id);
-    const xr = rs.find(r => r.axis === 'x'), zr = rs.find(r => r.axis === 'z');
+    const xr = rs.find(r => Math.abs(dirOf(r).x) >= Math.abs(dirOf(r).z)), zr = rs.find(r => Math.abs(dirOf(r).z) > Math.abs(dirOf(r).x));   // E-W / N-S leg by direction
     if (!xr || !zr) continue;
     const cwNS = zr.carriageway, cwEW = xr.carriageway;
     for (const c of CORNERS) {
@@ -315,7 +320,7 @@ export function buildStreetProps(ctx) {
     if (r.isBridge || r.type !== 'street') continue;
     const side = hash2(r.id, 21, SEED) > 0.5 ? 1 : -1;
     const o = r.carriageway / 2 + 0.9;
-    const Xw = r.axis === 'x' ? V(0, 0, 1) : V(1, 0, 0); // crossarm runs across the road
+    const sn = sideNormal(r), Xw = V(sn.nx, 0, sn.nz); // crossarm runs across the road
     const fr = frameX(Xw);
     let prev = null;
     for (const s of stations(r, 25, phaseOf(r, 25, 25))) {
