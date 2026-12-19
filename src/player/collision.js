@@ -21,7 +21,7 @@ export function createWorldQuery(ctx) {
   /** a bridge deck (any non-grade surface) covers (x,z) (at the player's level when yHint is given and roadsV2) */
   function onBridge(x, z, yHint) {
     const h = hintOf(yHint);
-    if (h !== Infinity) { const s = rq.surfaceAt(x, z, h); return !!s && s.structure !== 'grade'; }
+    if (h !== Infinity) { const s = rq.surfaceAt(x, z, h, true); return !!s && s.structure !== 'grade'; }
     for (const o of rq.surfacesAt(x, z)) if (o.structure !== 'grade') return true;
     return false;
   }
@@ -33,20 +33,20 @@ export function createWorldQuery(ctx) {
   /** a ramp / slip-road railing that sits in the middle of the carriageway of the deck the player stands on (the ramp nose is cut into
    *  the main deck where it merges): it is a hidden embedded fence, not a barrier. Own-deck railings sit over the sidewalk / shoulder strip. */
   function buriedRail(b, feetY) {
-    const s = rq.surfaceAt((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2, feetY);
+    const s = rq.surfaceAt((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2, feetY, true);
     return !!s && s.structure !== 'grade' && (s.type === 'carriageway' || s.type === 'median') && s.y > b.y0 - 0.1 && Math.abs(s.y - feetY) < 1.0;
   }
   /** deck underside overhead: lowest non-grade surface clearly above the feet (underside ~1 m below its top), or Infinity. roadsV2 only. */
   function ceilingY(x, z, feetY) {
     if (!ML) return Infinity;
     let best = Infinity;
-    for (const o of rq.surfacesAt(x, z)) if (o.structure !== 'grade' && o.y > feetY + 0.6 && o.y - 1.0 < best) best = o.y - 1.0;
+    for (const o of rq.surfacesAt(x, z, true)) if (o.structure !== 'grade' && o.y > feetY + 0.6 && o.y - 1.0 < best) best = o.y - 1.0;
     return best;
   }
   /** fly mode: deck level at or below the feet (null if none). roadsV2 only. */
   function deckBelowY(x, z, feetY) {
     if (!ML) return null;
-    const s = rq.surfaceAt(x, z, feetY);
+    const s = rq.surfaceAt(x, z, feetY, true);
     return s && s.structure !== 'grade' ? s.y : null;
   }
   /** terrain + road/sidewalk/bridge level (no buildings) */
@@ -54,7 +54,7 @@ export function createWorldQuery(ctx) {
     const ov = ctx.groundOverride && ctx.groundOverride(x, z);   // underground stations (open interior): the interior boxes are the only floors
     if (ov !== undefined && ov !== null) return ov;
     if (col.hasHoles) { const h = col.inHole(x, z); if (h) return h.y ?? -40; }   // hollow-building terrain hole: only standable colliders count
-    return rq.groundY(x, z, hintOf(yHint));   // paved level (road / sidewalk / ground) incl. bridge decks, terrain below -0.05 wins
+    return rq.groundY(x, z, hintOf(yHint), ML);   // paved level (road / sidewalk / ground) incl. bridge decks, terrain below -0.05 wins
   }
   /** highest building top that can be stood on at (x,z) given feet height */
   function supportY(x, z, feetY, step) {
