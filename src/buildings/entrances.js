@@ -4,6 +4,7 @@
 //  Room doors: leaf + frame per unit (InstancedMesh per tier, per chunk, ground / upper).
 //  Local space: door at origin, outward = +Z. Rotated per facing.
 // =====================================================================
+import { getRoadQuery } from '../plan/roadQuery.js';
 import { isHollowShopLot, isHollowPublicDoor } from '../hollow/lots.js';
 import { hollowLrtDoorIds } from '../hollow/samples/lrtStation.js';
 import { metroStreetLayout } from '../hollow/city/metro.js';
@@ -79,12 +80,12 @@ export function buildEntrances(ctx) {
   const frameFlatGeo = makeBuilder(THREE)
     .box(0.12, 2.5, 0.2, -1.4, 0, 0.05, 0x30343a).box(0.12, 2.5, 0.2, 1.4, 0, 0.05, 0x30343a)
     .box(0.1, 2.3, 0.2, 0, 0, 0.05, 0x30343a).box(2.92, 0.14, 0.2, 0, 2.5, 0.05, 0x30343a).build();
-  const cwRects = (plan.roads || []).map(r => { const h = r.carriageway / 2; return r.axis === 'x' ? [r.a.x, r.b.x, r.a.z - h, r.a.z + h] : [r.a.x - h, r.a.x + h, r.a.z, r.b.z]; });
+  const rq = ctx.roadQuery || getRoadQuery(plan);
   const canopyHitsRoad = (d, x, z) => {
     const nn = NORM[d.facing] || NORM.south, ns = nn[0] === 0;
     const ux = x + nn[0] * 1.75, uz = z + nn[1] * 1.75;
     const x0 = Math.min(x, ux) - (ns ? 1.9 : 0), x1 = Math.max(x, ux) + (ns ? 1.9 : 0), z0 = Math.min(z, uz) - (ns ? 0 : 1.9), z1 = Math.max(z, uz) + (ns ? 0 : 1.9);
-    return cwRects.some(r => r[0] < x1 && r[1] > x0 && r[2] < z1 && r[3] > z0);
+    return !rq.clearRect(x0, x1, z0, z1, 0);   // canopy footprint overlaps a carriageway
   };
   const glassGeo = makeBuilder(THREE).box(2.66, 2.4, 0.04, 0, 0.02, 0.0, 0x8fb4c8).build();
   const lightGeo = makeBuilder(THREE).box(3.4, 0.12, 0.08, 0, 2.58, 1.46, 0xffd9a0).build();

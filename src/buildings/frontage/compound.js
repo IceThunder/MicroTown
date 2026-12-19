@@ -1,16 +1,14 @@
 // Sample: surroundings of ONE residential compound block (drive-in lanes, fire lane, car-park ramp, bike shed, waste / express,
 // lawns, paths, benches). Pure planning: returns Ops in world coordinates + cull rects for what the compound renderer already drew.
 import { Ops, makeFrame, Y } from './kit.js';
+import { getRoadQuery } from '../../plan/roadQuery.js';
 
 const FACE = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 const hash = (a, b) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263); h = Math.imul(h ^ h >>> 13, 1274126177); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 
 /** the compound with most towers; ties -> nearest to a station */
-/** class of the road along a block side (grid rule used by cityPlan: i%4==0 arterial, i%2==0 avenue, else street) */
-export function roadClass(plan, b, side) {
-  const line = side === 'west' ? b.i : side === 'east' ? b.i + 1 : side === 'north' ? b.j : b.j + 1;
-  return line % 4 === 0 ? 'arterial' : line % 2 === 0 ? 'avenue' : 'street';
-}
+/** the road along a block side: { roadId, type, width, carriageway, sidewalk } from the plan's own road segment (roadQuery.frontage) */
+export function roadFront(plan, b, side) { return getRoadQuery(plan).frontage(b, side); }
 
 export function pickCompound(plan) {
   const st = plan.transit.stations;
@@ -27,7 +25,7 @@ export function planCompoundSurroundings(plan, cp, occ = () => false) {
   const sgn = Math.sign(gu) || 1;                         // gate sits on this side of the centre line
   const mu = (u) => u * sgn;                              // mirror so the code below is written for a gate at +u
   const RR = (u0, u1, v0, v1) => R(Math.min(mu(u0), mu(u1)), Math.max(mu(u0), mu(u1)), v0, v1);
-  const sw = plan.ROAD_TYPES[roadClass(plan, b, side)].sidewalk;
+  const sw = roadFront(plan, b, side).sidewalk;
   const info = { block: b.id, side, gateU: gu };
   const towers = cp.towers.filter(t => t.blockId === b.id).map(t => {
     const [a0, a1, v0, v1] = F.rectL({ x0: t.x - t.w / 2, x1: t.x + t.w / 2, z0: t.z - t.d / 2, z1: t.z + t.d / 2 });
