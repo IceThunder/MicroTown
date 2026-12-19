@@ -101,16 +101,27 @@ export function buildViaducts(ctx, style) {
     return out.filter(([p, q]) => q - p > 0.01);
   };
   const lerp3 = (P, Q, u) => [P[0] + (Q[0] - P[0]) * u, P[1] + (Q[1] - P[1]) * u, P[2] + (Q[2] - P[2]) * u];
+  /** complement of openSpans in [0, 1]: the sub-spans that cross a shop door lane */
+  const closedSpans = (spans) => {
+    const out = []; let s = 0;
+    for (const [u0, u1] of spans) { if (u0 > s + 0.01) out.push([s, u0]); s = Math.max(s, u1); }
+    if (s < 1 - 0.01) out.push([s, 1]);
+    return out;
+  };
+  const nightLit = new GeoBuf();   // B4 architectural night lighting (0 draw calls & 0 emissive in daytime, 1 draw call at night)
+  const GOLD = [1.0, 0.84, 0.52], WASH = [0.88, 0.92, 1.0];
 
   // ---- deck chords ----
   const rgbOf = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
   const ptRow = (row, t, dy = 0) => [row.x + row.nx * t, row.y + dy, row.z + row.nz * t];
   for (const c of V.chains) {
+    if (c.elevatedAttach) continue;   // P6 (#55): elevated attach link lies inside main bridge deck footprint
     c.roads.forEach((r, ri) => {
       const rows = c.rows[ri];
       const W = r.width, cw = r.carriageway, sw = r.sidewalk, med = r.median || 0, T = SLAB[r.structure] ?? 1.0;
       const big = W > 20;
       const br = bridgeOf.get(r.id);
+      const isB4 = !!br && br.width > 36;
       const steelFascia = !!br && r.kind === 'bridge' && r.type === 'arterial' && !br.hasRailAbove;
       const col = br ? rgbOf(style.archColors[br.id % style.archColors.length]) : null;
       const B = tile((r.a.x + r.b.x) / 2, (r.a.z + r.b.z) / 2);
@@ -155,11 +166,45 @@ export function buildViaducts(ctx, style) {
       let anyHigh = false;
       for (const w of rows) if (w.y - T > w.gC + 0.3) anyHigh = true;
       if (anyHigh) { B.conc.rgb(0.56, 0.56, 0.54); strip(B.conc, -W / 2, W / 2, -T, DOWN); }
-      // fascia / embankment walls / parapets, per side (walls and parapets are cut at the shop door lanes, see openSpans)
+
+      // P6 (#55): B4 bridge night lighting — warm-gold fascia outline LEDs + transverse under-deck soffit flood accents
+      if (isB4) {
+        for (const sg of [-1, 1]) {
+          const tOut = sg * (W / 2 + 0.04);
+          nightLit.rgb(...GOLD);
+          for (let i = 0; i < rows.length - 1; i++) {
+            const a = rows[i], b = rows[i + 1];
+            const gk = sg > 0 ? 'gR' : 'gL';
+            if (a.y - a[gk] < 0.8 && b.y - b[gk] < 0.8) continue;
+            const hint = [sg * a.nx, 0, sg * a.nz];
+            // upper fascia outline strip
+            nightLit.quad(ptRow(a, tOut, -0.14), ptRow(b, tOut, -0.14), ptRow(b, tOut, -0.34), ptRow(a, tOut, -0.34), hint);
+            // lower fascia outline strip where elevated above embankment
+            if (a.y - T > a[gk] + 0.5 && b.y - T > b[gk] + 0.5) {
+              nightLit.quad(ptRow(a, tOut, -T + 0.24), ptRow(b, tOut, -T + 0.24), ptRow(b, tOut, -T + 0.06), ptRow(a, tOut, -T + 0.06), hint);
+            }
+          }
+        }
+        // transverse under-deck soffit flood accent ribs over elevated spans
+        nightLit.rgb(...WASH);
+        for (let i = 0; i < rows.length; i++) {
+          const w = rows[i];
+          if (w.y - T <= w.gC + 1.5) continue;
+          const dx = r.dir.x * 0.22, dz = r.dir.z * 0.22;
+          const L0 = [w.x - w.nx * (W / 2 - 1.2) - dx, w.y - T - 0.04, w.z - w.nz * (W / 2 - 1.2) - dz];
+          const L1 = [w.x - w.nx * (W / 2 - 1.2) + dx, w.y - T - 0.04, w.z - w.nz * (W / 2 - 1.2) + dz];
+          const R1 = [w.x + w.nx * (W / 2 - 1.2) + dx, w.y - T - 0.04, w.z + w.nz * (W / 2 - 1.2) + dz];
+          const R0 = [w.x + w.nx * (W / 2 - 1.2) - dx, w.y - T - 0.04, w.z + w.nz * (W / 2 - 1.2) - dz];
+          nightLit.quad(L0, L1, R1, R0, DOWN);
+        }
+      }
+
+      // fascia / embankment walls / parapets, per side (walls and low parapets are cut at the shop door lanes, see openSpans)
       for (const sg of [-1, 1]) {
         const gk = sg > 0 ? 'gR' : 'gL';
         for (let i = 0; i < rows.length - 1; i++) {
           const a = rows[i], b = rows[i + 1];
+          if (a.inMainDeck && b.inMainDeck) continue;   // ramp nose embedded in main bridge deck
           const lowA = a.y - T - a[gk] < EMB, lowB = b.y - T - b[gk] < EMB;
           if (a.y < a[gk] + 0.25 && b.y < b[gk] + 0.25) continue;   // deck lies on the ground: nothing to hold up
           const botA = lowA ? a[gk] - 0.3 : a.y - T, botB = lowB ? b[gk] - 0.3 : b.y - T;
@@ -180,9 +225,15 @@ export function buildViaducts(ctx, style) {
         const tt = sg * (W / 2 - 0.2);
         for (let i = 0; i < rows.length - 1; i++) {
           const a = rows[i], b = rows[i + 1];
+          if (a.inMainDeck && b.inMainDeck) continue;   // ramp nose embedded in main bridge deck
           if (a.y - a[gk] < 0.6 && b.y - b[gk] < 0.6) continue;
           const at = (dy, u) => lerp3(ptRow(a, tt, dy), ptRow(b, tt, dy), u);
-          const spans = openSpans(ptRow(a, tt, 0), ptRow(b, tt, 0));
+          const minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y);
+          // P6 (#55, refs #94): overhead decks (y >= 2.1) sit above pedestrian head height (1.8 m), so keep the full parapet;
+          // low decks (0.6..2.1 m) over shop door lanes replace the bare drop-off with a safe low kerb + steel guardrail whose
+          // collider starts at max(1.85, minY) so ground shoppers pass cleanly while deck walkers cannot fall off.
+          const overhead = minY >= 2.1;
+          const spans = overhead ? [[0, 1]] : openSpans(ptRow(a, tt, 0), ptRow(b, tt, 0));
           for (const [u0, u1] of spans) {
             if (big) {
               B.conc.rgb(0.82, 0.82, 0.8); B.conc.obox(at(0.2, u0), at(0.2, u1), 0.4, 0.4, UP, true);
@@ -192,7 +243,22 @@ export function buildViaducts(ctx, style) {
               B.conc.rgb(0.8, 0.8, 0.78); B.conc.obox(at(0.5, u0), at(0.5, u1), 0.4, 1.0, UP, true);
             }
             const P0 = at(0, u0), P1 = at(0, u1);
-            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(a.y, b.y), Math.max(a.y, b.y) + 1.1, 'rail');
+            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, minY, maxY + 1.1, 'rail');
+          }
+          if (!overhead) {
+            const cutSpans = closedSpans(spans);
+            for (const [u0, u1] of cutSpans) {
+              B.conc.rgb(0.84, 0.84, 0.82); B.conc.obox(at(0.125, u0), at(0.125, u1), 0.32, 0.25, UP, true);
+              B.steel.rgb(0.87, 0.89, 0.9);
+              B.steel.obox(at(0.95, u0), at(0.95, u1), 0.12, 0.08, UP, true);
+              B.steel.obox(at(0.55, u0), at(0.55, u1), 0.08, 0.06, UP, true);
+              for (const u of [u0, (u0 + u1) / 2, u1]) {
+                const p = at(0.25, u);
+                B.steel.obox(p, [p[0], p[1] + 0.72, p[2]], 0.1, 0.1, UP, true);
+              }
+              const P0 = at(0, u0), P1 = at(0, u1);
+              addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.18, Math.max(1.85, minY), maxY + 1.15, 'rail');
+            }
           }
           if (big) {   // railing posts every ~6 m along the whole chord, only those outside the door lanes
             const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.round(d / 6));
@@ -218,6 +284,15 @@ export function buildViaducts(ctx, style) {
       if (q.g < -0.5) {   // pile cap under water
         B.conc.rgb(0.6, 0.6, 0.58); B.conc.box(q.x - 2.2, q.x + 2.2, bot, bot + 1.2, q.z - 2.2, q.z + 2.2);
         addBox(q.x - 2.2, q.x + 2.2, q.z - 2.2, q.z + 2.2, bot, bot + 1.2, 'pier');
+      }
+      // P6 (#55): subtle vertical pier uplight accents on B4's piers
+      if (p.W > 36 && top - Math.max(q.g, -2.5) > 1.5) {
+        const y0 = Math.max(q.g, -2.5) + 0.3, y1 = top - 0.15, rr = q.r + 0.05;
+        nightLit.rgb(...GOLD);
+        for (const sg of [-1, 1]) {
+          const ox = p.nx * sg * rr, oz = p.nz * sg * rr;
+          nightLit.obox([q.x + ox, y0, q.z + oz], [q.x + ox, y1, q.z + oz], 0.14, 0.14, UP, true);
+        }
       }
     }
     // hammerhead cap under the soffit
@@ -255,6 +330,21 @@ export function buildViaducts(ctx, style) {
     mk(t.asph, S.asphalt, false); mk(t.pave, S.paving, true);
     const d = mk(t.dash, S.dash, false); if (d) d.renderOrder = 2;
     mk(t.conc, S.concrete, true); mk(t.steel, S.steel, true);
+  }
+  if (!nightLit.empty) {
+    const litMat = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, fog: false });
+    const litMesh = new THREE.Mesh(nightLit.geometry(), litMat);
+    litMesh.castShadow = false; litMesh.receiveShadow = false; litMesh.matrixAutoUpdate = false; litMesh.updateMatrix();
+    litMesh.userData.noCollide = true; litMesh.name = 'b4NightLights';
+    litMesh.visible = false;
+    root.add(litMesh);
+    const applyNight = (c) => {
+      const nf = c.nightFactor ?? 0;
+      litMat.color.setScalar(nf * 1.35);
+      litMesh.visible = nf > 0.03;
+    };
+    applyNight(ctx);
+    ctx.onTimeChange?.(applyNight);
   }
   root.userData.viaducts = { piers: V.piers.length, chains: V.chains.length, ...stats, report: V.report };
   ctx.addLayer('bridges', root);
