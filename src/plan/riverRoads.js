@@ -158,7 +158,7 @@ export function buildRoadsV2(ctx) {
   // boulevard is >= 60 deg and the interchanges regain their ramps. The old grid line on both banks stays as ordinary grid hooked to the boulevard.
   const skewReport = [], skewChosen = [];
   const otherBridgeSegs = bridgeInfos.filter(b => !SKEW_BRIDGES.has(b.k)).map(b => ({ k: b.k, A: b.P(b.tA), B: b.P(b.tB) }));
-  const skewBridge = (br) => {
+  const searchSkew = (br) => {
     const orig = { axis: br.axis, c: br.c, lo: Math.min(br.tA, br.tB), hi: Math.max(br.tA, br.tB) };
     const mid = { x: (br.A.x + br.B.x) / 2, z: (br.A.z + br.B.z) / 2 };
     const sin60 = Math.sin(60 * Math.PI / 180);
@@ -197,7 +197,7 @@ export function buildRoadsV2(ctx) {
         cands.push({ W, E, Ls, e, q: hit, shift: hyp(hit.x - mid.x, hit.z - mid.z) });
       }
     }
-    let best = null;
+    const scored = [];
     for (const cd of cands) {
       const b2 = { ...br, skew: true, axisOrig: br.axis, axis: null, c: null, A: cd.W, B: cd.E, tA: 0, tB: cd.Ls, e: cd.e, P: (t) => ({ x: cd.W.x + cd.e.x * t, z: cd.W.z + cd.e.z * t }) };
       let total = 0, okAll = true, sides = [];
@@ -223,12 +223,9 @@ export function buildRoadsV2(ctx) {
       }
       if (!okAll) continue;
       const score = total * 1000 - cd.shift - cd.Ls * 0.2;
-      if (!best || score > best.score) best = { cd, b2, sides, score, total };
+      scored.push({ cd, b2, sides, score, total, tried: cands.length });
     }
-    if (!best) { skewReport.push({ k: br.k, ok: false, tried: cands.length }); return; }
-    Object.assign(br, best.b2);
-    skewChosen.push({ W: best.cd.W, E: best.cd.E });
-    skewReport.push({ k: br.k, ok: true, tried: cands.length, W: [best.cd.W.x, best.cd.W.z], E: [best.cd.E.x, best.cd.E.z], len: +best.cd.Ls.toFixed(0), shift: +best.cd.shift.toFixed(0), sides: best.sides });
+    return scored.sort((p, q) => q.score - p.score).slice(0, 5);
   };
   const placedRamps = [];        // {pts, ix} of chosen interchanges (pairwise conflicts)
   const interchanges = [];
@@ -258,7 +255,7 @@ export function buildRoadsV2(ctx) {
     const wide = br.hasRail;
     let chosen = null;
     const tried = [], plans = [];
-    const request = edge ? 'C' : 'A';
+    const request = edge ? 'C' : (br.reqType || 'A');
     for (const type of ladder(request, edge)) {
       const plan = planInterchange({ X, u: uDir, bl: { poly: bk.poly, cum: bk.cum }, sg, type, lanes: wide ? 2 : 1, distToRiver, world: { half: HALF }, rects, lake: lakeInfo });
       for (const rp of plan.all) if (nearPlaced(rp, br.k, side)) { rp.invalid.push('otherInterchange'); plan.conflicts.push(`${rp.name}:otherInterchange`); }
@@ -278,9 +275,57 @@ export function buildRoadsV2(ctx) {
   };
   // ids follow (bridge, side); planning order puts the well-crossing (near 90 deg) interchanges first so the skew ones degrade.
   // The oblique A' bridges are searched and planned last, against the ramps already placed, so they never take ramps from a neighbour.
-  const straightTasks = bridgeInfos.filter(b => !SKEW_BRIDGES.has(b.k)).flatMap(mkTasks);
-  for (const tk of [...straightTasks].sort((p, q) => q.sinT - p.sinT || p.id - q.id)) planTask(tk);
-  for (const br of bridgeInfos) if (SKEW_BRIDGES.has(br.k)) { skewBridge(br); for (const tk of mkTasks(br).sort((p, q) => q.sinT - p.sinT || p.id - q.id)) planTask(tk); }
+  const straightBr = bridgeInfos.filter(b => !SKEW_BRIDGES.has(b.k)), skewBr = bridgeInfos.filter(b => SKEW_BRIDGES.has(b.k));
+  const bySin = (p, q) => q.sinT - p.sinT || p.id - q.id;
+  const planStraight = () => { for (const tk of straightBr.flatMap(mkTasks).sort(bySin)) planTask(tk); };
+  const finalPass = (late = new Set(), compact = new Set()) => {
+    for (const br of skewBr) br.reqType = compact.has(br.k) ? 'B' : 'A';             // the new bridges first (full ramp sets), then the neighbours (they degrade if they must); `late`: oblique bridges planned after them
+    placedRamps.length = 0; interchanges.length = 0;
+    for (const br of skewBr) if (!late.has(br.k)) for (const tk of mkTasks(br).sort(bySin)) planTask(tk);
+    planStraight();
+    for (const br of skewBr) if (late.has(br.k)) for (const tk of mkTasks(br).sort(bySin)) planTask(tk);
+  };
+  const quality = () => { let q = 0; for (const ix of interchanges) { const n = ix.plan.ramps.length; q += n - (n < 3 ? (3 - n) * 60 : 0); } return q; };
+  planStraight();                                        // probe pass: where do the straight interchanges put their ramps?
+  const snap0 = skewBr.map(b => ({ ...b }));
+  const restore = (n) => { for (let q = n; q < skewBr.length; q++) { Object.assign(skewBr[q], snap0[q], { skew: undefined, axisOrig: undefined }); skewChosen.length = Math.min(skewChosen.length, n); } };
+  // exhaustive over the (few) candidates of each oblique bridge: keep the combination that leaves every interchange with the most ramps
+  let bestCombo = null;
+  const rec = (n, picks) => {
+    if (n === skewBr.length) {
+      const ks = skewBr.map(b => b.k);
+      const variants = [[new Set(), new Set()], [new Set(), new Set(ks)], [new Set(), new Set(ks.slice(1))], [new Set(ks.slice(1)), new Set()], [new Set(ks.slice(1)), new Set(ks.slice(1))]];
+      for (const [late, compact] of variants) {
+        finalPass(late, compact);
+        const q = quality();
+        if (process.env.SKEWDBG) console.log('combo', picks.map(c => c && [c.cd.W.x, c.cd.W.z, c.cd.E.x, c.cd.E.z].join(',')).join(' | '), 'late', [...late].join(','), 'compact', [...compact].join(','), 'q', q, 'ramps', interchanges.map(ix => ix.plan.ramps.length).join(''));
+        if (!bestCombo || q > bestCombo.q) bestCombo = { q, picks: picks.slice(), late, compact };
+      }
+      return;
+    }
+    const br = skewBr[n];
+    restore(n);
+    placedRamps.length = 0; interchanges.length = 0; planStraight();    // straight-only state: the candidates are scored against it
+    const cs = searchSkew(br);
+    if (!cs.length) { rec(n + 1, [...picks, null]); return; }
+    for (const c of cs) {
+      restore(n);
+      Object.assign(br, c.b2); skewChosen.length = n; skewChosen.push({ W: c.cd.W, E: c.cd.E });
+      rec(n + 1, [...picks, c]);
+    }
+  };
+  rec(0, []);
+  // re-apply the winner
+  skewChosen.length = 0;
+  skewBr.forEach((br, n) => {
+    restore(n);
+    const c = bestCombo.picks[n];
+    if (c) {
+      Object.assign(br, c.b2); skewChosen.push({ W: c.cd.W, E: c.cd.E });
+      skewReport.push({ k: br.k, ok: true, tried: c.tried, W: [c.cd.W.x, c.cd.W.z], E: [c.cd.E.x, c.cd.E.z], len: +c.cd.Ls.toFixed(0), shift: +c.cd.shift.toFixed(0), sides: c.sides });
+    } else skewReport.push({ k: br.k, ok: false });
+  });
+  finalPass(bestCombo.late, bestCombo.compact);
   for (const ix of interchanges) bridgeInfos[ix.bridgeIdx].ix.push(ix);   // (array is indexed by id = 2 * bridge + side: ascending)
 
   // ----- bridging lines: grade points, consumed ranges -----
@@ -454,7 +499,13 @@ export function buildRoadsV2(ctx) {
       const lin = (i) => rp.y0 + (rp.y1 - rp.y0) * cum[i] / L;
       pts.forEach((p, i) => { p.y = lin(i); });
       const bEnd = rp.from.on === 'bridge' ? 0 : rp.to.on === 'bridge' ? 1 : -1;
-      if (bEnd >= 0) {
+      if (rp.prof) {          // river-side slip road: flat at deck height until clear of the deck footprint, then down at <= 4.35 %, then flat on the taper
+        const { mFlat, mDesc } = rp.prof, fl = L / rp.prof.total;
+        pts.forEach((q, i) => {
+          const m = (bEnd === 0 ? cum[i] : L - cum[i]) / fl;
+          q.y = m <= mFlat ? DECK_HIGH : m <= mDesc ? DECK_HIGH - (DECK_HIGH - 0.06) * (m - mFlat) / (mDesc - mFlat) : 0.06;
+        });
+      } else if (bEnd >= 0) {
         const O = br.P(0), zone = (ix.wide ? 22 : 16) + (ix.wide ? 6 : 4) + 1, n = pts.length;
         const idx = (k) => (bEnd === 0 ? k : n - 1 - k);              // k-th point counted from the bridge end
         const yB = bEnd === 0 ? rp.y0 : rp.y1, yG = bEnd === 0 ? rp.y1 : rp.y0;

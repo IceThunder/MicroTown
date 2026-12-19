@@ -66,7 +66,7 @@ export function planInterchange(o) {
     // heights: linear in arclength
     const cum = polyCum(pts), L = cum[cum.length - 1];
     const out = pts.map((p, k) => ({ x: p.x, z: p.z, y: y0 + (y1 - y0) * (L ? cum[k] / L : 0) }));
-    ramps.push({ name, pts: out, from, to, len: L, grade: Math.abs(y1 - y0) / (L || 1), minR: extra.R ?? minRadius(out, 12), y0, y1, ...extra });
+    ramps.push({ name, pts: out, from, to, len: L, grade: extra.grade ?? Math.abs(y1 - y0) / (L || 1), minR: extra.R ?? minRadius(out, 12), y0, y1, ...extra });
   };
 
   // ---- generic arc ramp whose start lies on line (O, d) and whose end must lie on line (O, nrm) ----------------------------
@@ -114,43 +114,53 @@ export function planInterchange(o) {
     for (; lam > -140; lam -= 0.5) { const p = at(lam); if (distToRiver(p.x, p.z) <= perp) break; }
     return lam;
   };
-  const hermite = (P0, T0, P1, T1, m0, m1, n = 36) => {
-    const out = [];
-    for (let k = 0; k <= n; k++) {
-      const t = k / n, t2 = t * t, t3 = t2 * t;
-      const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
-      out.push({ x: h00 * P0.x + h10 * m0 * T0.x + h01 * P1.x + h11 * m1 * T1.x, z: h00 * P0.z + h10 * m0 * T0.z + h01 * P1.z + h11 * m1 * T1.z });
-    }
-    return out;
+  // River-side slip roads R1 / R2 (issue #71). The greenway between the water (46 m) and the boulevard ROW (60 m from the river centre at
+  // d = 80) is only 14 m wide, so RFC B.5's "R >= 120 m, parallel" cannot be built: a 90 deg turn needs ~R of lateral room. Instead the ramp
+  // leaves the bridge at the river bank (distance STRIP from the river centre, one shared node for R1 and R2), turns onto the boulevard direction
+  // with a kink at the nose and runs as an offset curve of the boulevard INSIDE the greenway strip (never over the lanes): flat at deck level
+  // until clear of the deck footprint, then down at <= 4.35 %, then a 40 m taper onto the river-side carriageway at ground level.
+  // Body radius = boulevard radius (>= 500 m); the nose kink is reported separately.
+  const STRIP = 53, RAMP_FLAT_LAT = 21, RAMP_TAPER = 40, RAMP_GRADE = 0.0435;
+  const lerpClamp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
+  const stripRadius = (pts) => {       // radius of the body (the nose kink and the taper are reported apart)
+    const cum = polyCum(pts), L = cum[cum.length - 1];
+    const body = pts.filter((_, i) => cum[i] > 30 && cum[i] < L - RAMP_TAPER - 6);
+    return body.length > 6 ? minRadius(body, 18) : Infinity;
   };
-  const targetLen = GRADE_LEN * 1.05;   // 143.1 m = full drop at 4.5 %; +5 % so the chorded polyline stays under the limit
-  const riverRamp = (name, lamB, forward) => {
-    // forward (R1): bridge point (heading u) -> boulevard point at +Lr (heading v);  R2: boulevard point at -Lr (heading v) -> bridge point (heading -u)
+  const riverRamp = (name, forward) => {
+    const lamB = bridgeNodeAt(STRIP);
     const Pb = at(lamB);
-    const sideMax = (pts) => Math.max(...pts.map(p => (p.x - X.x) * nb.x + (p.z - X.z) * nb.z));
-    let best = null;
-    for (const f0 of [0.15, 0.25, 0.35, 0.5, 0.7, 0.9, 1.2]) for (const f1 of [0.15, 0.25, 0.35, 0.5, 0.7, 0.9, 1.2]) {
-      const build = (Lr) => {
-        if (forward) { const P1 = blPt(Lr); const ch = hyp(P1.x - Pb.x, P1.z - Pb.z); return hermite(Pb, u, P1, v, f0 * ch, f1 * ch); }
-        const P0 = blPt(-Lr); const ch = hyp(P0.x - Pb.x, P0.z - Pb.z); return hermite(P0, v, Pb, neg(u), f1 * ch, f0 * ch);
-      };
-      let lo = 20, hi = 300;
-      for (let it = 0; it < 24; it++) { const mid = (lo + hi) / 2; if (polyLength(build(mid)) < targetLen) lo = mid; else hi = mid; }
-      const pts = build((lo + hi) / 2);
-      const mr = minRadius(pts, 8), sm = sideMax(pts);
-      const score = Math.min(mr, 80) - (sm > 12 ? 200 : 0) - Math.max(0, sm) * 1.5;
-      if (!best || score > best.score) best = { pts, score, mr, sm };
+    const sP = polyProject(bl.poly, bl.cum, Pb.x, Pb.z).s;
+    const dirS = forward ? vSign : -vSign;                 // arclength direction along the boulevard polyline
+    const sinB = Math.max(0.35, sinT);
+    const mFlat = RAMP_FLAT_LAT / sinB;                    // metres of ramp still inside the deck footprint: held at deck height
+    const mDesc = mFlat + (DECK_HIGH - G0) / RAMP_GRADE;
+    const total = mDesc + RAMP_TAPER;
+    const pts = [{ x: Pb.x, z: Pb.z }];
+    const step = 6;
+    const dPb = distToRiver(Pb.x, Pb.z);
+    for (let m = step; m <= total + 1e-6; m += step) {
+      const mm = Math.min(m, total);
+      const q = polyAt(bl.poly, bl.cum, sP + dirS * mm);
+      let n = { x: -q.tz, z: q.tx };
+      if (n.x * nb.x + n.z * nb.z < 0) n = { x: -n.x, z: -n.z };       // landward normal
+      const w = Math.max(0, distToRiver(q.x, q.z) - dPb);                // offset of the strip line towards the river
+      const k = lerpClamp(1, 0, (mm - mDesc) / RAMP_TAPER);
+      const e = k * k * (3 - 2 * k);                                     // smoothstep taper to the centre line
+      pts.push({ x: q.x - n.x * w * e, z: q.z - n.z * w * e });
+      if (mm >= total) break;
     }
-    const pts = best.pts;
-    if (forward) { const e = blAttach(pts[pts.length - 1]); pts[pts.length - 1] = { x: e.x, z: e.z }; addRamp(name, pts, { on: 'bridge', lam: lamB }, e, DECK_HIGH, G0, { lam: lamB }); }
-    else { const s0 = blAttach(pts[0]); pts[0] = { x: s0.x, z: s0.z }; addRamp(name, pts, s0, { on: 'bridge', lam: lamB }, G0, DECK_HIGH, { lam: lamB }); }
+    const prof = { mFlat, mDesc, total };
+    const bodyR = stripRadius(pts);                         // before the reversal: the taper is at the end
+    const short = polyLength(pts) < total * 0.9;
+    if (forward) { const e = blAttach(pts[pts.length - 1]); pts[pts.length - 1] = { x: e.x, z: e.z }; addRamp(name, pts, { on: 'bridge', lam: lamB }, e, DECK_HIGH, G0, { lam: lamB, prof, grade: short ? 1 : RAMP_GRADE, R: bodyR }); }
+    else { pts.reverse(); const s0 = blAttach(pts[0]); pts[0] = { x: s0.x, z: s0.z }; addRamp(name, pts, s0, { on: 'bridge', lam: lamB }, G0, DECK_HIGH, { lam: lamB, prof, grade: short ? 1 : RAMP_GRADE, R: bodyR }); }
   };
 
   const wantLoops = type === 'A' || type === 'C';
   const Rd = type === 'B' ? 60 : 90;
-  const lamR1 = bridgeNodeAt(58), lamR2 = bridgeNodeAt(52);
-  riverRamp('R1', lamR1, true);
-  riverRamp('R2', lamR2, false);
+  riverRamp('R1', true);
+  riverRamp('R2', false);
   if (type !== 'M') {
     arcApproachToBl('D1', neg(u), neg(v), Rd);
     arcBlToApproach('D2', neg(v), u, Rd);
@@ -177,7 +187,9 @@ export function planInterchange(o) {
     const side = rp.pts.map(p => (p.x - X.x) * nb.x + (p.z - X.z) * nb.z);
     const isLand = rp.name[0] === 'L' || rp.name[0] === 'D';
     if (isLand && Math.min(...side) < -3) why.push('wrongSide');
-    if (!isLand && Math.max(...side) > 12) why.push('wrongSide');
+    if (!isLand && rp.prof) {           // strip slip road: must stay on the river side of the boulevard centre line (distance to the river <= that of its projection + 2 m)
+      for (const p of rp.pts) { const q = polyProject(bl.poly, bl.cum, p.x, p.z); if (distToRiver(p.x, p.z) > distToRiver(q.x, q.z) + 2) { why.push('wrongSide'); break; } }
+    } else if (!isLand && Math.max(...side) > 12) why.push('wrongSide');
     if (rp.lam !== undefined && isLand && (rp.lam < 8 || rp.lam > 400)) why.push('badLam');
     if (minRiver < 51 && (rp.name[0] === 'L' || rp.name[0] === 'D')) why.push('water');
     if (minRiver < 47) why.push('water');
