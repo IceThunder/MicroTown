@@ -73,6 +73,18 @@ export async function refine(kit) {
   const blocks = plan.blocks.filter(b => b.districtId === d.id && (b.zone === 'riverside' || b.zone === 'park'));
   const placed = { pavilion: [], deck: [] };
   const sep = (k, x, z, m) => placed[k].every(q => Math.hypot(q[0] - x, q[1] - z) > m);
+  // roadsV2: a deck is turned to face the water, so its axis-aligned collider box (the AABB of the rotated rail) can reach past the
+  // footprint corners that kit.placeable checks; test those box corners against the new carriageways (flag off: always true, no rng use)
+  const colsClearRoad = (prop, x, z, ry) => {
+    if (!plan.roadsV2) return true;
+    const c = Math.cos(ry), s = Math.sin(ry);
+    for (const [x0, x1, z0, z1] of prop.cols || []) {
+      const P = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([lx, lz]) => [x + lx * c + lz * s, z - lx * s + lz * c]);
+      const xs = P.map(p => p[0]), zs = P.map(p => p[1]);
+      for (const px of [Math.min(...xs), Math.max(...xs)]) for (const pz of [Math.min(...zs), Math.max(...zs)]) if (kit.onCarriageway(px, pz, 0.3)) return false;
+    }
+    return true;
+  };
   for (const b of blocks) {
     const cand = [];
     for (let x = b.minX + 6; x <= b.maxX - 6; x += 9) for (let z = b.minZ + 6; z <= b.maxZ - 6; z += 9) cand.push([x, z]);
@@ -81,7 +93,7 @@ export async function refine(kit) {
     for (const [x, z] of cand) {
       if (np >= 1 && nd >= 1) break;
       const rv = nearRiver(x, z), fz = rv ? Math.atan2(rv.x - x, rv.z - z) : 0;
-      if (nd < 1 && rng() < 0.6 && sep('deck', x, z, 45) && eng.place(PROPS.deck, x, z, fz, 0.1)) { placed.deck.push([x, z]); nd++; stats.riverside.deck = (stats.riverside.deck || 0) + 1; continue; }
+      if (nd < 1 && rng() < 0.6 && sep('deck', x, z, 45) && colsClearRoad(PROPS.deck, x, z, fz) && eng.place(PROPS.deck, x, z, fz, 0.1)) { placed.deck.push([x, z]); nd++; stats.riverside.deck = (stats.riverside.deck || 0) + 1; continue; }
       if (np < 1 && rng() < 0.45 && sep('pavilion', x, z, 60) && eng.place(PROPS.pavilion, x, z, Math.floor(rng() * 4) * Math.PI / 2, 0.1)) { placed.pavilion.push([x, z]); np++; stats.riverside.pavilion = (stats.riverside.pavilion || 0) + 1; }
     }
     // lanterns / benches / bamboo along the inside of the block edge (greenway), fronting the nearest edge
