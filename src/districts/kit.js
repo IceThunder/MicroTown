@@ -7,11 +7,14 @@ import { getRoadQuery } from '../plan/roadQuery.js';
 import { metroEntranceRects } from '../hollow/city/metro.js';
 import { createTerrainProbe } from './dry.js';
 
+const normRect = (q) => ('minX' in q ? q : { minX: Math.min(q.x0, q.x1), maxX: Math.max(q.x0, q.x1), minZ: Math.min(q.z0, q.z1), maxZ: Math.max(q.z0, q.z1) });
+
 export function createDistrictKit(ctx, d) {
   const { plan } = ctx;
   const group = new THREE.Group(); group.name = 'district:' + d.key;
   const col = getColliders(ctx); col.ensure();
-  const keepOut = (() => { try { return metroEntranceRects(plan) || []; } catch { return []; } })();
+  // metroEntranceRects returns {x0,x1,z0,z1}; normalise to min/max (the old code read minX… and never matched, found via #87)
+  const keepOut = (() => { try { return (metroEntranceRects(plan) || []).map(normRect); } catch { return []; } })();
   const inRect = (x, z, r, q) => x + r > q.minX && x - r < q.maxX && z + r > q.minZ && z - r < q.maxZ;
   const boxes = [];
   // walk-in buildings (hollow entries; shells may stream in later) bucketed in a 40 m grid, only those touching this district

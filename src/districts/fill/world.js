@@ -19,7 +19,8 @@ const PAD_Y = 0.155;      // landmark builders paint the lot pad at y 0.14; anyt
 
 export function createFillWorld(ctx) {
   const { plan } = ctx, col = getColliders(ctx); col.ensure();
-  let keepOut = []; try { keepOut = metroEntranceRects(plan) || []; } catch { /* no metro layout */ }
+  // metroEntranceRects returns {x0,x1,z0,z1}: normalise (the old code read minX… and never matched, found via #87)
+  let keepOut = []; try { keepOut = (metroEntranceRects(plan) || []).map(q => ('minX' in q ? q : { minX: Math.min(q.x0, q.x1), maxX: Math.max(q.x0, q.x1), minZ: Math.min(q.z0, q.z1), maxZ: Math.max(q.z0, q.z1) })); } catch { /* no metro layout */ }
   const bucket = (map, q, item) => { for (let i = Math.floor(q.minX / G); i <= Math.floor(q.maxX / G); i++) for (let j = Math.floor(q.minZ / G); j <= Math.floor(q.maxZ / G); j++) { const k = i + ',' + j; (map.get(k) || map.set(k, []).get(k)).push(item); } };
   // walk-in shells (surface part only)
   const hollow = new Map();
