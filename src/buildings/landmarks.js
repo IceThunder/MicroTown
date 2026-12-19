@@ -10,22 +10,24 @@ import { Kit } from './landmarks/kit.js';
 import { makeMaterials, makeInstGeos, buildSignAtlas } from './landmarks/assets.js';
 import { makeGlowMaterial, makeNeonMaterial, setNeon, makeLedMaterial } from './landmarks/fx.js';
 import { pair } from '../core/i18n.js';
-import * as B1 from './landmarks/b1.js';
-import * as B2 from './landmarks/b2.js';
-import * as B3 from './landmarks/b3.js';
-import * as B4 from './landmarks/b4.js';
+import * as StationHub from './landmarks/stationHub.js';
+import * as Civic from './landmarks/civic.js';
+import * as Education from './landmarks/education.js';
+import * as Commerce from './landmarks/commerce.js';
+import * as Religion from './landmarks/religion.js';
+import * as Recreation from './landmarks/recreation.js';
 import * as TR from './landmarks/transit.js';
 import { hollowPublicLots } from '../hollow/lots.js';
 
 const BUILDERS = {
-  trainStation: B1.trainStation, cityHall: B1.cityHall, government: B1.government, policeHQ: B1.policeHQ,
-  policeBox: B1.policeBox, fireStation: B1.fireStation, hospital: B1.hospital,
-  schoolElementary: B2.school, schoolJunior: B2.school, schoolHigh: B2.school,
-  university: B2.university, library: B2.library, museum: B2.museum, postOffice: B2.postOffice, bank: B2.bank,
-  shoppingMall: B3.shoppingMall, departmentStore: B3.departmentStore, supermarket: B3.supermarket,
-  convenienceStore: B3.convenienceStore, parkingGarage: B3.parkingGarage, parkingLot: B3.parkingLot,
-  shrine: B3.shrine, temple: B3.temple, stadium: B3.stadium,
-  transitStation: TR.transitStation, parkHouse: B4.parkHouse, communityHall: B4.communityHall,
+  trainStation: StationHub.trainStation, cityHall: Civic.cityHall, government: Civic.government, policeHQ: Civic.policeHQ,
+  policeBox: Civic.policeBox, fireStation: Civic.fireStation, hospital: Civic.hospital,
+  schoolElementary: Education.school, schoolJunior: Education.school, schoolHigh: Education.school,
+  university: Education.university, library: Education.library, museum: Education.museum, postOffice: Civic.postOffice, bank: Commerce.bank,
+  shoppingMall: Commerce.shoppingMall, departmentStore: Commerce.departmentStore, supermarket: Commerce.supermarket,
+  convenienceStore: Commerce.convenienceStore, parkingGarage: Commerce.parkingGarage, parkingLot: Commerce.parkingLot,
+  shrine: Religion.shrine, temple: Religion.temple, stadium: Recreation.stadium,
+  transitStation: TR.transitStation, parkHouse: Recreation.parkHouse, communityHall: Civic.communityHall,
 };
 const FRONT_ROT = { south: 0, east: Math.PI / 2, north: Math.PI, west: -Math.PI / 2 };
 const LOD_SMALL = 1000, LOD_VEHICLE = 1200, LOD_TREE = 1200, LOD_POOL = 1500;
