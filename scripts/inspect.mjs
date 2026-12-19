@@ -8,7 +8,7 @@
 //  by other agents do not affect the inspection. Without it, the dev server is used.
 //
 //  route.json:
-//  { "name": "transit-east", "time": 10, "steps": [
+//  { "name": "transit-east", "time": 10, "query": "roads=v2" (optional extra URL params, or env QUERY), "steps": [
 //      { "tp": [480, 20], "yaw": 180 },         // teleport (x,z), face yaw in degrees (0 = north/-z, 90 = east)
 //      { "fp": true },                          // first-person on/off (player mode is always on)
 //      { "time": 21 },                          // set game hour
@@ -69,7 +69,8 @@ try {
   const page = await browser.newPage({ viewport: small ? { width: 800, height: 450 } : { width: 1280, height: 720 } });
   page.on('console', m => { if (m.type() === 'error') report.errors.push(m.text().slice(0, 300)); });
   page.on('pageerror', e => report.errors.push('[pageerror] ' + e.message));
-  await page.goto(`http://127.0.0.1:${port}/?shot&t=${route.time ?? 10}`, { timeout: 600000, waitUntil: 'domcontentloaded' });
+  const extra = (route.query || process.env.QUERY) ? '&' + String(route.query || process.env.QUERY).replace(/^[?&]/, '') : '';   // e.g. "roads=v2"
+  await page.goto(`http://127.0.0.1:${port}/?shot&t=${route.time ?? 10}${extra}`, { timeout: 600000, waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 600000 });
   await page.evaluate(() => {
     const C = window.__city; C.timeSpeed = 0;
