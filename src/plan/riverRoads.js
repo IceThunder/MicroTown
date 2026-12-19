@@ -449,9 +449,27 @@ export function buildRoadsV2(ctx) {
       const chord = rp.R === 50 ? 26 : 30;
       const pts = resample(rp.pts, chord);
       pts[0] = { x: from.x, z: from.z, y: rp.y0 }; pts[pts.length - 1] = { x: to.x, z: to.z, y: rp.y1 };
-      // heights by arclength
+      // heights: linear in arclength, except where the ramp still lies over the main deck / its approach: there it merges at deck height (P4: no ramp surface below the deck)
       const cum = polyCum(pts), L = cum[cum.length - 1] || 1;
-      pts.forEach((p, i) => { p.y = rp.y0 + (rp.y1 - rp.y0) * cum[i] / L; });
+      const lin = (i) => rp.y0 + (rp.y1 - rp.y0) * cum[i] / L;
+      pts.forEach((p, i) => { p.y = lin(i); });
+      const bEnd = rp.from.on === 'bridge' ? 0 : rp.to.on === 'bridge' ? 1 : -1;
+      if (bEnd >= 0) {
+        const O = br.P(0), zone = (ix.wide ? 22 : 16) + (ix.wide ? 6 : 4) + 1, n = pts.length;
+        const idx = (k) => (bEnd === 0 ? k : n - 1 - k);              // k-th point counted from the bridge end
+        const yB = bEnd === 0 ? rp.y0 : rp.y1, yG = bEnd === 0 ? rp.y1 : rp.y0;
+        let ke = 0, yE = yB;
+        for (let k = 0; k < n; k++) {
+          const q = pts[idx(k)], dx = q.x - O.x, dz = q.z - O.z;
+          const lat = Math.abs(dx * br.e.z - dz * br.e.x), t = dx * br.e.x + dz * br.e.z;
+          if (lat >= zone) break;
+          const yd = approachY_(br, t);
+          const sk = bEnd === 0 ? cum[idx(k)] : L - cum[idx(k)];
+          q.y = Math.min(yd, yG + 0.0435 * (L - sk)); ke = k; yE = q.y;   // flush with the deck inside its footprint, but never steeper than 4.35 % for the rest of the ramp
+        }
+        const sE = bEnd === 0 ? cum[idx(ke)] : L - cum[idx(ke)];
+        for (let k = ke + 1; k < n; k++) { const sk = bEnd === 0 ? cum[idx(k)] : L - cum[idx(k)]; pts[idx(k)].y = yE + (yG - yE) * (sk - sE) / ((L - sE) || 1); }
+      }
       const lanes = ix.wide ? 2 : 1;
       const recs = net.chain(pts, from, to, {
         type: 'ramp', kind: 'ramp', structure: 'ramp', oneway: 1, lanes, lanesF: lanes, lanesB: 0, speed: rp.R === 50 || rp.name[0] === 'R' ? 8 : 9,
