@@ -386,7 +386,7 @@ export function buildTraffic(ctx) {
   // 0 green, 1 yellow, 2 red for a vehicle entering node n on road r (ctx.signals.stateApproach: the phase of that leg, RFC 0001 B.7); cached per frame
   function lightState(n, r) {
     if (NORED) return 0;
-    const k = n * 2 + rAxi[r];
+    const k = n * 2 + (sig.phaseAxis(n, r) === 'x' ? 0 : 1);
     if (stStamp[k] !== frameNo) {
       const st = sig.stateApproach(n, r);
       stCache[k] = st === 'green' ? 0 : st === 'yellow' ? 1 : 2;
