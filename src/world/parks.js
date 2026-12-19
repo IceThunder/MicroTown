@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { distToRiver } from '../plan/cityPlan.js';
 import { mulberry32, hash2 } from '../core/rng.js';
+import { getRoadGreen, GREENWAY_D } from './roadGreen.js';
 import { Acc, grassTex, pavingTex, gravelTex } from './common.js';
 import { makeGlowMaterial } from '../buildings/landmarks/fx.js';
 
@@ -49,6 +50,10 @@ export function buildParks(ctx) {
   const solids = [];            // merged vertex-coloured geometry
   const benches = [], lanterns = [], trees = { dec: [], sakura: [], pine: [] };
   const rng = mulberry32(777);
+  const rg = getRoadGreen(ctx);                 // roadsV2 only (null with the flag off => legacy behaviour untouched)
+  const GY = rg ? 0.03 : GRASS_Y;               // park lawns sit 0.03 m under the road (0.06) so they can never z-fight with it
+  const extraLamps = [], keepOut = [];
+  const inKeepOut = (x, z) => keepOut.some(k => { const dx = x - k.x, dz = z - k.z; return Math.abs(dx * k.tx + dz * k.tz) < k.ha + 2 && Math.abs(dx * k.nx + dz * k.nz) < k.hd + 2; });
   const lakeN = (x, z) => Math.hypot((x - LAKE.cx) / LAKE.rx, (z - LAKE.cz) / LAKE.rz);
   // 480 m tiles: instancing, LOD and per-tile merges for playgrounds
   const TREE_TILE = 480, PROP_TILE = 960;
@@ -64,6 +69,7 @@ export function buildParks(ctx) {
 
   // ----- road hit test (for river bank benches) -----
   const roadHit = (x, z, m = 3) => {
+    if (rg) return rg.nearRoad(x, z, m);
     for (const r of plan.roads) {
       const hw = r.width / 2 + m;
       if (r.axis === 'x') { if (Math.abs(z - r.a.z) < hw && x > Math.min(r.a.x, r.b.x) - hw && x < Math.max(r.a.x, r.b.x) + hw) return true; }
@@ -111,8 +117,12 @@ export function buildParks(ctx) {
       p0 = a; p1 = b;
     }
   };
-  const treeAt = (type, x, z, s = 1) => trees[type].push([x, 0.05, z, rng() * 6.28, s * (0.8 + rng() * 0.7)]);
-  const benchAt = (x, z, fx, fz, y = PATH_Y) => benches.push([x, y, z, Math.atan2(fx, fz)]);
+  const treeAt = (type, x, z, s = 1) => {
+    if (rg && (rg.nearRoad(x, z, 4.5) || inKeepOut(x, z))) return;   // never on / under any carriageway, median, sidewalk, deck or ramp
+    trees[type].push([x, 0.05, z, rng() * 6.28, s * (0.8 + rng() * 0.7)]);
+  };
+  const benchAt = (x, z, fx, fz, y = PATH_Y) => { if (rg && (rg.nearRoad(x, z, 1.5) || (inKeepOut(x, z) && y < 0.2 && !extraBench))) return; benches.push([x, y, z, Math.atan2(fx, fz)]); };
+  let extraBench = false;
 
   // ----- playground -----
   function playground(x0, z0, x1, z1) {
@@ -152,9 +162,23 @@ export function buildParks(ctx) {
     const riverside = b.zone === 'riverside';
     const gc = grassCols[(b.i + b.j) % 3];
     const nearRiver = distToRiver(b.cx, b.cz) < 100 + b.w;
-    const okPath = riverside ? (x, z) => distToRiver(x, z) >= 58 : null;
+    const inB = b.poly ? (x, z) => pointInPoly(b.poly, x, z) : null;
+    const okBase = riverside ? (x, z) => distToRiver(x, z) >= 58 : null;
+    const okPath = rg ? (x, z) => (!okBase || okBase(x, z)) && (!inB || inB(x, z)) && !rg.lowRoad(x, z) : okBase;
     // --- grass ---
-    if (!nearRiver) rectQuad(grass, b.minX, b.minZ, b.maxX, b.maxZ, GRASS_Y, gc, 1 / 14);
+    if (rg) {
+      // roadsV2: lawn clipped to the block polygon, cut out wherever a road surface is (3 m cells, 1 m at the edges)
+      const okc = (x, z) => (!inB || inB(x, z)) && !rg.lowRoad(x, z) && (!nearRiver || distToRiver(x, z) >= GREENWAY_D);
+      const cell = 3;
+      const emitG = (x0, z0, x1, z1) => rectQuad(grass, x0, z0, x1, z1, GY, gc, 1 / 14);
+      for (let x = b.minX; x < b.maxX - 1e-6; x += cell) for (let z = b.minZ; z < b.maxZ - 1e-6; z += cell) {
+        const x1 = Math.min(x + cell, b.maxX), z1 = Math.min(z + cell, b.maxZ);
+        const c0 = okc(x + 0.01, z + 0.01), c1 = okc(x1 - 0.01, z + 0.01), c2 = okc(x + 0.01, z1 - 0.01), c3 = okc(x1 - 0.01, z1 - 0.01), cc = okc((x + x1) / 2, (z + z1) / 2);
+        if (c0 && c1 && c2 && c3 && cc) { emitG(x, z, x1, z1); continue; }
+        if (!c0 && !c1 && !c2 && !c3 && !cc) continue;
+        for (let fx = x; fx < x1 - 1e-6; fx += 1) for (let fz = z; fz < z1 - 1e-6; fz += 1) if (okc(fx + 0.5, fz + 0.5)) emitG(fx, fz, Math.min(fx + 1, x1), Math.min(fz + 1, z1));
+      }
+    } else if (!nearRiver) rectQuad(grass, b.minX, b.minZ, b.maxX, b.maxZ, GRASS_Y, gc, 1 / 14);
     else {
       const N = Math.ceil(b.w / 3), M = Math.ceil(b.d / 3), dx = b.w / N, dz = b.d / M;
       const dist = new Float32Array((N + 1) * (M + 1));
@@ -181,10 +205,10 @@ export function buildParks(ctx) {
       addPath(x0, z0, x1, z0); addPath(x1, z0, x1, z1); addPath(x1, z1, x0, z1); addPath(x0, z1, x0, z0);
       addPath(b.minX, b.cz, b.maxX, b.cz, 3.5); addPath(b.cx, b.minZ, b.cx, b.maxZ, 3.5);
     }
-    const plazaOk = !riverside || distToRiver(b.cx, b.cz) >= 66;
+    const plazaOk = (!riverside || distToRiver(b.cx, b.cz) >= 66) && (!rg || (okPath(b.cx, b.cz) && [[9, 0], [-9, 0], [0, 9], [0, -9]].every(([dx, dz]) => okPath(b.cx + dx, b.cz + dz))));
     if (plazaOk) {
       disc(paving, b.cx, b.cz, 7, PLAZA_Y, C(0xd2cbbd), 32);
-      for (let k = 0; k < 4; k++) { const t = k * Math.PI / 2 + 0.78; benchAt(b.cx + Math.cos(t) * 8.4, b.cz + Math.sin(t) * 8.4, -Math.cos(t), -Math.sin(t), GRASS_Y); }
+      for (let k = 0; k < 4; k++) { const t = k * Math.PI / 2 + 0.78; benchAt(b.cx + Math.cos(t) * 8.4, b.cz + Math.sin(t) * 8.4, -Math.cos(t), -Math.sin(t), GY); }
       // central feature: tiny pavilion / clock post
       solids.push(cyl(0.6, 0.8, 0.5, 8, C(0xaaa89c), b.cx, PLAZA_Y + 0.25, b.cz), cyl(0.18, 0.18, 4, 6, C(0x55585c), b.cx, PLAZA_Y + 2.3, b.cz));
     }
@@ -195,6 +219,7 @@ export function buildParks(ctx) {
       const qs = [[b.minX + 12, b.minZ + 12], [b.maxX - 36, b.minZ + 12], [b.minX + 12, b.maxZ - 32], [b.maxX - 36, b.maxZ - 32]];
       let best = null, bd = -1;
       for (const q of qs) { const d = riverside ? distToRiver(q[0] + 12, q[1] + 10) : 1; if (d > bd && (!riverside || d >= 75)) { bd = d; best = q; } }
+      if (best && rg && ![[0, 0], [24, 0], [0, 20], [24, 20], [12, 10]].every(([dx, dz]) => okPath(best[0] + dx, best[1] + dz))) best = null;
       if (best) pg = playground(best[0], best[1], best[0] + 24, best[1] + 20);
     }
     // --- benches along perimeter path ---
@@ -226,6 +251,43 @@ export function buildParks(ctx) {
       if (x < b.minX + 2 || x > b.maxX - 2 || z < b.minZ + 2 || z > b.maxZ - 2) continue;
       if (!treeOk(x, z)) continue;
       treeAt(pickType(x, z), x, z);
+    }
+  }
+
+  // =====================================================================
+  //  roadsV2: grass + trees on interchange blocks and inside ramp loops; waterfront viewing platforms
+  // =====================================================================
+  if (rg) {
+    const gcI = [C(0x7aa84b), C(0x73a04a), C(0x82ad52)];
+    for (const r of rg.greenRects) rectQuad(grass, r.x0, r.z0, r.x1, r.z1, GY, gcI[(Math.floor(r.x0 / 40) + Math.floor(r.z0 / 40) + 99) % 3], 1 / 14);
+    const rngG = mulberry32(5151), SP = 9;
+    const seen = new Set();
+    for (const [x0, z0, x1, z1] of rg.greenBoxes) {
+      for (let gx = Math.floor(x0 / SP) * SP; gx < x1; gx += SP) for (let gz = Math.floor(z0 / SP) * SP; gz < z1; gz += SP) {
+        const key = gx * 100003 + gz; if (seen.has(key)) continue; seen.add(key);
+        const x = gx + (rngG() - 0.5) * SP * 0.8, z = gz + (rngG() - 0.5) * SP * 0.8, r = rngG(), r2 = rngG();
+        if (r > 0.55 + 0.25 * noise(x, z)) continue;
+        if (!rg.isGreen(x, z) || distToRiver(x, z) < 62) continue;
+        treeAt(r2 < 0.2 ? 'sakura' : r2 < 0.75 ? 'dec' : 'pine', x, z, 0.9);
+      }
+    }
+    // viewing platforms
+    const stone = C(0xcfc9ba), kerbC = C(0xa9a69a), woodC = C(0x7a5a3c);
+    for (const sp of rg.spots) {
+      const P = (a, d, y) => [sp.x + sp.tx * a + sp.nx * d, y, sp.z + sp.tz * a + sp.nz * d];
+      const q = [P(-sp.ha, -sp.hd, PATH_Y), P(-sp.ha, sp.hd, PATH_Y), P(sp.ha, sp.hd, PATH_Y), P(sp.ha, -sp.hd, PATH_Y)].map(p => paving.v(p[0], p[1], p[2], p[0] / 5, p[2] / 5, stone));
+      paving.quadN(q[0], q[1], q[2], q[3]);
+      // water-side parapet (box strip) and two benches facing the river, two lamps
+      const ang = Math.atan2(sp.tx, sp.tz);
+      const pc = P(0, -sp.hd + 0.25, 0);
+      solids.push(box(0.5, 0.9, sp.ha * 2, kerbC, pc[0], 0.5, pc[2], Math.atan2(sp.nx, sp.nz) + 0 * ang));
+      solids.push(box(0.7, 0.1, sp.ha * 2, C(0xe0ddd2), pc[0], 1.0, pc[2], Math.atan2(sp.nx, sp.nz)));
+      extraBench = true;
+      for (const a of [-4, 4]) { const b = P(a, -sp.hd + 1.8, 0); benchAt(b[0], b[2], -sp.nx, -sp.nz, PATH_Y); }
+      extraBench = false;
+      for (const a of [-sp.ha + 1, sp.ha - 1]) { const l = P(a, -sp.hd + 1.2, PATH_Y); extraLamps.push([l[0], PATH_Y, l[2], 0]); }
+      void woodC;
+      keepOut.push({ x: sp.x, z: sp.z, tx: sp.tx, tz: sp.tz, nx: sp.nx, nz: sp.nz, ha: sp.ha, hd: sp.hd });
     }
   }
 
@@ -402,6 +464,7 @@ export function buildParks(ctx) {
       glowsL.push([px, 0.22, pz, 0, 6]);
     }
   }
+  for (const l of extraLamps) { lampsL.push(l); glowsL.push([l[0], 0.22, l[2], 0, 6]); }
   // lake promenade / garden / pier lanterns: warm pools at night
   for (const [x, , z] of lanterns) glowsL.push([x, 0.22, z, 0, 8]);
 
@@ -539,4 +602,14 @@ export function buildParks(ctx) {
   swan.frustumCulled = false;
 
   ctx.addLayer('parks', root);
+}
+
+/** convex polygon containment (block.poly) */
+function pointInPoly(poly, x, z) {
+  let s = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], c = (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x);
+    if (c !== 0) { const q = c > 0 ? 1 : -1; if (s && q !== s) return false; s = q; }
+  }
+  return true;
 }
