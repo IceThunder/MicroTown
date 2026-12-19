@@ -1,11 +1,11 @@
 // Transit layer driven by plan.transit: LRT guideway (elevated viaduct / at-grade, river truss), LRT platforms,
 // metro surface entrances (the metro itself is underground) and animated 3-car LRT trains.
-import { getShared } from './util.js';
-import { buildPath, roadInfo } from './transit/path.js';
-import { TileSet } from './transit/tiles.js';
-import { buildGuideway } from './transit/viaduct.js';
-import { buildPlatform, buildEntrance } from './transit/stations.js';
-import { createTrains, trainSystem } from './transit/trains.js';
+import { getShared } from '../util.js';
+import { buildPath, roadInfo } from './path.js';
+import { TileSet } from './tiles.js';
+import { buildGuideway } from './viaduct.js';
+import { buildPlatform, buildEntrance } from './stations.js';
+import { createTrains, trainSystem } from './trains.js';
 
 export function buildRailway(ctx) {
   const { THREE, plan } = ctx;
