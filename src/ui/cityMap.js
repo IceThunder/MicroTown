@@ -10,6 +10,7 @@ import { S, t, cjkFont, pick } from '../core/i18n.js';
 import { districtAt } from '../plan/districts.js';
 import { buildDistrictHud } from './districtHud.js';
 import { ZONE_COLORS } from './minimap.js';
+import { roadLayers, isOblique, styleKey } from './roadLayers.js';
 import { getPlaces, goToPlace, placeName, teleportToSpot, pushRecent } from './places.js';
 import { ICON_KEYS, ICONS, drawIcon, iconURL } from './uiIcons.js';
 import { openModal, closeModal, registerHotkey, addQuickButton } from './modal.js';
@@ -47,8 +48,8 @@ const ZONE_LABELS = {
   park: S('公园 · 河岸', 'Parks', '公園・河畔'), water: S('水域', 'Water', '水域'),
 };
 const GROUND = '#dcd6c4', BG = '#2a3140';
-const ROAD = { arterial: '#f7f4ea', avenue: '#fbf9f2', street: '#fffdf8' };
-const ROAD_EDGE = { arterial: '#b9b3a0', avenue: '#c7c1ae', street: '#d4cebb' };
+const ROAD = { arterial: '#f7f4ea', avenue: '#fbf9f2', street: '#fffdf8', boulevard: '#f4f1e4', ramp: '#f1ecdc' };      // boulevard / ramp: roadsV2 kinds
+const ROAD_EDGE = { arterial: '#b9b3a0', avenue: '#c7c1ae', street: '#d4cebb', boulevard: '#b3ad98', ramp: '#a39d88' };
 const MAJOR_LM = new Set(['cityHall', 'government', 'policeHQ', 'hospital', 'shoppingMall', 'departmentStore', 'stadium', 'university', 'museum', 'library', 'trainStation', 'shrine', 'temple', 'fireStation']);
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -158,18 +159,20 @@ export function buildCityMap(ctx) {
     bg.beginPath(); plan.river.points.forEach((p, i) => (i ? bg.lineTo(X(p.x), Y(p.z)) : bg.moveTo(X(p.x), Y(p.z)))); bg.stroke();
     bg.beginPath(); bg.ellipse(X(plan.lake.cx), Y(plan.lake.cz), plan.lake.rx * s, plan.lake.rz * s, 0, 0, Math.PI * 2); bg.fill();
     bg.restore();
-    // roads: edge pass then fill pass
-    bg.lineCap = 'butt';
-    const seg = (pass) => {
-      for (const r of plan.roads) {
+    // roads, layered: grade roads (edge pass, fill pass), then raised surfaces low to high (bridges, viaducts, ramps) on top of them.
+    const layers = roadLayers(plan);
+    const seg = (list, pass) => {
+      for (const r of list) {
         if ((Math.max(r.a.x, r.b.x) + r.width < x0) || (Math.min(r.a.x, r.b.x) - r.width > x1) || (Math.max(r.a.z, r.b.z) + r.width < z0) || (Math.min(r.a.z, r.b.z) - r.width > z1)) continue;
-        const w = Math.max(1, r.width * s * (r.isBridge ? 0.8 : 1));
-        bg.strokeStyle = pass === 0 ? ROAD_EDGE[r.type] : r.isBridge ? '#e4e8ee' : ROAD[r.type];
+        const w = Math.max(1, r.width * s * (r.isBridge ? 0.8 : 1)), k = styleKey(r, ROAD);
+        bg.lineCap = isOblique(r) ? 'round' : 'butt';
+        bg.strokeStyle = pass === 0 ? ROAD_EDGE[k] : r.isBridge ? '#e4e8ee' : ROAD[k];
         bg.lineWidth = pass === 0 ? w + (s > 0.3 ? 1.5 : 0.6) : Math.max(0.8, w - (s > 0.3 ? 0.5 : 0));
         bg.beginPath(); bg.moveTo(X(r.a.x), Y(r.a.z)); bg.lineTo(X(r.b.x), Y(r.b.z)); bg.stroke();
       }
     };
-    seg(0); seg(1);
+    seg(layers.grade, 0); seg(layers.grade, 1);
+    seg(layers.raised, 0); seg(layers.raised, 1);
     baseView = { cx: view.cx, cz: view.cz, s: view.s, W, H };
   }
 
