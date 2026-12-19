@@ -13,6 +13,9 @@ import { getRegion } from '../core/region.js';
 import { hollowShopLots } from '../hollow/lots.js';
 import { metroEntranceRects } from '../hollow/city/metro.js';
 import { HOLLOW_S4_KEEPOUT } from '../hollow/samples/metroStationInfo.js';
+import { buildChains, poseAt, roadAt, intervalSet } from './curves.js';
+import { distToRiver } from '../plan/cityPlan.js';
+import { planRoadSigns, GANTRY_D, ADVANCE_D } from '../signage/roadSignPlan.js';
 
 const LANE_W = 3.0, LANE_D = 8.0;      // walk-in lane of a hollow shop door: same numbers as src/hollow/city/shops.js
 const LANE_OUT = { south: [0, 1], north: [0, -1], east: [1, 0], west: [-1, 0] };
@@ -105,7 +108,11 @@ export function buildStreetProps(ctx) {
   }
   const phaseOf = (road, spacing, salt) => hash2(road.id, salt, SEED) * spacing;
 
-  const arterialish = (r) => !r.isBridge && (r.type === 'arterial' || r.type === 'avenue');
+  // roadsV2 (RFC 0001 P5): elevated roads (bridge / viaduct / ramp decks) are NOT street-level roads: grid furniture skips them,
+  // the V2 sections below (deck lights, ramp trees ...) handle them. With the flag off grade() is always true (output unchanged).
+  const V2 = !!plan.roadsV2;
+  const grade = (r) => !V2 || !r.structure || r.structure === 'grade';
+  const arterialish = (r) => !r.isBridge && grade(r) && (r.type === 'arterial' || r.type === 'avenue');
 
   // ------------------------------------------------------------------
   // Keep-out zones: (a) station stair trenches (+1 m margin), (b) the 3 m x 8 m walk-in lane in front of every hollow shop door.
@@ -120,6 +127,10 @@ export function buildStreetProps(ctx) {
       const k = i + ',' + j; let a = keepGrid.get(k); if (!a) keepGrid.set(k, a = []); a.push(q);
     }
   };
+  // roadsV2: piers, embankment walls and low parapets of the new decks / ramps (registered by roads/viaducts.js, built before this module)
+  if (plan.roadsV2) for (const b of ctx.colliders || []) {
+    if ((b.role === 'pier' || b.role === 'wall' || b.role === 'rail' || b.role === 'lrtPier') && b.y0 < 3.5 && b.y1 > 0.2) addKeep({ x0: b.minX, x1: b.maxX, z0: b.minZ, z1: b.maxZ }, 0.6);
+  }
   try { for (const r of metroEntranceRects(plan)) addKeep(r, 1); for (const r of HOLLOW_S4_KEEPOUT) addKeep(r, 1); } catch (e) { console.warn('[streetProps] trench keep-out', e); }
   let nLanes = 0;
   for (const doors of hollowShopLots(plan).values()) for (const d of doors) {
@@ -128,6 +139,13 @@ export function buildStreetProps(ctx) {
     nLanes++;
   }
   const hit = (x, z, pad) => {
+    if (V2) {   // roadsV2: look in every grid cell the padded point touches (the legacy single-cell lookup missed lanes that end just across a cell border)
+      for (let i = Math.floor((x - pad) / KEY_CELL); i <= Math.floor((x + pad) / KEY_CELL); i++) for (let j = Math.floor((z - pad) / KEY_CELL); j <= Math.floor((z + pad) / KEY_CELL); j++) {
+        const a = keepGrid.get(i + ',' + j); if (!a) continue;
+        for (const q of a) if (x > q.x0 - pad && x < q.x1 + pad && z > q.z0 - pad && z < q.z1 + pad) return true;
+      }
+      return false;
+    }
     const a = keepGrid.get(Math.floor(x / KEY_CELL) + ',' + Math.floor(z / KEY_CELL)); if (!a) return false;
     for (const q of a) if (x > q.x0 - pad && x < q.x1 + pad && z > q.z0 - pad && z < q.z1 + pad) return true;
     return false;
@@ -174,7 +192,7 @@ export function buildStreetProps(ctx) {
   {
     const lines = new Map();
     for (const r of plan.roads) {
-      if (r.type !== 'arterial') continue;
+      if (r.type !== 'arterial' || !grade(r)) continue;
       const d = dirOf(r), sn = sideNormal(r);
       const key = Math.round(Math.abs(d.x) * 1e3) + ',' + Math.round(Math.abs(d.z) * 1e3) + ':' + Math.round((r.a.x * sn.nx + r.a.z * sn.nz) * 100);   // collinear segments form one line
       if (!lines.has(key)) lines.set(key, []);
@@ -373,7 +391,7 @@ export function buildStreetProps(ctx) {
   // ------------------------------------------------------------------
   const vendCand = [];
   for (const r of plan.roads) {
-    if (r.isBridge) continue;
+    if (r.isBridge || !grade(r)) continue;
     const o = r.width / 2 - 0.5;
     for (const side of [-1, 1]) {
       for (const s of stations(r, 12, phaseOf(r, 12, 61 + side))) {
@@ -401,7 +419,7 @@ export function buildStreetProps(ctx) {
   // 6. Guard rails on a few arterial edges
   // ------------------------------------------------------------------
   for (const r of plan.roads) {
-    if (r.isBridge || r.type !== 'arterial' || hash2(r.id, 5, SEED) > 0.22) continue;
+    if (r.isBridge || r.type !== 'arterial' || !grade(r) || hash2(r.id, 5, SEED) > 0.22) continue;
     const side = hash2(r.id, 6, SEED) < 0.5 ? -1 : 1;
     const o = r.carriageway / 2 + 0.3;
     const s0 = clearA(r) + 1, s1 = r.length - clearB(r) - 1;
@@ -430,6 +448,218 @@ export function buildStreetProps(ctx) {
   }
 
   // ==================================================================
+  //  roadsV2 (RFC 0001 P5, issue #54): furniture that FOLLOWS the new curved roads.
+  //  Everything below runs only with plan.roadsV2 and is appended AFTER the grid sections, so with the flag off the instance lists
+  //  are byte-identical. Chains (props/curves.js) are spaced by arc length; every ground prop is tested against roadQuery
+  //  (never on a carriageway / median, never under a deck), the gore noses, the piers / walls (keep-out grid) and the shop lanes.
+  // ==================================================================
+  const v2 = { lights: 0, trees: 0, deckLights: 0, rails: 0, heads: 0, rampTrees: 0, skipped: 0 };
+  const rq = ctx.roadQuery;
+  const sideLightsS = new Map();
+  if (V2 && rq) {
+    const nodes = plan.intersections;
+    const clampS = (c, S) => Math.max(0, Math.min(c.len - 1e-3, S));
+    const noses = nodes.filter(n => n.roads.length && (n.kind === 'diverge' || n.kind === 'merge'));
+    const nearNose = (x, z, m) => { for (const n of noses) if (Math.abs(n.x - x) < m && Math.abs(n.z - z) < m && Math.hypot(n.x - x, n.z - z) < m) return true; return false; };
+    // trunk on the sidewalk only (grade sidewalk surface or nothing); crown ring: nothing elevated overhead (overhanging a carriageway is fine)
+    const trunkFree = (x, z) => { for (const o of rq.surfacesAt(x, z)) if (o.structure !== 'grade' || o.type !== 'sidewalk') return false; return true; };
+    const crownFree = (x, z, R) => {
+      for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; for (const o of rq.surfacesAt(x + Math.cos(a) * R, z + Math.sin(a) * R)) if (o.structure !== 'grade') return false; }
+      return true;
+    };
+    const deckAbove = (x, z, g) => { for (const o of rq.surfacesAt(x, z)) if (o.structure !== 'grade' && o.y > g + 1.5) return true; return false; };
+    const armOf = (n, r) => (r.from === n.id ? { x: r.dir.x, z: r.dir.z } : { x: -r.dir.x, z: -r.dir.z });
+    // light-pool variant that follows the deck height
+    const poolAt = (x, y, z, D, k) => place('pool', x, z, mat(IDENTITY_FRAME, V(x, y + 0.07, z), D, 1, D), new THREE.Color(k, k, k));
+    const treeAt = (x, y, z) => {
+      const h1 = hash2(Math.round(x), Math.round(z), SEED), h2 = hash2(Math.round(z) + 9, Math.round(x) - 3, SEED + 1), h3 = hash2(Math.round(x) + 5, Math.round(z) + 2, SEED + 2);
+      const a = h1 * Math.PI * 2, sc = 0.85 + 0.35 * h2;
+      const m = mat(frameX(V(Math.cos(a), 0, Math.sin(a))), V(x, y, z), sc, sc, sc);
+      place('trunk', x, z, m, COL.trunk);
+      place('crown', x, z, m, new THREE.Color().setHSL(0.17 + 0.12 * h2, 0.42 + 0.2 * h3, 0.28 + 0.12 * h1));
+    };
+
+    // W-beam along a curve: one 2 m beam + post per piece (a long oblique beam would become one huge derived collider box)
+    const railRun = (poseOf, S0, S1, y0) => {
+      const n = Math.max(1, Math.ceil((S1 - S0) / 2));
+      let a = poseOf(S0);
+      for (let k = 1; k <= n; k++) {
+        const b = poseOf(S0 + (S1 - S0) * k / n), len = Math.hypot(b.x - a.x, b.z - a.z), mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+        const fr = frameX(V(b.x - a.x, 0, b.z - a.z)), y = y0 ?? a.y;
+        place('railBeam', mx, mz, mat(fr, V(mx, y, mz), len, 1, 1), COL.rail);
+        place('railPost', a.x, a.z, mat(fr, V(a.x, y, a.z)), COL.rail);
+        a = b;
+      }
+      const fr = frameX(V(1, 0, 0)); place('railPost', a.x, a.z, mat(fr, V(a.x, y0 ?? a.y, a.z)), COL.rail);
+    };
+    // ---- 7. boulevards: lights, trees, kerb rails and median barriers, spaced by arc length along the whole curved chain ----
+    // P4: the walking lane of a boulevard sidewalk must stay >= 2.5 m: every pole / trunk sits in the 0.3-1.4 m kerb band (5 m sidewalk => >= 3.5 m free)
+    const exitAt = new Map(planRoadSigns(plan, getRegion().drivingSide).exits.map(e => [e.nodeId, e]));   // exit sign sites (signage/roadSigns.js): keep trees / lamps out of them
+    for (const ch of buildChains(plan, r => r.kind === 'boulevard' && grade(r))) {
+      const cid = Number(ch.id) || 0, c = ch.curve;
+      const excl = [];
+      for (const nd of ch.nodes) {
+        const n = nodes[nd.id];
+        if (n.kind === 'tee') {
+          for (const rid of n.roads) {
+            const r = plan.roads[rid]; if (r.kind === 'boulevard') continue;
+            const arm = armOf(n, r), [tx, tz] = c.tangent(clampS(c, nd.S)), sin = Math.abs(arm.x * tz - arm.z * tx);
+            const e = (r.width / 2) / Math.max(sin, 0.45) + 3;
+            excl.push([nd.S - e, nd.S + e]);
+          }
+        } else if (n.kind === 'diverge' || n.kind === 'merge') { excl.push([nd.S - 12, nd.S + 12]); }
+        else if (n.kind === 'gate') excl.push([nd.S - 12, nd.S + 12]);
+        else if (n.kind === 'grid' || n.kind === 'grade' || n.kind == null) excl.push([nd.S - 20, nd.S + 20]);
+        const ex = exitAt.get(nd.id);
+        if (ex) for (const [d, h] of [[GANTRY_D, 7], [ADVANCE_D, 9]]) { const sc = nd.S - ex.sigma * d; excl.push([sc - h, sc + h]); }
+      }
+      const blocked = intervalSet(excl);
+      const lightsS = { 1: [], '-1': [] };
+      // street lights: both sides, staggered, 32 m
+      for (const side of [-1, 1]) {
+        const sp = 32, ph = hash2(cid, 301 + side, SEED) * sp + (side > 0 ? sp / 2 : 0);
+        for (let S = 6 + ph; S < c.len - 6; S += sp) {
+          if (blocked(S, 1.5)) continue;
+          const r = roadAt(ch, S), P = poseAt(c, S, side * (r.carriageway / 2 + 0.55));
+          if (!ok(P.x, P.z) || hit(P.x, P.z, 0.5) || !trunkFree(P.x, P.z) || inStop(P.x, P.z)) { v2.skipped++; continue; }
+          const I = V(-side * P.nx, 0, -side * P.nz), fr = frameX(I), base = V(P.x, SW_Y, P.z);
+          place('lpole', P.x, P.z, mat(fr, base), COL.metal);
+          place('lhead', P.x, P.z, mat(fr, base), COL.lamp);
+          addPool(P.x + I.x * 1.5, P.z + I.z * 1.5, 20, 1.0);
+          lightsS[side].push(S); v2.lights++;
+        }
+      }
+      // street trees: 13 m, kerb band (1.2 m from the carriageway edge), never within 3 m of a lamp
+      for (const side of [-1, 1]) {
+        const sp = 13, ph = hash2(cid, 311 + side, SEED) * sp;
+        for (let S = 8 + ph; S < c.len - 8; S += sp) {
+          if (blocked(S, 2) || lightsS[side].some(q => Math.abs(q - S) < 3)) continue;
+          const r = roadAt(ch, S), P = poseAt(c, S, side * (r.carriageway / 2 + 1.25));
+          if (!ok(P.x, P.z) || hit(P.x, P.z, 0.7) || inStop(P.x, P.z) || !trunkFree(P.x, P.z) || !crownFree(P.x, P.z, 2)) { v2.skipped++; continue; }
+          treeAt(P.x, SW_Y, P.z); v2.trees++;
+        }
+      }
+      // rails: kerb W-beam on the river side in ~25 % of 90 m windows, and a median barrier in ~35 % of 120 m windows
+      const r0 = ch.roads[0];
+      const rail = (S0, S1, lat) => {
+        let run = null;
+        const close = (sEnd) => {
+          if (run === null || sEnd - run < 1) { run = null; return; }
+          railRun((q) => poseAt(c, q, lat), run, sEnd, SW_Y); v2.rails++; run = null;
+        };
+        let last = S0;
+        for (let S = S0; S < S1; S += 2) {
+          const e = Math.min(S + 2, S1), m = poseAt(c, (S + e) / 2, lat);
+          if (blocked((S + e) / 2, 1) || hit(m.x, m.z, 1.2) || !ok(m.x, m.z)) close(last); else if (run === null) run = S;
+          last = e;
+        }
+        close(last);
+      };
+      for (let w = 0; w * 90 + 100 < c.len; w++) {
+        if (hash2(cid, 321 + w, SEED) > 0.25) continue;
+        const mid = poseAt(c, w * 90 + 50, 0);
+        // river side: the side whose kerb is nearer to the river centre line
+        const dR = distToRiver(mid.x + mid.nx * 18, mid.z + mid.nz * 18), dL = distToRiver(mid.x - mid.nx * 18, mid.z - mid.nz * 18);
+        rail(w * 90 + 10, w * 90 + 80, (dR < dL ? 1 : -1) * (r0.carriageway / 2 + 0.3));
+      }
+      if (r0.median > 0) for (let w = 0; w * 120 + 130 < c.len; w++) if (hash2(cid, 331 + w, SEED) < 0.35) rail(w * 120 + 15, w * 120 + 105, 0);
+    }
+
+    // ---- 8. traffic signals at the new boulevard T-junctions (one mast per inbound leg, head per approach) ----
+    for (const ix of nodes) {
+      if (ix.kind !== 'tee' || !ix.roads.length) continue;
+      const legs = rq.approaches(ix.id);
+      const major = legs.some(l => { const r = plan.roads[l.roadId]; return r.kind !== 'boulevard' && (r.type === 'arterial' || r.type === 'avenue'); });
+      if (!major && !ctx.signals.has(ix.id)) continue;
+      for (const L of legs) {
+        if (!L.inbound) continue;
+        const r = plan.roads[L.roadId], T = L.heading, Rt = { x: -T.z, z: T.x };
+        let d = 8;
+        for (const o of legs) {
+          if (o === L) continue;
+          const sin = Math.abs(L.arm.x * o.arm.z - L.arm.z * o.arm.x); if (sin < 0.5) continue;
+          d = Math.max(d, plan.roads[o.roadId].width / 2 / sin + 2.5);
+        }
+        const masts = [{ lat: RIGHT ? 1 : -1, off: r.carriageway / 2 + 0.9 }];
+        if (RIGHT && r.median > 0) masts.push({ lat: 0, off: 0 });        // second head on the median
+        for (const m of masts) {
+          const px = ix.x + L.arm.x * d + Rt.x * m.lat * m.off, pz = ix.z + L.arm.z * d + Rt.z * m.lat * m.off;
+          if (!ok(px, pz) || hit(px, pz, 0.5)) continue;
+          const side = m.lat === 0 ? 1 : m.lat;             // arm points to the road centre (median pole: over the own lanes)
+          const I = V(-side * Rt.x, 0, -side * Rt.z), fr = frameX(I), base = V(px, SW_Y, pz);
+          place('sigBody', px, pz, mat(fr, base), COL.sig);
+          const F = fr[2], fs = F.x * -T.x + F.z * -T.z >= 0 ? 0.17 : -0.17;
+          const head = { ixId: ix.id, roadId: L.roadId, axis: null, lens: [], st: null };
+          [-0.3, 0, 0.3].forEach((ox) => {
+            const lp = base.clone().addScaledVector(I, 2.2 + ox).add(V(0, 5.1, 0)).addScaledVector(F, fs);
+            head.lens.push(place('lens', lp.x, lp.z, mat(fr, lp), OFF.clone()));
+          });
+          heads.push(head); v2.heads++;
+        }
+      }
+    }
+
+    // ---- 9. decks: bridge / viaduct / ramp lighting, ramp-side trees, W-beam where a ramp is still at grade ----
+    const decks = buildChains(plan, r => r.structure && r.structure !== 'grade');
+    for (const ch of decks) {
+      const cid = Number(ch.id) || 0, c = ch.curve;
+      const first = ch.roads[0], ramp = first.kind === 'ramp';
+      const joints = intervalSet(ch.nodes.filter(n => nodes[n.id].roads.length >= 3 || n === ch.nodes[0] || n === ch.nodes[ch.nodes.length - 1]).map(n => [n.S - 12, n.S + 12]));
+      // lights on the deck (flush with the deck level)
+      const sp = ramp ? 42 : 36;
+      const sides = ramp ? [hash2(cid, 341, SEED) > 0.5 ? 1 : -1] : [-1, 1];
+      for (const side of sides) {
+        const ph = hash2(cid, 351 + side, SEED) * sp + (side > 0 && !ramp ? sp / 2 : 0);
+        for (let S = 10 + ph; S < c.len - 10; S += sp) {
+          if (joints(S)) continue;
+          const r = roadAt(ch, S), W = r.width, kind = r.kind;
+          const lat = side * (ramp ? W / 2 - 0.55 : kind === 'bridge' ? W / 2 - 2.0 : W / 2 - 1.0);
+          const P = poseAt(c, S, lat);
+          const I = V(-side * P.nx, 0, -side * P.nz), fr = frameX(I), base = V(P.x, P.y, P.z);
+          if (r.hasRailAbove) {   // an LRT guideway crosses above: low post-top lamp on the parapet line (3.2 m) instead of a 7 m mast
+            place('dpost', P.x, P.z, mat(fr, base), COL.metal); place('dhead', P.x, P.z, mat(fr, base), COL.lamp);
+            poolAt(P.x + I.x * 0.8, P.y, P.z + I.z * 0.8, 12, 1.0);
+          } else {
+            place('lpole', P.x, P.z, mat(fr, base), COL.metal); place('lhead', P.x, P.z, mat(fr, base), COL.lamp);
+            poolAt(P.x + I.x * 1.5, P.y, P.z + I.z * 1.5, 20, 1.0);
+          }
+          v2.deckLights++;
+        }
+      }
+      if (!ramp) continue;
+      // ramp-side trees on the ground, outside the deck, off carriageways / gore noses / piers
+      {
+        const side = hash2(cid, 361, SEED) > 0.5 ? 1 : -1, spT = 17;
+        for (let S = 12 + hash2(cid, 362, SEED) * spT; S < c.len - 12; S += spT) {
+          if (hash2(cid, 363 + Math.round(S), SEED) > 0.6) continue;
+          const r = roadAt(ch, S), P = poseAt(c, S, side * (r.width / 2 + 3.2));
+          if (P.y - terrainHeight(P.x, P.z) > 3.5 || !ok(P.x, P.z) || hit(P.x, P.z, 0.9) || nearNose(P.x, P.z, 22)) continue;
+          if (rq.onCarriageway(P.x, P.z, 3) || deckAbove(P.x, P.z, 0) || !trunkFree(P.x, P.z) || !crownFree(P.x, P.z, 2.2)) continue;
+          const g = Math.max(0, terrainHeight(P.x, P.z));
+          treeAt(P.x, g, P.z); v2.rampTrees++;
+        }
+      }
+      // W-beam on both edges while the ramp deck is still within 0.6 m of the ground (no parapet there yet), not within 12 m of the nose
+      for (const side of [-1, 1]) {
+        let run = null;
+        const lat = side * (first.width / 2 - 0.25);
+        const closeRun = (sEnd) => {
+          if (run === null || sEnd - run < 3) { run = null; return; }
+          railRun((q) => poseAt(c, q, lat), run, sEnd, null); v2.rails++; run = null;
+        };
+        let last = 0;
+        for (let S = 12; S < Math.min(c.len, 60); S += 2) {
+          const P = poseAt(c, S, lat);
+          if (P.y - Math.max(0, terrainHeight(P.x, P.z)) < 0.6 && !hit(P.x, P.z, 1.0)) { if (run === null) run = S; } else closeRun(last);
+          last = S + 2;
+        }
+        closeRun(last);
+      }
+    }
+    console.info(`[streetProps v2] boulevard lights ${v2.lights}, trees ${v2.trees}, kerb/median rails ${v2.rails}, junction heads ${v2.heads}, deck lights ${v2.deckLights}, ramp trees ${v2.rampTrees}, skipped ${v2.skipped}`);
+  }
+
+  // ==================================================================
   //  Geometry (canonical, origin at sidewalk level, local +X = arm / +Z = front)
   // ==================================================================
   const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
@@ -444,6 +674,10 @@ export function buildStreetProps(ctx) {
   const sigBodyGeo = merge([cyl(0.09, 0.11, 6.0, 6, 0, 3, 0), box(2.2, 0.12, 0.12, 1.1, 5.75, 0),
     box(1.0, 0.36, 0.3, 2.2, 5.1, 0)]);
   const lensGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.04, 12).rotateX(Math.PI / 2);
+
+  // roadsV2: low post-top lamp for decks with an LRT guideway above (B4)
+  const deckPostGeo = merge([cyl(0.08, 0.1, 3.0, 6, 0, 1.5, 0), box(0.5, 0.06, 0.06, 0.25, 3.0, 0)]);
+  const deckHeadGeo = box(0.34, 0.26, 0.34, 0.5, 2.86, 0);
 
   const utilGeo = merge([cyl(0.11, 0.15, 9.5, 6, 0, 4.75, 0), box(1.9, 0.12, 0.14, 0, 8.6, 0)]);
   const utilArmGeo = box(1.3, 0.08, 0.08, 0.65, 7.85, 0);
@@ -475,7 +709,7 @@ export function buildStreetProps(ctx) {
     lpole: lightPoleGeo, lhead: lightHeadGeo, sigBody: sigBodyGeo, utilPole: utilGeo, utilArm: utilArmGeo,
     utilHead: utilHeadGeo, trunk: trunkGeo, crown: crownGeo, vendBody: vendBodyGeo, vendPanel: vendPanelGeo,
     shelter: shelterFrameGeo, shelterR: shelterFrameGeoR, shelterGlass: shelterGlassGeo, stopSign: stopSignGeo, stopSignR: stopSignGeoR,
-    railBeam: railBeamGeo, railPost: railPostGeo,
+    railBeam: railBeamGeo, railPost: railPostGeo, dpost: deckPostGeo, dhead: deckHeadGeo,
   })) {
     const ng = g.toNonIndexed();
     ng.deleteAttribute('uv');
@@ -580,12 +814,12 @@ export function buildStreetProps(ctx) {
 
   // Static props (poles, arms, signal bodies, vending bodies, bus shelters, rails)
   mergedEmit(['lpole', 'utilPole', 'utilArm', 'sigBody', 'vendBody', 'shelter', 'shelterR', 'shelterGlass', 'stopSign', 'stopSignR',
-    'railBeam', 'railPost'],
+    'railBeam', 'railPost', 'dpost'],
     staticMat, 1000);
   // Trees: cast shadows
   mergedEmit(['trunk', 'crown'], treeMat, 1500, { shadow: true });
   // Emissive lamp heads + vending panels
-  mergedEmit(['lhead', 'utilHead', 'vendPanel'], glowMat, 1000);
+  mergedEmit(['lhead', 'utilHead', 'vendPanel', 'dhead'], glowMat, 1000);
 
   // traffic signal lenses: per tile (LOD-culled), per-instance colour driven by ctx.signals
   emit('lens', lensGeo, lensMat, 800, { color: true });
@@ -621,7 +855,7 @@ export function buildStreetProps(ctx) {
   const dirty = new Set();
   const updateSignals = () => {
     for (const h of heads) {
-      const st = ctx.signals.state(h.ixId, h.axis);
+      const st = h.roadId !== undefined ? ctx.signals.stateApproach(h.ixId, h.roadId) : ctx.signals.state(h.ixId, h.axis);
       if (st === h.st) continue;
       h.st = st;
       const lit = STATE_K[st];

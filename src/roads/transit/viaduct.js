@@ -1,6 +1,7 @@
 // LRT guideway: deck, ballast, rails, parapets, piers (with colliders), river truss, catenary.
 import { fbox, frameAt } from './tiles.js';
 import { distToRiver, RIVER, getPlan } from '../../plan/cityPlan.js';
+import { getRoadQuery } from '../../plan/roadQuery.js';
 import { HOLLOW_S4_KEEPOUT } from '../../hollow/samples/metroStationInfo.js';
 import { metroEntranceRects } from '../../hollow/city/metro.js';
 
@@ -10,6 +11,14 @@ let keep = null;
 const inTrench = (x, z, r) => {
   if (!keep) { keep = [...HOLLOW_S4_KEEPOUT]; try { keep.push(...metroEntranceRects(getPlan())); } catch (e) { /* metro rects unavailable */ } }
   return keep.some(q => q.x0 < x + r && q.x1 > x - r && q.z0 < z + r && q.z1 > z - r);
+};
+
+// roadsV2 (RFC 0001 P5): a column that would stand inside a new elevated road deck / ramp embankment is omitted (cross-head and deck stay)
+const inRoadDeck = (x, z, r) => {
+  const P = getPlan(); if (!P.roadsV2) return false;
+  const rq = getRoadQuery(P);
+  for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) for (const o of rq.surfacesAt(x + dx, z + dz)) if (o.structure !== 'grade') return true;
+  return false;
 };
 
 export const TRACK_OFF = 1.9;
@@ -63,7 +72,7 @@ export function buildGuideway(P, tiles, colls, wirePts, stRange) {
     const cols = colsAt(i, hv), [nx, nz] = P.nrm(i);
     for (const l of cols) {
       const r = w * 1.05, cx = P.x[i] + nx * l, cz = P.z[i] + nz * l;
-      if (inTrench(cx, cz, r + 0.3)) continue;
+      if (inTrench(cx, cz, r + 0.3) || inRoadDeck(cx, cz, r)) continue;
       T.conc.rgb(0.7, 0.7, 0.68);
       fbox(T.conc, F, -w, w, l - w, l + w, 0.0, h - 1.4);
       colls.push({ minX: cx - r, maxX: cx + r, minZ: cz - r, maxZ: cz + r, y0: 0, y1: h - 1.4, role: 'lrtPier' });
