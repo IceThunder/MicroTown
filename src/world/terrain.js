@@ -1,5 +1,6 @@
 // Ground, river channel with concrete revetment + riverside path, lake basin, block pads.
 import * as THREE from 'three';
+import { getRoadGreen } from './roadGreen.js';
 import { Acc, extendedRiver, riverFrames, grassTex, pavingTex, revetTex } from './common.js';
 
 const GROUND_Y = -0.04;   // grass plane (under everything)
@@ -155,8 +156,16 @@ export function buildTerrain(ctx) {
   const ZONE_C = {
     cbd: 0xb4b7ba, commercial: 0xbdbbb4, resHigh: 0xd2d0c9, resLow: 0xddd8cb, industrial: 0x909293, civic: 0xc9c5b9,
   };
+  const rg = getRoadGreen(ctx);   // roadsV2 only: clipped / ramp-affected blocks are paved road-free (src/world/roadGreen.js)
+  if (rg) for (const r of rg.padRects) {
+    const b = r.b, k = 0.94 + ((b.i * 7 + b.j * 13) % 11) / 11 * 0.12, c = col(ZONE_C[b.zone], k);
+    const a = paving.v(r.x0, PAD_Y, r.z0, r.x0 / 8, r.z0 / 8, c), bb = paving.v(r.x0, PAD_Y, r.z1, r.x0 / 8, r.z1 / 8, c),
+      cc = paving.v(r.x1, PAD_Y, r.z1, r.x1 / 8, r.z1 / 8, c), d = paving.v(r.x1, PAD_Y, r.z0, r.x1 / 8, r.z0 / 8, c);
+    paving.quad(a, bb, cc, d);
+  }
   for (const b of plan.blocks) {
     const zc = ZONE_C[b.zone]; if (zc === undefined) continue;
+    if (rg && rg.affected(b)) continue;
     const k = 0.94 + ((b.i * 7 + b.j * 13) % 11) / 11 * 0.12;
     const c = col(zc, k);
     const u0 = b.minX / 8, u1 = b.maxX / 8, w0 = b.minZ / 8, w1 = b.maxZ / 8;
