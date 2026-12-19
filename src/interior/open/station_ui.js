@@ -1,10 +1,13 @@
 // Station interactables (open interiors have no room interactables): ticket machine, board (board), alight.
-// Flags (ctx.story): ticket_bought, boarded, alighted, last_station, next_station.
-import { createStory } from '../interact/story.js';
+// Session flags (optional ctx.story sync): ticket_bought, boarded, alighted, last_station, next_station.
 import { t, nameOf } from '../../core/i18n.js';
 
 export function createStationUI(ctx) {
-  const story = ctx.story || createStory(ctx);
+  const flags = ctx ? (ctx._sessionFlags || (ctx._sessionFlags = {})) : {};
+  const state = {
+    get: (k) => (ctx?.story ? ctx.story.get(k) : flags[k]),
+    set: (k, v = true) => { flags[k] = v; if (ctx?.story) return ctx.story.set(k, v); return v; },
+  };
   const css = {
     background: 'var(--mt-glass, rgba(18,24,34,.56))', color: 'var(--mt-text, #eef3f8)',
     border: '1px solid var(--mt-line, rgba(255,255,255,.14))', borderRadius: '10px',
@@ -45,23 +48,23 @@ export function createStationUI(ctx) {
 
   const ACTIONS = {
     ticket() {
-      story.set('ticket_bought', true);
+      state.set('ticket_bought', true);
       say(t('st.ticketBought'));
     },
     async board(it) {
       const meta = entry.meta, nx = nextOf(meta, it.mode);
       busy = true; prompt.style.display = 'none';
       try {
-        story.set('boarded', true); story.set('last_station', meta.station.id); story.set('alighted', false);
-        story.set('next_station', nx?.station?.id ?? null);
-        const hint = story.get('ticket_bought') ? '' : t('st.noTicket');
+        state.set('boarded', true); state.set('last_station', meta.station.id); state.set('alighted', false);
+        state.set('next_station', nx?.station?.id ?? null);
+        const hint = state.get('ticket_bought') ? '' : t('st.noTicket');
         await fadeTo(1, 0.8);
         say([t('st.departing', { line: nameOf(nx?.line) }), t('st.nextStop', { name: nameOf(nx?.station) || t('st.terminus') }) + hint]);
         await wait(1400); await fadeTo(0, 0.8);
       } finally { busy = false; }
     },
     alight() {
-      story.set('alighted', true); story.set('boarded', false);
+      state.set('alighted', true); state.set('boarded', false);
       say(t('st.arrived', { name: nameOf(entry.meta.station) }));
     },
   };
@@ -91,5 +94,5 @@ export function createStationUI(ctx) {
     e.stopImmediatePropagation(); e.preventDefault(); use(cur);
   }, true);
 
-  return { update, reset, use, nearest: () => cur, get busy() { return busy; }, story };
+  return { update, reset, use, nearest: () => cur, get busy() { return busy; }, state, get story() { return ctx?.story || state; } };
 }
