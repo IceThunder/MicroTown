@@ -4,6 +4,7 @@
 // blocked cell) tells the recipes where lawns / trees / props may go.
 import { getColliders } from '../../core/colliders.js';
 import { metroEntranceRects } from '../../hollow/city/metro.js';
+import { createTerrainProbe } from '../dry.js';
 
 export const GAP = -2;                                 // lotOf value of unclaimed block ground
 export const CS = 2;                                    // cell size (m)
@@ -64,6 +65,7 @@ export function createFillWorld(ctx) {
   const fr = ctx.frontage;     // hand-built frontage demo blocks (compound surroundings / shop street): leave alone
   if (fr) for (const c of [fr.compound, fr.shops]) if (c && c.x !== undefined) skipRects.push({ minX: c.x - 62, maxX: c.x + 62, minZ: c.z - 62, maxZ: c.z + 62 });
 
+  const probe = createTerrainProbe(ctx);
   const hit = (a, b, m = 0) => a.minX < b.maxX + m && a.maxX > b.minX - m && a.minZ < b.maxZ + m && a.maxZ > b.minZ - m;
 
   /** rasterise one block -> { b, x0, z0, nx, nz, occ, lotOf, dist, taken, gt } or null (not fillable) */
@@ -129,7 +131,7 @@ export function createFillWorld(ctx) {
     for (const q of keepOut) if (hit(q, b)) mark(q, 3, 8);
     if (lots.some(isPublicLot)) for (const q of paintedOf(b)) mark(q, q.m, 10);
     // ground that is not flat ground (river banks, basins)
-    const sample = ctx.terrainHeight;
+    const sample = probe;
     let near = false;
     for (let a = 0; a <= 2 && !near; a++) for (let c = 0; c <= 2; c++) if (Math.abs(sample(b.minX + b.w * a / 2, b.minZ + b.d * c / 2)) > 0.05) { near = true; break; }
     // (terrain holes of the hollow modules always lie inside their hollow bounds / metro rects, which are blocked above; verified: no free cell is in a hole)
@@ -148,10 +150,10 @@ export function createFillWorld(ctx) {
   let painted = null;
   function scanPainted() {
     painted = new Map();
-    const lots = plan.lots.filter(isPublicLot), gs = new Map();
-    for (const l of lots) for (let i = Math.floor(l.minX / 100); i <= Math.floor(l.maxX / 100); i++) for (let j = Math.floor(l.minZ / 100); j <= Math.floor(l.maxZ / 100); j++) (gs.get(i + ',' + j) || gs.set(i + ',' + j, []).get(i + ',' + j)).push(l);
+    const lots = plan.lots.filter(isPublicLot), gs = new Map(), gk = (i, j) => (i + 64) * 256 + (j + 64);
+    for (const l of lots) for (let i = Math.floor(l.minX / 100); i <= Math.floor(l.maxX / 100); i++) for (let j = Math.floor(l.minZ / 100); j <= Math.floor(l.maxZ / 100); j++) { const k = gk(i, j); (gs.get(k) || gs.set(k, []).get(k)).push(l); }
     const add = (x0, x1, z0, z1, m) => {
-      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, l = (gs.get(Math.floor(cx / 100) + ',' + Math.floor(cz / 100)) || []).find((q) => cx > q.minX && cx < q.maxX && cz > q.minZ && cz < q.maxZ);
+      const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, l = (gs.get(gk(Math.floor(cx / 100), Math.floor(cz / 100))) || []).find((q) => cx > q.minX && cx < q.maxX && cz > q.minZ && cz < q.maxZ);
       if (!l) return;
       (painted.get(l.blockId) || painted.set(l.blockId, []).get(l.blockId)).push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, m });
     };
@@ -169,19 +171,26 @@ export function createFillWorld(ctx) {
         }
         return;
       }
-      const n = idx ? idx.count : pos.count;
-      const X = [0, 0, 0], Y = [0, 0, 0], Z = [0, 0, 0];
+      const n = idx ? idx.count : pos.count, raw = !pos.isInterleavedBufferAttribute && pos.itemSize === 3 && pos.array instanceof Float32Array, pa = pos.array, ia = idx ? idx.array : null;
+      const cr = col && !col.isInterleavedBufferAttribute && col.itemSize >= 3 ? col.array : null, cs = col ? col.itemSize : 3;
       for (let t = 0; t < n; t += 3) {
-        for (let k = 0; k < 3; k++) { const i = idx ? idx.getX(t + k) : t + k; X[k] = pos.getX(i); Y[k] = pos.getY(i); Z[k] = pos.getZ(i); }
-        const yMax = Math.max(Y[0], Y[1], Y[2]), yMin = Math.min(Y[0], Y[1], Y[2]);
+        let a, b, c;
+        if (ia) { a = ia[t]; b = ia[t + 1]; c = ia[t + 2]; } else { a = t; b = t + 1; c = t + 2; }
+        let ya, yb, yc, xa, xb, xc, za, zb, zc;
+        if (raw) { xa = pa[a * 3]; ya = pa[a * 3 + 1]; za = pa[a * 3 + 2]; xb = pa[b * 3]; yb = pa[b * 3 + 1]; zb = pa[b * 3 + 2]; xc = pa[c * 3]; yc = pa[c * 3 + 1]; zc = pa[c * 3 + 2]; }
+        else { xa = pos.getX(a); ya = pos.getY(a); za = pos.getZ(a); xb = pos.getX(b); yb = pos.getY(b); zb = pos.getZ(b); xc = pos.getX(c); yc = pos.getY(c); zc = pos.getZ(c); }
+        const yMax = Math.max(ya, yb, yc), yMin = Math.min(ya, yb, yc);
         if (yMax <= PAD_Y || yMin > 2.6) continue;
-        const x0 = Math.min(X[0], X[1], X[2]), x1 = Math.max(X[0], X[1], X[2]), z0 = Math.min(Z[0], Z[1], Z[2]), z1 = Math.max(Z[0], Z[1], Z[2]);
+        const x0 = Math.min(xa, xb, xc), x1 = Math.max(xa, xb, xc), z0 = Math.min(za, zb, zc), z1 = Math.max(za, zb, zc);
         if (x1 - x0 > 60 && z1 - z0 > 60) continue;
         if (yMax - yMin < 0.002 && yMax <= 0.21) {      // flat ground paint: skip painted lines and pale plaza paving (the fill re-dresses those)
           if (Math.min(x1 - x0, z1 - z0) < 0.4) continue;
-          if (yMax <= 0.2 && col && (0.3 * col.getX(idx ? idx.getX(t) : t) + 0.59 * col.getY(idx ? idx.getX(t) : t) + 0.11 * col.getZ(idx ? idx.getX(t) : t)) > 0.62) continue;
+          if (yMax <= 0.2 && col) {
+            const r = cr ? cr[a * cs] : col.getX(a), g = cr ? cr[a * cs + 1] : col.getY(a), bl = cr ? cr[a * cs + 2] : col.getZ(a);
+            if ((0.3 * r + 0.59 * g + 0.11 * bl) > 0.62) continue;
+          }
         }
-        add(x0, x1, z0, z1, Math.max(Y[0], Y[1], Y[2]) - Math.min(Y[0], Y[1], Y[2]) > 0.5 ? 0.2 : 0);
+        add(x0, x1, z0, z1, yMax - yMin > 0.5 ? 0.2 : 0);
       }
     });
   }
@@ -193,14 +202,24 @@ export function createFillWorld(ctx) {
 function chamfer(occ, nx, nz) {
   const INF = 60000, d = new Uint16Array(nx * nz);
   for (let c = 0; c < d.length; c++) d[c] = occ[c] ? 0 : INF;
-  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-    const c = j * nx + i; let v = d[c]; if (!v) continue;
-    if (i > 0) v = Math.min(v, d[c - 1] + 3); if (j > 0) { v = Math.min(v, d[c - nx] + 3); if (i > 0) v = Math.min(v, d[c - nx - 1] + 4); if (i < nx - 1) v = Math.min(v, d[c - nx + 1] + 4); }
+  for (let j = 0; j < nz; j++) for (let i = 0, c = j * nx; i < nx; i++, c++) {
+    let v = d[c]; if (!v) continue;
+    if (i > 0) { const q = d[c - 1] + 3; if (q < v) v = q; }
+    if (j > 0) {
+      let q = d[c - nx] + 3; if (q < v) v = q;
+      if (i > 0) { q = d[c - nx - 1] + 4; if (q < v) v = q; }
+      if (i < nx - 1) { q = d[c - nx + 1] + 4; if (q < v) v = q; }
+    }
     d[c] = v;
   }
-  for (let j = nz - 1; j >= 0; j--) for (let i = nx - 1; i >= 0; i--) {
-    const c = j * nx + i; let v = d[c]; if (!v) continue;
-    if (i < nx - 1) v = Math.min(v, d[c + 1] + 3); if (j < nz - 1) { v = Math.min(v, d[c + nx] + 3); if (i < nx - 1) v = Math.min(v, d[c + nx + 1] + 4); if (i > 0) v = Math.min(v, d[c + nx - 1] + 4); }
+  for (let j = nz - 1; j >= 0; j--) for (let i = nx - 1, c = j * nx + nx - 1; i >= 0; i--, c--) {
+    let v = d[c]; if (!v) continue;
+    if (i < nx - 1) { const q = d[c + 1] + 3; if (q < v) v = q; }
+    if (j < nz - 1) {
+      let q = d[c + nx] + 3; if (q < v) v = q;
+      if (i < nx - 1) { q = d[c + nx + 1] + 4; if (q < v) v = q; }
+      if (i > 0) { q = d[c + nx - 1] + 4; if (q < v) v = q; }
+    }
     d[c] = v;
   }
   const out = new Float32Array(d.length), k = CS / 3;

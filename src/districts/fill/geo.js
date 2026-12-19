@@ -12,6 +12,7 @@ export function rgb(hex) {
 export function shade(hex, k) { const a = rgb(hex); return [Math.min(1, a[0] * k), Math.min(1, a[1] * k), Math.min(1, a[2] * k)]; }
 const asRGB = (c) => (typeof c === 'number' ? rgb(c) : c);
 
+const _qx = new Float64Array(4), _qz = new Float64Array(4);
 export class Acc {
   constructor(cap = 2048) {
     this.cap = cap; this.pos = new Float32Array(cap * 3); this.nor = new Float32Array(cap * 3); this.col = new Float32Array(cap * 3);
@@ -42,15 +43,17 @@ export class Acc {
   box(cx, y0, cz, sx, sy, sz, c, ry = 0, top = null) {
     c = asRGB(c); const tc = top ? asRGB(top) : c; this._grow(20, 30);
     const hx = sx / 2, hz = sz / 2, y1 = y0 + sy, cs = Math.cos(ry), sn = Math.sin(ry);
-    const P = (lx, lz) => [cx + lx * cs + lz * sn, cz - lx * sn + lz * cs];
-    const q = [P(-hx, -hz), P(hx, -hz), P(hx, hz), P(-hx, hz)];
+    // corners (-hx,-hz) (hx,-hz) (hx,hz) (-hx,hz) rotated about the centre
+    const qx0 = cx + -hx * cs + -hz * sn, qz0 = cz - -hx * sn + -hz * cs, qx1 = cx + hx * cs + -hz * sn, qz1 = cz - hx * sn + -hz * cs;
+    const qx2 = cx + hx * cs + hz * sn, qz2 = cz - hx * sn + hz * cs, qx3 = cx + -hx * cs + hz * sn, qz3 = cz - -hx * sn + hz * cs;
+    const QX = _qx, QZ = _qz; QX[0] = qx0; QX[1] = qx1; QX[2] = qx2; QX[3] = qx3; QZ[0] = qz0; QZ[1] = qz1; QZ[2] = qz2; QZ[3] = qz3;
     for (let s = 0; s < 4; s++) {
-      const A = q[s], B = q[(s + 1) % 4], nx = B[1] - A[1], nz = -(B[0] - A[0]), l = Math.hypot(nx, nz) || 1;
+      const s1 = (s + 1) & 3, ax = QX[s], az = QZ[s], bx = QX[s1], bz = QZ[s1], nx = bz - az, nz = -(bx - ax), l = Math.hypot(nx, nz) || 1;
       const ux = nx / l, uz = nz / l;
-      const a = this.v(A[0], y0, A[1], ux, 0, uz, c), b = this.v(B[0], y0, B[1], ux, 0, uz, c), d = this.v(B[0], y1, B[1], ux, 0, uz, c), e = this.v(A[0], y1, A[1], ux, 0, uz, c);
+      const a = this.v(ax, y0, az, ux, 0, uz, c), b = this.v(bx, y0, bz, ux, 0, uz, c), d = this.v(bx, y1, bz, ux, 0, uz, c), e = this.v(ax, y1, az, ux, 0, uz, c);
       this.tri(a, d, b); this.tri(a, e, d);
     }
-    const a = this.v(q[0][0], y1, q[0][1], 0, 1, 0, tc), b = this.v(q[1][0], y1, q[1][1], 0, 1, 0, tc), d = this.v(q[2][0], y1, q[2][1], 0, 1, 0, tc), e = this.v(q[3][0], y1, q[3][1], 0, 1, 0, tc);
+    const a = this.v(qx0, y1, qz0, 0, 1, 0, tc), b = this.v(qx1, y1, qz1, 0, 1, 0, tc), d = this.v(qx2, y1, qz2, 0, 1, 0, tc), e = this.v(qx3, y1, qz3, 0, 1, 0, tc);
     this.tri(a, d, b); this.tri(a, e, d);
   }
   /** glowing emissive cube (lamp head) */
@@ -101,13 +104,23 @@ export class Acc {
     for (const f of ICO_F) this.tri(b0 + f[0], b0 + f[1], b0 + f[2]);
   }
   geometry() {
-    const g = new THREE.BufferGeometry(), n = this.n;
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, n * 3), 3));
+    const g = new THREE.BufferGeometry(), n = this.n, pa = this.pos.slice(0, n * 3);
+    g.setAttribute('position', new THREE.BufferAttribute(pa, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(this.nor.slice(0, n * 3), 3));
     g.setAttribute('color', new THREE.BufferAttribute(this.col.slice(0, n * 3), 3));
     g.setAttribute('aGlow', new THREE.BufferAttribute(this.glow.slice(0, n), 1));
     g.setIndex(new THREE.BufferAttribute(this.idx.slice(0, this.ni), 1));
-    g.computeBoundingBox(); g.computeBoundingSphere();
+    // same results as computeBoundingBox + computeBoundingSphere (centre = box centre, radius = farthest vertex), on the raw array
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    for (let i = 0; i < pa.length; i += 3) {
+      const x = pa[i], y = pa[i + 1], z = pa[i + 2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+    if (!n) { g.computeBoundingBox(); g.computeBoundingSphere(); return g; }
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
+    const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5, cz = (z0 + z1) * 0.5; let r2 = 0;
+    for (let i = 0; i < pa.length; i += 3) { const dx = cx - pa[i], dy = cy - pa[i + 1], dz = cz - pa[i + 2], d2 = dx * dx + dy * dy + dz * dz; if (d2 > r2) r2 = d2; }
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), Math.sqrt(r2));
     return g;
   }
 }

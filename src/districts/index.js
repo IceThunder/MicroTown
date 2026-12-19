@@ -20,7 +20,13 @@ export async function buildDistrictDetails(ctx) {
     try { await mod.refine(kit); } catch (e) { console.error(`[districts] ${d.key} refine failed:`, e); continue; }
     report[d.key] = { ...kit._finish(), ms: +(performance.now() - t0).toFixed(1) };
   }
-  if (fill) { try { report.fill = fill.finalize(); } catch (e) { console.error('[districts] fill finalize failed:', e); } }
+  // phase 2 (ground-cover merge, ~0.25 s) only touches the fillCover layer: run it paced after the first frame instead of blocking the load.
+  // report.fill is the live report object (phase2Ms / cover* fields appear when it completes; ctx.fillReady resolves then).
+  if (fill) {
+    report.fill = fill.report;
+    ctx.fillReady = (typeof window !== 'undefined' && typeof requestAnimationFrame === 'function' ? fill.finalizeLater() : Promise.resolve(fill.finalize()))
+      .catch((e) => console.error('[districts] fill finalize failed:', e));
+  }
   ctx.districtReport = report;
   ctx.createDistrictKit = (d) => createDistrictKit(ctx, d);   // debug / tests: placement checks from the console
 }

@@ -5,6 +5,7 @@ import { mulberry32 } from '../core/rng.js';
 import { getColliders } from '../core/colliders.js';
 import { getRoadQuery } from '../plan/roadQuery.js';
 import { metroEntranceRects } from '../hollow/city/metro.js';
+import { createTerrainProbe } from './dry.js';
 
 export function createDistrictKit(ctx, d) {
   const { plan } = ctx;
@@ -21,6 +22,7 @@ export function createDistrictKit(ctx, d) {
       const k = i + ',' + j; (hollowGrid.get(k) || hollowGrid.set(k, []).get(k)).push(q);
     }
   }
+  const heightAt = createTerrainProbe(ctx);
   const rq = ctx.roadQuery || getRoadQuery(plan), CELL = plan.CELL, HALF = plan.HALF;
   /** on a carriageway (cars drive here)? */
   const onCarriageway = (x, z, m = 0.5) => rq.onCarriageway(x, z, m);
@@ -41,7 +43,7 @@ export function createDistrictKit(ctx, d) {
     /** free spot for an object of radius r standing on the ground: inside the district, off the carriageway, not in metro /
      *  underground entrances, not overlapping any existing collider (buildings, props, hollow shells, piers…) */
     placeable(x, z, r = 0.6) {
-      if (!inRect(x, z, -r, d.rect) || onCarriageway(x, z) || Math.abs(ctx.terrainHeight(x, z)) > 0.3) return false;
+      if (!inRect(x, z, -r, d.rect) || onCarriageway(x, z) || Math.abs(heightAt(x, z)) > 0.3) return false;
       for (const q of keepOut) if (inRect(x, z, r + 1, q)) return false;
       if (col.hasHoles && col.inHole(x, z)) return false;
       for (const q of hollowGrid.get(Math.floor(x / HG) + ',' + Math.floor(z / HG)) || []) if (inRect(x, z, r + 0.5, q)) return false;
