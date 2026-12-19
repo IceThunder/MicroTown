@@ -1593,7 +1593,6 @@ export function buildTraffic(ctx) {
   // is about to enter with right of way? The latter only counts when it can reach the junction before we have
   // cleared it (time-to-conflict from the constant-acceleration model), when it is not held by its red light and
   // not stuck in a queue behind a standing car. Yielding vehicles simply wait outside; no teleport, no forced entry.
-  const goesStraight = (k) => tdx(vNRoad[k], vNDir[k]) * tdx(vRoad[k], vDir[k]) + tdz(vNRoad[k], vNDir[k]) * tdz(vRoad[k], vDir[k]) > 0.97;
   const BZ = 10;
   const bzx = new Float64Array(BZ + 1), bzz = new Float64Array(BZ + 1);
   const vBoxJ = new Int32Array(N).fill(-1);   // who we are waiting for (debug)
@@ -1637,7 +1636,6 @@ export function buildTraffic(ctx) {
           if (qHx[j] * hxi + qHz[j] * hzi > 0.7) {                          // same direction: following in a lane, but
             // neighbouring lanes of the same approach may still cross inside the junction: the one further ahead goes first
             if (vRoad[j] !== vRoad[i] || vDir[j] !== vDir[i] || vLane[j] === vLane[i]) continue;
-            if ((vLane[i] - vLane[j]) * (vNLane[i] - vNLane[j]) > 0 && goesStraight(i) && goesStraight(j)) continue;   // side by side through the junction, same order in and out: no crossing
             if (vWait[i] > 6 || vWait[j] > 6) { if (!waitFirst(j, i)) continue; }
             else if (!(vS[j] > vS[i] || (vS[j] === vS[i] && j < i))) continue;
             if (rLen[vRoad[j]] - vS[j] > TURN_R + 14 + 1.5 * vj) continue;
