@@ -298,7 +298,6 @@ export function buildRoadsV2(ctx) {
       for (const [late, compact] of variants) {
         finalPass(late, compact);
         const q = quality();
-        if (process.env.SKEWDBG) console.log('combo', picks.map(c => c && [c.cd.W.x, c.cd.W.z, c.cd.E.x, c.cd.E.z].join(',')).join(' | '), 'late', [...late].join(','), 'compact', [...compact].join(','), 'q', q, 'ramps', interchanges.map(ix => ix.plan.ramps.length).join(''));
         if (!bestCombo || q > bestCombo.q) bestCombo = { q, picks: picks.slice(), late, compact };
       }
       return;
@@ -838,6 +837,20 @@ const hull = (pts) => {
 /** a compound whose lot was trimmed by the boulevard: drop towers that no longer fit, clip the flat items (greenery, play, bikes, podium) to the new rect */
 function fitCompound(c, lot, r, rec) {
   const inside = (t, m = 0.5) => t.x - t.w / 2 >= r.minX - m && t.x + t.w / 2 <= r.maxX + m && t.z - t.d / 2 >= r.minZ - m && t.z + t.d / 2 <= r.maxZ + m;
+  // towers that stick out of the trimmed rect are moved to the nearest free spot inside it (>= 8 m gap to the others); only what cannot be placed is dropped
+  const mine = c.towers.filter(t => t.lotId === lot.id);
+  const clash = (t, o) => Math.abs(t.x - o.x) < (t.w + o.w) / 2 + 8 && Math.abs(t.z - o.z) < (t.d + o.d) / 2 + 8;
+  const placed = mine.filter(t => inside(t));
+  for (const t of mine.filter(q => !inside(q)).sort((p, q) => q.w * q.d - p.w * p.d)) {
+    let best = null;
+    for (let x = r.minX + t.w / 2 + 1; x <= r.maxX - t.w / 2 - 1; x += 2) for (let z = r.minZ + t.d / 2 + 1; z <= r.maxZ - t.d / 2 - 1; z += 2) {
+      const q = { x, z, w: t.w, d: t.d };
+      if (placed.some(o => clash(q, o))) continue;
+      const dd = (x - t.x) ** 2 + (z - t.z) ** 2;
+      if (!best || dd < best.dd) best = { x, z, dd };
+    }
+    if (best) { t.x = +best.x.toFixed(1); t.z = +best.z.toFixed(1); t.moved = true; placed.push(t); rec.violations.push(`compound ${c.id}: a tower was moved ${Math.sqrt(best.dd).toFixed(0)} m inside the trimmed lot`); }
+  }
   const dropped = c.towers.filter(t => t.lotId === lot.id && !inside(t));
   if (dropped.length) {
     rec.residentsRemoved += dropped.reduce((q, t) => q + t.residents, 0);
@@ -884,7 +897,16 @@ export function clipBlocksAndLots(ctx, v2) {
   const ramps = [];
   for (const ix of v2.interchanges) for (const rp of ix.plan.ramps) ramps.push({ ix, pts: rp.pts, cum: polyCum(rp.pts), half: (ix.wide ? 6 : 4) + 3 });
   const nearChords = (r, m) => chords.filter(c => Math.min(c.a.x, c.b.x) - m - c.hw <= r.maxX && Math.max(c.a.x, c.b.x) + m + c.hw >= r.minX && Math.min(c.a.z, c.b.z) - m - c.hw <= r.maxZ && Math.max(c.a.z, c.b.z) + m + c.hw >= r.minZ);
-  const hitsCorr = (r, cs) => cs.some(c => rectPolyDist(r, [c.a, c.b], c.hw + 1) < c.hw);
+  // an axis-aligned chord (the widened B4 approach) ends square: its ROW is a box, not a capsule (the capsule cap trimmed the station lot beside x = -840)
+  const hitChord = (r, c) => {
+    if (c.bank < 0 && (Math.abs(c.a.z - c.b.z) < 1e-6 || Math.abs(c.a.x - c.b.x) < 1e-6)) {
+      const bx0 = Math.min(c.a.x, c.b.x) - (Math.abs(c.a.x - c.b.x) < 1e-6 ? c.hw : 0), bx1 = Math.max(c.a.x, c.b.x) + (Math.abs(c.a.x - c.b.x) < 1e-6 ? c.hw : 0);
+      const bz0 = Math.min(c.a.z, c.b.z) - (Math.abs(c.a.z - c.b.z) < 1e-6 ? c.hw : 0), bz1 = Math.max(c.a.z, c.b.z) + (Math.abs(c.a.z - c.b.z) < 1e-6 ? c.hw : 0);
+      return r.minX < bx1 && r.maxX > bx0 && r.minZ < bz1 && r.maxZ > bz0;
+    }
+    return rectPolyDist(r, [c.a, c.b], c.hw + 1) < c.hw;
+  };
+  const hitsCorr = (r, cs) => cs.some(c => hitChord(r, c));
   const rampHit = (r) => ramps.filter(q => rectPolyDist(r, q.pts, q.half + 2) < q.half);
 
   // ---- blocks: poly against the corridor, occupancy by ramps ----
@@ -897,7 +919,7 @@ export function clipBlocksAndLots(ctx, v2) {
     if (!cs.length && !rh.length) continue;
     let poly = [{ x: b.minX, z: b.minZ }, { x: b.maxX, z: b.minZ }, { x: b.maxX, z: b.maxZ }, { x: b.minX, z: b.maxZ }];
     const area0 = polyArea(poly);
-    const touching = cs.filter(c => rectPolyDist(r, [c.a, c.b], c.hw + 1) < c.hw);
+    const touching = cs.filter(c => hitChord(r, c));
     if (touching.length) {
       // keep the side that holds the block centre (larger side when the centre is inside the ROW)
       const half = (side) => {
