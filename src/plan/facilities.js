@@ -11,6 +11,7 @@
 //  Counts follow dataset 2.1 (15万人 sheet): 社会停车场 15-30, 加油站 1-3, 充电站 10-20, 快递驿站 40-60,
 //  快递分拨 2-4, 垃圾转运 2-4, 物流园 0-1 (the 1-2 here include the industrial-zone transfer yard).
 // =====================================================================
+import { getRoadQuery } from './roadQuery.js';
 import { N, pick as pickName } from '../core/i18n.js';
 import { hash2 } from '../core/rng.js';
 
@@ -30,8 +31,10 @@ export function reserveRect(plan, blockId, r) {
 export function findFreeRect(plan, block, w, d, tx, tz, margin = 3, step = 4) {
   const rects = [...(spaceOf(plan).get(block.id) || [])];
   for (const id of block.lots) { const l = plan.lots[id]; rects.push({ minX: l.minX, maxX: l.maxX, minZ: l.minZ, maxZ: l.maxZ }); }
+  const RQ = getRoadQuery(plan);
   let best = null, bd = Infinity;
   const e = 4; // keep off the block edge (sidewalk side)
+  const blockClear = RQ.clearRect(block.minX + e - margin, block.maxX - e + margin, block.minZ + e - margin, block.maxZ - e + margin, 0);   // usual case: no road reaches into the block
   for (let x = block.minX + e + w / 2; x <= block.maxX - e - w / 2; x += step) {
     for (let z = block.minZ + e + d / 2; z <= block.maxZ - e - d / 2; z += step) {
       const dist = Math.abs(x - tx) + Math.abs(z - tz);
@@ -40,6 +43,7 @@ export function findFreeRect(plan, block, w, d, tx, tz, margin = 3, step = 4) {
       for (const r of rects) {
         if (x + w / 2 + margin > r.minX && x - w / 2 - margin < r.maxX && z + d / 2 + margin > r.minZ && z - d / 2 - margin < r.maxZ) { ok = false; break; }
       }
+      if (ok && !blockClear && !RQ.clearRect(x - w / 2 - margin, x + w / 2 + margin, z - d / 2 - margin, z + d / 2 + margin, 0)) ok = false;   // never over a carriageway (clipped blocks under roadsV2)
       if (ok) { bd = dist; best = { x, z, w, d, minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 }; }
     }
   }
