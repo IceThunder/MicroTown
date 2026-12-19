@@ -23,6 +23,7 @@ const TYPES_EN = ['Court', 'Garden', 'Residence', 'Villas', 'Bay', 'City', 'Lane
 
 /**
  * ctx: { blocks, lots, landmarks, sites, houseBlocks:Set, seed, N_CELLS, distToRiver, riverHalf, roadClass(i)->'arterial'|'avenue'|'street',
+ *      frontage?(block, side)->{type} (roadQuery.frontage; preferred over roadClass when given: per-road class, no grid index),
  *        m2PerPerson, target (6..8) }
  * Mutates ctx.lots / ctx.blocks (lots of the chosen blocks are replaced, ids stay dense) and returns compounds[].
  */
@@ -71,7 +72,7 @@ export function planCompounds(ctx) {
     const line = side === 'west' ? b.i : side === 'east' ? b.i + 1 : side === 'north' ? b.j : b.j + 1;
     const v = SIDE_VEC[side];
     const toward = (s.x - b.cx) * v[0] + (s.z - b.cz) * v[1];
-    return { side, score: clsRank[ctx.roadClass(line)] * 100 + Math.max(-60, Math.min(60, toward)) * 0.5 };
+    return { side, score: clsRank[ctx.frontage ? ctx.frontage(b, side).type : ctx.roadClass(line)] * 100 + Math.max(-60, Math.min(60, toward)) * 0.5 };
   }).sort((a, b) => b.score - a.score);
 
   const compounds = [];
