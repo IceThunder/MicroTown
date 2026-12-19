@@ -278,10 +278,9 @@ export function buildParks(ctx) {
       const q = [P(-sp.ha, -sp.hd, PATH_Y), P(-sp.ha, sp.hd, PATH_Y), P(sp.ha, sp.hd, PATH_Y), P(sp.ha, -sp.hd, PATH_Y)].map(p => paving.v(p[0], p[1], p[2], p[0] / 5, p[2] / 5, stone));
       paving.quadN(q[0], q[1], q[2], q[3]);
       // water-side parapet (box strip) and two benches facing the river, two lamps
-      const ang = Math.atan2(sp.tx, sp.tz);
       const pc = P(0, -sp.hd + 0.25, 0);
-      solids.push(box(0.5, 0.9, sp.ha * 2, kerbC, pc[0], 0.5, pc[2], Math.atan2(sp.nx, sp.nz) + 0 * ang));
-      solids.push(box(0.7, 0.1, sp.ha * 2, C(0xe0ddd2), pc[0], 1.0, pc[2], Math.atan2(sp.nx, sp.nz)));
+      solids.push(box(0.5, 0.9, sp.ha * 2, kerbC, pc[0], 0.5, pc[2], Math.atan2(sp.tx, sp.tz)));
+      solids.push(box(0.7, 0.1, sp.ha * 2, C(0xe0ddd2), pc[0], 1.0, pc[2], Math.atan2(sp.tx, sp.tz)));
       extraBench = true;
       for (const a of [-4, 4]) { const b = P(a, -sp.hd + 1.8, 0); benchAt(b[0], b[2], -sp.nx, -sp.nz, PATH_Y); }
       extraBench = false;
