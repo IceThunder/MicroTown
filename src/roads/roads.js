@@ -65,7 +65,7 @@ export function buildRoads(ctx) {
 
   // ---- segments ----
   for (const r of plan.roads) {
-    if (r.isBridge) continue;
+    if (r.isBridge || (plan.roadsV2 && r.structure && r.structure !== 'grade')) continue;   // v2 decks / ramps: roads/viaducts.js
     const la = lay.get(r.from), lb = lay.get(r.to);
     let s0, s1, c;
     if (r.axis === 'x') { s0 = r.a.x + la.Wx / 2; s1 = r.b.x - lb.Wx / 2; c = r.a.z; }
@@ -82,7 +82,7 @@ export function buildRoads(ctx) {
   // ---- intersections ----
   for (const L of lay.values()) {
     const ix = L.ix;
-    if (ix.inWater) continue;
+    if (ix.inWater || (plan.roadsV2 && ix.roads.length && ix.roads.every(id => plan.roads[id].structure !== 'grade'))) continue;
     const ry = L.y ?? LV.road, sy = ry + (LV.sidewalk - LV.road);   // paving level of the arms meeting here
     const B = bufs(ix.x, ix.z);
     const asph = (x0, x1, z0, z1) => {
