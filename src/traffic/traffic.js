@@ -558,8 +558,9 @@ export function buildTraffic(ctx) {
   // Two-wheelers ride in a bike strip at the kerb edge of their lane: cars drive past them instead of queueing behind them
   const laneOff = (r, d, k) => kOff[rKey[r * 2 + (d > 0 ? 0 : 1)] + k];
   // lane choice: two-wheelers use the kerb slot (street: their own strip), heavy vehicles the kerb car lane, the rest any car lane
-  const kerbLane = (r, d, kd) => { const q = r * 2 + (d > 0 ? 0 : 1); return K_2W[kd] ? rNL[q] - 1 : rNC[q] - 1; };
-  const laneOK = (r, d, k, kd) => { const q = r * 2 + (d > 0 ? 0 : 1); return K_2W[kd] ? k === rNL[q] - 1 : k < rNC[q] && (!K_HEAVY[kd] || k === rNC[q] - 1); };
+  // heavy vehicles keep to the kerb lane, except on 3+ lane carriageways (roadsV2) where the next lane in is theirs: their long, wide bodies swing into the kerb-side furniture on bends
+  const kerbLane = (r, d, kd) => { const q = r * 2 + (d > 0 ? 0 : 1); return K_2W[kd] ? rNL[q] - 1 : K_HEAVY[kd] && rNC[q] >= 3 ? rNC[q] - 2 : rNC[q] - 1; };
+  const laneOK = (r, d, k, kd) => { const q = r * 2 + (d > 0 ? 0 : 1); return K_2W[kd] ? k === rNL[q] - 1 : k < rNC[q] && (!K_HEAVY[kd] || k === kerbLane(r, d, kd)); };
   const freeLane = (r, d, k) => {   // k, or the nearest car lane without a fixed obstacle on its line (kBlk)
     const q = r * 2 + (d > 0 ? 0 : 1), b = rKey[q], n = rNC[q];
     if (k >= n || !kBlk[b + k]) return k;
@@ -721,7 +722,7 @@ export function buildTraffic(ctx) {
       for (let s = 3; s < rLen[r] - 3; s += 2) {
         const x = bx + tx * s + SIDE * tz * off, z = bz + tz * s - SIDE * tx * off;
         const a = SC.vehAt(x, z);
-        if (a && staticGap(a, x, z, tx, tz, 4.7, 1.8) < 0.1) { kBlk[key] = 1; nBlockedLanes++; break; }
+        if (a && staticGap(a, x, z, tx, tz, 4.7, 2.7) < 0.1) { kBlk[key] = 1; nBlockedLanes++; break; }
       }
     }
   }
@@ -865,7 +866,7 @@ export function buildTraffic(ctx) {
     gT += d;
   }
   // flows per game hour of day
-  const flow = { gIn: new Float32Array(24), gOut: new Float32Array(24), dep: new Float32Array(24), arr: new Float32Array(24), abs: 0, removed: 0, gaveUp: 0, fullHits: 0, missLane: 0, missPast: 0, noExit: 0, wrongWay: 0, remLog: [], depPurp: new Float32Array(8), dStartDep: 0, dStartMat: 0, dStartGate: 0, dEndPark: 0, dEndAbs: 0, dEndGate: 0, cum: { gIn: 0, gOut: 0, dep: 0, arr: 0 } };
+  const flow = { gIn: new Float32Array(24), gOut: new Float32Array(24), dep: new Float32Array(24), arr: new Float32Array(24), abs: 0, removed: 0, gaveUp: 0, fullHits: 0, missLane: 0, missPast: 0, noExit: 0, wrongWay: 0, staticLC: 0, remLog: [], depPurp: new Float32Array(8), dStartDep: 0, dStartMat: 0, dStartGate: 0, dEndPark: 0, dEndAbs: 0, dEndGate: 0, cum: { gIn: 0, gOut: 0, dep: 0, arr: 0 } };
   let flowHour = -1;
   function bump(arr, key) {
     const h = Math.floor(hourNow());
@@ -1827,7 +1828,7 @@ export function buildTraffic(ctx) {
     if (vRevLeft[i] < 1 && j >= 0 && vRevTot[i] < 16 && vV[j] < 0.3 && (vHit[j] === i || vGB[j] === i)) vRevLeft[i] = 1.5;
     const st = REV_V * dt;
     vRevTot[i] += st;
-    if (vInTurn[i] && tProg[i] - st < 0.05) unTurn(i);
+    if (vInTurn[i] && tProg[i] - st < 0.05) { unTurn(i); if (vSRev[i]) { vSRev[i] = 0; chooseNext(i); } }   // backed out of a turn that a fixed obstacle blocks: plan another one
     if (!vInTurn[i] && vS[i] - st < 0) { vRevLeft[i] = 0; vHold[i] = 4; return true; }
     if (moveBlocked(i, -st, true)) {
       // something stands right behind us: ask it to back up too (queue shuffles back), give up after 10 s
@@ -1870,6 +1871,18 @@ export function buildTraffic(ctx) {
     planTurn(i, false);
     if (lcN < LC_LIST) lcList[lcN++] = i;
     lcCount++;
+  }
+  const vStatT = new Float32Array(N), vSRev = new Uint8Array(N);        // time stopped in front of a static obstacle / backing out of a blocked turn
+  function staticLane(i, s) {
+    const r = vRoad[i], d = vDir[i], cur = vLane[i], q = r * 2 + (d > 0 ? 0 : 1), nc = rNC[q], base = rKey[q];
+    for (let o = 1; o < nc; o++) for (let sg = -1; sg <= 1; sg += 2) {
+      const k = cur + sg * o;
+      if (k < 0 || k >= nc || kBlk[base + k] || Math.abs(o) > 1) continue;      // adjacent lane only
+      prospect(i, base + k, s);
+      const gA = pLead >= 0 ? vS[pLead] - s - 0.5 * (vLen[pLead] + vLen[i]) : 1e9, gB = pFol >= 0 ? s - vS[pFol] - 0.5 * (vLen[pFol] + vLen[i]) : 1e9;
+      if (gA < 5 || gB < 5) continue;
+      changeLane(i, k); flow.staticLC++; return;
+    }
   }
   let lcCount = 0, lcAbort = 0;
   function tryLaneChange(i, v, v0, dNode) {
@@ -2085,6 +2098,9 @@ export function buildTraffic(ctx) {
       }
       if (vInTurn[i]) {
         vTurnAge[i] += dt;
+        if (vHitS[i] < 1e8 && vV[i] < 0.3) {                // stopped by a fixed obstacle on the turn path: back out of the turn and take another lane / exit
+          if ((vStatT[i] += dt) > 2 * STATIC_YIELD_T) { vStatT[i] = 0; flow.staticLC++; if (tProg[i] < 5) { unTurn(i); chooseNext(i); } else { vRevLeft[i] = tProg[i] + 0.5; vRevFor[i] = -1; vRevTot[i] = 0; vRevBlk[i] = 0; vSRev[i] = 1; } }
+        } else vStatT[i] = 0;
         const q = v / tVT[i];
         const q2 = q * q;
         acc = IDM_A * (1 - q2 * q2);
@@ -2128,6 +2144,8 @@ export function buildTraffic(ctx) {
           // brake for the turn ahead: start slowing when the braking distance is reached
           if (dNode < (v * v - vT * vT) / (2 * IDM_B) + 5) v0 = vT;
         }
+        // standing in front of a fixed obstacle (prop on the lane line / bend): after a while move over to a free neighbouring lane
+        if (vHitS[i] < 1e8 && v < 0.3 && vLatD[i] === 0) { if ((vStatT[i] += dt) > 1.5 * STATIC_YIELD_T) { vStatT[i] = 0; staticLane(i, s); } } else vStatT[i] = 0;
         if (vLatD[i] !== 0) latStep(i, dt);
         else if (vLcCD[i] > 0) vLcCD[i] -= dt;
         else if (!NOLC && rNC[r * 2 + (d > 0 ? 0 : 1)] > 1 && !dwellHold && vFar[i] !== 1 && ((frameNo + i) & 7) === 0) tryLaneChange(i, v, v0, dNode);
@@ -2397,7 +2415,7 @@ export function buildTraffic(ctx) {
       S.inflow = flow.gIn[hp]; S.outflow = flow.gOut[hp]; S.departures = flow.dep[hp]; S.arrivals = flow.arr[hp];   // previous game hour
       S.perHour = { gIn: Array.from(flow.gIn), gOut: Array.from(flow.gOut), dep: Array.from(flow.dep), arr: Array.from(flow.arr) };
       S.depPurp = Array.from(flow.depPurp); S.remLog = flow.remLog;
-      S.cum = { ...flow.cum, dStartDep: flow.dStartDep, dStartMat: flow.dStartMat, dStartGate: flow.dStartGate, dEndPark: flow.dEndPark, dEndAbs: flow.dEndAbs, dEndGate: flow.dEndGate, missLane: flow.missLane, missPast: flow.missPast, noExit: flow.noExit, wrongWay: flow.wrongWay, abstracted: flow.abs, removedStuck: flow.removed, gaveUp: flow.gaveUp, fullArrivals: flow.fullHits };
+      S.cum = { ...flow.cum, dStartDep: flow.dStartDep, dStartMat: flow.dStartMat, dStartGate: flow.dStartGate, dEndPark: flow.dEndPark, dEndAbs: flow.dEndAbs, dEndGate: flow.dEndGate, missLane: flow.missLane, missPast: flow.missPast, noExit: flow.noExit, wrongWay: flow.wrongWay, staticLC: flow.staticLC, abstracted: flow.abs, removedStuck: flow.removed, gaveUp: flow.gaveUp, fullArrivals: flow.fullHits };
       S.lots = PKG.pub.map(st => ({ id: st.id, name: st.name, cap: st.cap, occ: st.occ, queue: st.qn }));
       return S;
     },
@@ -2499,7 +2517,7 @@ export function buildTraffic(ctx) {
         out.axis = vInTurn[i] ? rAxi[vSrcRoad[i]] : rAxi[vRoad[i]]; // incoming axis (0 = x, 1 = z)
         out.act = vAct[i] === 1; out.why = vWhy[i]; out.sn = vSrcNode[i]; out.tp = tProg[i]; out.hit = vHit[i]; out.gb = vGB[i]; out.blk = vBlkT[i]; out.road = vRoad[i]; out.s = vS[i]; out.len = rLen[vRoad[i]]; out.go = vGo[i]; out.rev = vRevLeft[i]; out.hold = vHold[i]; out.age = vTurnAge[i]; out.stk = vStuckT[i];
         out.nr = vNRoad[i]; out.nd = vNDir[i]; out.nl = vNLane[i]; out.cr = vRoad[i]; out.cd = vDir[i]; out.cl = vLane[i]; out.srcKey = vSrcKey[i];
-        out.bj = vBoxJ[i]; out.wait = vWait[i]; out.leaving = !vInTurn[i] && vS[i] < rLen[vRoad[i]] * 0.5; // already past its junction
+        out.hitS = vHitS[i]; out.bj = vBoxJ[i]; out.wait = vWait[i]; out.leaving = !vInTurn[i] && vS[i] < rLen[vRoad[i]] * 0.5; // already past its junction
         return out;
       },
     },
