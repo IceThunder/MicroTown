@@ -473,6 +473,7 @@ export function buildRoadsV2(ctx) {
     for (let k = 0; k <= n; k++) { const q = polyAt(pts, cum, L * k / n); out.push({ x: q.x, z: q.z, y: q.y }); }
     return out;
   };
+  const attachNodes = new Map();
   for (const ix of interchanges) {
     const br = bridgeInfos[ix.bridgeIdx];
     const bk = banks[ix.bankIdx];
@@ -520,8 +521,60 @@ export function buildRoadsV2(ctx) {
         const sE = bEnd === 0 ? cum[idx(ke)] : L - cum[idx(ke)];
         for (let k = ke + 1; k < n; k++) { const sk = bEnd === 0 ? cum[idx(k)] : L - cum[idx(k)]; pts[idx(k)].y = yE + (yG - yE) * (sk - sE) / ((L - sE) || 1); }
       }
+      // P1c: the ramp ends at the OUTER lane edge of the main carriageway (right side of the travel direction, mirrored for left-hand traffic),
+      // not on its centre line: the last ~28 m are replaced by a short one-way taper link that runs from / to the main-road node.
       const lanes = ix.wide ? 2 : 1;
-      const recs = net.chain(pts, from, to, {
+      const attach = (end) => {
+        const a = end === 0 ? rp.from : rp.to, M = end === 0 ? from : to;
+        const onBridge = a.on === 'bridge';
+        const n = pts.length;
+        const tg = end === 0 ? { x: pts[1].x - pts[0].x, z: pts[1].z - pts[0].z } : { x: pts[n - 1].x - pts[n - 2].x, z: pts[n - 1].z - pts[n - 2].z };
+        let h;
+        if (onBridge && rp.prof) h = rp.name === 'R1' ? ix.uDir : { x: -ix.uDir.x, z: -ix.uDir.z };
+        else {
+          const m = onBridge ? br.e : (() => { const q = polyAt(bk.poly, bk.cum, a.s); return { x: q.tx, z: q.tz }; })();
+          h = (m.x * tg.x + m.z * tg.z) >= 0 ? m : { x: -m.x, z: -m.z };
+        }
+        const half = onBridge ? (ix.wide ? 17 : 11) : 15, w = half - 1.5;
+        const T = onBridge && rp.prof ? 0 : 28;
+        const nx = -sg * h.z, nz = sg * h.x;
+        const sgnT = end === 0 ? 1 : -1;
+        const O = { x: M.x + h.x * T * sgnT + nx * w, z: M.z + h.z * T * sgnT + nz * w };
+        // drop the ramp points inside the taper, keep the rest
+        let keep = end === 0 ? 1 : n - 2;
+        while (T > 0 && keep > 0 && keep < n - 1 && (hyp(pts[keep].x - M.x, pts[keep].z - M.z) < T * 0.9 || hyp(pts[keep].x - O.x, pts[keep].z - O.z) < 14)) keep += end === 0 ? 1 : -1;
+        const q = pts[keep], dq = hyp(q.x - M.x, q.z - M.z) || 1;
+        const yM = M.y !== undefined && onBridge ? pts[end === 0 ? 0 : n - 1].y : pts[end === 0 ? 0 : n - 1].y;
+        const linkLen = hyp(T, w), dO = hyp(q.x - O.x, q.z - O.z) || 1;
+        let yO = yM + (q.y - yM) * Math.min(1, T / dq);
+        yO = Math.max(yM - 0.04 * linkLen, Math.min(yM + 0.04 * linkLen, yO));
+        yO = Math.max(q.y - 0.042 * dO, Math.min(q.y + 0.042 * dO, yO));
+        if (end === 0) pts.splice(0, keep, { x: O.x, z: O.z, y: yO }); else pts.splice(keep + 1, n - keep - 1, { x: O.x, z: O.z, y: yO });
+        {                                           // the taper link + the first chords must not be steeper than 4.3 % measured from the main-road node
+          let sAcc = linkLen;
+          const idx2 = (k) => (end === 0 ? k : pts.length - 1 - k);
+          for (let k = 0; k < pts.length - 1; k++) {
+            const pk = pts[idx2(k)];
+            if (k > 0) { const pr = pts[idx2(k - 1)]; sAcc += hyp(pk.x - pr.x, pk.z - pr.z); }
+            if (sAcc > 110) break;
+            pk.y = Math.max(yM - 0.043 * sAcc, Math.min(yM + 0.043 * sAcc, pk.y));
+          }
+          yO = pts[idx2(0)].y;
+        }
+        const key = `${M.id}:${end}`;
+        let On = attachNodes.get(key);
+        if (!On) {
+          On = net.node(O.x, O.z, 'shape', { y: yO, rampEnd: true, mainNode: M.id, off: +w.toFixed(2) });
+          attachNodes.set(key, On);
+          const link = end === 0 ? [M, On] : [On, M];
+          const lk = net.road({ type: 'ramp', from: link[0], to: link[1], kind: 'ramp', structure: 'ramp', oneway: 1, lanes, lanesF: lanes, lanesB: 0, speed: 9, width: lanes === 2 ? 12 : 8, carriageway: lanes === 2 ? 12 : 8, sidewalk: 0, median: 0, ya: end === 0 ? yM : yO, yb: end === 0 ? yO : yM, interchangeId: ix.id, tag: 'attach' });
+          ix.rampRecs.push(lk); rampRoads.push(lk);
+        }
+        return On;
+      };
+      const fromO = attach(0), toO = attach(1);
+      pts[0] = { x: fromO.x, z: fromO.z, y: fromO.y }; pts[pts.length - 1] = { x: toO.x, z: toO.z, y: toO.y };
+      const recs = net.chain(pts, fromO, toO, {
         type: 'ramp', kind: 'ramp', structure: 'ramp', oneway: 1, lanes, lanesF: lanes, lanesB: 0, speed: rp.R === 50 || rp.name[0] === 'R' ? 8 : 9,
         width: lanes === 2 ? 12 : 8, carriageway: lanes === 2 ? 12 : 8, sidewalk: 0, median: 0, interchangeId: ix.id, tag: rp.name,
       });
@@ -741,6 +794,21 @@ export function buildRoadsV2(ctx) {
     }
   }
   // also the deck over grid pieces on the bridging lines' approach chains (parallel streets crossing the approach between nodes cannot happen: grid)
+
+  // ----- dangling street stubs (issue #71 item 4): a grid street piece whose far end is a node with no other road is removed cleanly ------------
+  {
+    let again = true;
+    while (again) {
+      again = false;
+      const deg = new Map();
+      for (const r of net.recs) if (!r.dead) { deg.set(r.from, (deg.get(r.from) || 0) + 1); deg.set(r.to, (deg.get(r.to) || 0) + 1); }
+      for (const r of liveGrid()) {
+        if (r.type !== 'street') continue;
+        const gridEnd = (nd) => nd.kind === 'grid' && deg.get(nd) === 1;
+        if (gridEnd(r.from) || gridEnd(r.to)) { markCut(r, 'stub'); again = true; break; }
+      }
+    }
+  }
 
   // ----- boulevard chains ---------------------------------------------------------------------------------------------------------
   const boulevards = [];

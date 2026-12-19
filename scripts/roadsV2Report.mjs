@@ -20,6 +20,17 @@ export function checkRoadsV2(plan) {
     if ((r.kind === 'ramp' || r.kind === 'approach') && g > 0.0451) bad.push(`road ${i} (${r.kind}) grade ${(g * 100).toFixed(2)} % > 4.5 %`);
     if (!N[r.from].roads.includes(i) || !N[r.to].roads.includes(i)) bad.push(`road ${i} missing from its nodes' road lists`);
   });
+  // P1c: ramp ends sit at the outer lane edge of the main carriageway, not on its centre line
+  let attachN = 0;
+  for (const n of N) if (n.rampEnd) {
+    attachN++;
+    const M = N[n.mainNode];
+    const main = M.roads.map(id => plan.roads[id]).find(r => r.kind === 'bridge' || r.kind === 'approach' || r.kind === 'boulevard' || r.kind === 'grid');
+    if (!main) { bad.push(`ramp end node ${n.id}: main node ${M.id} has no main road`); continue; }
+    const lat = Math.abs((n.x - M.x) * main.dir.z - (n.z - M.z) * main.dir.x);
+    if (lat < main.carriageway / 2 - 3.75 - 0.01) bad.push(`ramp end node ${n.id} only ${lat.toFixed(1)} m from the main centre line (need >= ${(main.carriageway / 2 - 3.75).toFixed(1)})`);
+  }
+  if (plan.roads.some(r => r.kind === 'ramp') && !attachN) bad.push('no ramp end nodes at the outer lane edge');
   // connectivity of the road graph
   const par = N.map((_, i) => i);
   const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
