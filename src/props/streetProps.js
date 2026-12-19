@@ -167,6 +167,7 @@ export function buildStreetProps(ctx) {
   // place() returns an entry; emit() later creates one InstancedMesh per
   // (tile, part) and fills entry.mesh / entry.i (used for signal lenses).
   // ------------------------------------------------------------------
+  let v2dropped = 0;
   const tiles = new Map(); // "tx,tz" -> { [part]: entry[] }
   const WHITE = new THREE.Color(1, 1, 1);
   const COL = {
@@ -176,7 +177,16 @@ export function buildStreetProps(ctx) {
     lamp: new THREE.Color(0xfff1cf), panel: new THREE.Color(0x9fd8ff), glass: new THREE.Color(0xb9dcea),
   };
   const tileKey = (x, z) => Math.floor((x + HALF) / TILE) + ',' + Math.floor((z + HALF) / TILE);
+  // roadsV2: a ground-level prop never stands on asphalt (grade / ramp carriageway below 1 m) of a road other than `ownRoads`
+  // (roadQuery surface test, not a fixed offset; median is allowed: barriers and masts live there). Flag off: never runs.
+  let ownRoads = null;
+  const onPave = (x, z) => {
+    for (const o of ctx.roadQuery.surfacesAt(x, z)) if (o.type === 'carriageway' && o.y < 1.0 && !(ownRoads && ownRoads.has(o.roadId))) return true;
+    return false;
+  };
+  const droppedEntry = () => ({ m: null, c: null, mesh: null, i: -1 });
   function place(part, x, z, m, c = null) {
+    if (V2 && ctx.roadQuery && part !== 'lens' && part !== 'pool' && m.elements[13] < 2 && onPave(x, z)) { v2dropped++; return droppedEntry(); }
     const k = tileKey(x, z);
     let t = tiles.get(k);
     if (!t) tiles.set(k, t = {});
@@ -486,7 +496,7 @@ export function buildStreetProps(ctx) {
       for (let k = 1; k <= n; k++) {
         const b = poseOf(S0 + (S1 - S0) * k / n), len = Math.hypot(b.x - a.x, b.z - a.z), mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
         const fr = frameX(V(b.x - a.x, 0, b.z - a.z)), y = y0 ?? a.y;
-        place('railBeam', mx, mz, mat(fr, V(mx, y, mz), len, 1, 1), COL.rail);
+        if (!onPave(a.x, a.z) && !onPave(b.x, b.z)) place('railBeam', mx, mz, mat(fr, V(mx, y, mz), len, 1, 1), COL.rail);
         place('railPost', a.x, a.z, mat(fr, V(a.x, y, a.z)), COL.rail);
         a = b;
       }
@@ -520,7 +530,7 @@ export function buildStreetProps(ctx) {
         const sp = 32, ph = hash2(cid, 301 + side, SEED) * sp + (side > 0 ? sp / 2 : 0);
         for (let S = 6 + ph; S < c.len - 6; S += sp) {
           if (blocked(S, 1.5)) continue;
-          const r = roadAt(ch, S), P = poseAt(c, S, side * (r.carriageway / 2 + 0.55));
+          const r = roadAt(ch, S), P = poseAt(c, S, side * (r.carriageway / 2 + 0.95));
           if (!ok(P.x, P.z) || hit(P.x, P.z, 0.5) || !trunkFree(P.x, P.z) || inStop(P.x, P.z)) { v2.skipped++; continue; }
           const I = V(-side * P.nx, 0, -side * P.nz), fr = frameX(I), base = V(P.x, SW_Y, P.z);
           place('lpole', P.x, P.z, mat(fr, base), COL.metal);
@@ -534,7 +544,7 @@ export function buildStreetProps(ctx) {
         const sp = 13, ph = hash2(cid, 311 + side, SEED) * sp;
         for (let S = 8 + ph; S < c.len - 8; S += sp) {
           if (blocked(S, 2) || lightsS[side].some(q => Math.abs(q - S) < 3)) continue;
-          const r = roadAt(ch, S), P = poseAt(c, S, side * (r.carriageway / 2 + 1.25));
+          const r = roadAt(ch, S), P = poseAt(c, S, side * (r.carriageway / 2 + 1.6));
           if (!ok(P.x, P.z) || hit(P.x, P.z, 0.7) || inStop(P.x, P.z) || !trunkFree(P.x, P.z) || !crownFree(P.x, P.z, 2)) { v2.skipped++; continue; }
           treeAt(P.x, SW_Y, P.z); v2.trees++;
         }
@@ -560,7 +570,7 @@ export function buildStreetProps(ctx) {
         const mid = poseAt(c, w * 90 + 50, 0);
         // river side: the side whose kerb is nearer to the river centre line
         const dR = distToRiver(mid.x + mid.nx * 18, mid.z + mid.nz * 18), dL = distToRiver(mid.x - mid.nx * 18, mid.z - mid.nz * 18);
-        rail(w * 90 + 10, w * 90 + 80, (dR < dL ? 1 : -1) * (r0.carriageway / 2 + 0.3));
+        rail(w * 90 + 10, w * 90 + 80, (dR < dL ? 1 : -1) * (r0.carriageway / 2 + 0.6));
       }
       if (r0.median > 0) for (let w = 0; w * 120 + 130 < c.len; w++) if (hash2(cid, 331 + w, SEED) < 0.35) rail(w * 120 + 15, w * 120 + 105, 0);
     }
@@ -584,7 +594,7 @@ export function buildStreetProps(ctx) {
         if (RIGHT && r.median > 0) masts.push({ lat: 0, off: 0 });        // second head on the median
         for (const m of masts) {
           const px = ix.x + L.arm.x * d + Rt.x * m.lat * m.off, pz = ix.z + L.arm.z * d + Rt.z * m.lat * m.off;
-          if (!ok(px, pz) || hit(px, pz, 0.5)) continue;
+          if (!ok(px, pz) || hit(px, pz, 0.5) || onPave(px, pz)) continue;
           const side = m.lat === 0 ? 1 : m.lat;             // arm points to the road centre (median pole: over the own lanes)
           const I = V(-side * Rt.x, 0, -side * Rt.z), fr = frameX(I), base = V(px, SW_Y, pz);
           place('sigBody', px, pz, mat(fr, base), COL.sig);
@@ -623,6 +633,7 @@ export function buildStreetProps(ctx) {
             place('lpole', P.x, P.z, mat(fr, base), COL.metal); place('lhead', P.x, P.z, mat(fr, base), COL.lamp);
             poolAt(P.x + I.x * 1.5, P.y, P.z + I.z * 1.5, 20, 1.0);
           }
+          (ctx.colliders ??= []).push({ minX: P.x - 0.2, maxX: P.x + 0.2, minZ: P.z - 0.2, maxZ: P.z + 0.2, y0: P.y, y1: P.y + (r.hasRailAbove ? 3.2 : 7), role: 'pole', noVeh: true });
           v2.deckLights++;
         }
       }
@@ -640,6 +651,7 @@ export function buildStreetProps(ctx) {
         }
       }
       // W-beam on both edges while the ramp deck is still within 0.6 m of the ground (no parapet there yet), not within 12 m of the nose
+      ownRoads = new Set(ch.roads.map(q => q.id));
       for (const side of [-1, 1]) {
         let run = null;
         const lat = side * (first.width / 2 - 0.25);
@@ -655,8 +667,9 @@ export function buildStreetProps(ctx) {
         }
         closeRun(last);
       }
+      ownRoads = null;
     }
-    console.info(`[streetProps v2] boulevard lights ${v2.lights}, trees ${v2.trees}, kerb/median rails ${v2.rails}, junction heads ${v2.heads}, deck lights ${v2.deckLights}, ramp trees ${v2.rampTrees}, skipped ${v2.skipped}`);
+    console.info(`[streetProps v2] boulevard lights ${v2.lights}, trees ${v2.trees}, kerb/median rails ${v2.rails}, junction heads ${v2.heads}, deck lights ${v2.deckLights}, ramp trees ${v2.rampTrees}, skipped ${v2.skipped}, dropped on asphalt ${v2dropped}`);
   }
 
   // ==================================================================

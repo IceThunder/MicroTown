@@ -162,7 +162,7 @@ function viewingSpots(ctx, nearRoad, lowRoad) {
     return { px: pts[bi].x, pz: pts[bi].z, tx: (b.x - a.x) / L, tz: (b.z - a.z) / L };
   };
   const out = [];
-  const D0 = 46.6, D1 = 57.5, ALONG = 16;          // terrace spans d = 46.6 .. 57.5 from the river centre line, 16 m along the bank
+  const D0 = 46.6, D1 = 56.8, ALONG = 16;          // terrace spans d = 46.6 .. 57.5 from the river centre line, 16 m along the bank
   for (let k = 1; k < N_CELLS; k++) {
     if (k % 4 !== 2) continue;                       // avenue lines (the removed single-lane bridges)
     const c = lines[k];
@@ -185,13 +185,18 @@ function viewingSpots(ctx, nearRoad, lowRoad) {
             const dx = p.x - f.px, dz = p.z - f.pz, dl = Math.hypot(dx, dz) || 1;
             // bank normal pointing away from the water, bank tangent
             const nx = dx / dl, nz = dz / dl, tx = -nz, tz = nx;
-            const dc = (D0 + D1) / 2, cx = f.px + nx * dc, cz = f.pz + nz * dc;
-            const hd = (D1 - D0) / 2, ha = ALONG / 2;
-            // every sample of the terrace (+ margin) must be free of road layers, outside the river and the world
-            let ok = Math.abs(cx) < HALF - 30 && Math.abs(cz) < HALF - 30;
-            for (let a = -ha - 2; ok && a <= ha + 2; a += 2) for (let d = -hd - 2; d <= hd + 2; d += 2) {
-              const x = cx + tx * a + nx * d, z = cz + tz * a + nz * d;
-              if (nearRoad(x, z, 1.5) || lowRoad(x, z)) { ok = false; break; }
+            const dc = (D0 + D1) / 2, hd = (D1 - D0) / 2, ha = ALONG / 2;
+            // the terrace may slide along the bank (up to 36 m) to clear bridge approaches and ramps; every sample must be road-free
+            let cx = 0, cz = 0, ok = false;
+            for (const sh of [0, 12, -12, 24, -24, 36, -36]) {
+              cx = f.px + nx * dc + tx * sh; cz = f.pz + nz * dc + tz * sh;
+              if (Math.abs(cx) > HALF - 30 || Math.abs(cz) > HALF - 30) continue;
+              ok = true;
+              for (let a = -ha - 1; ok && a <= ha + 1; a += 1.5) for (let d = -hd - 1; d <= hd + 1; d += 1.5) {
+                const x = cx + tx * a + nx * d, z = cz + tz * a + nz * d;
+                if (nearRoad(x, z, 0.5) || lowRoad(x, z) || (Math.abs(d) <= hd && distToRiver(x, z) < hw - 1.2)) { ok = false; break; }
+              }
+              if (ok) break;
             }
             if (!ok) continue;
             if (out.some(o => Math.hypot(o.x - cx, o.z - cz) < 40)) continue;
