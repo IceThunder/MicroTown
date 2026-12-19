@@ -11,6 +11,7 @@
 //              wall when X lies within the concourse span) out to the plan's end point
 //   exits    : stair trenches in the sidewalk strip of a cross road, entering a z-leg's side wall (like the metro "B" trenches)
 import { HOLLOW_S4_KEEPOUT, metroFrame, METRO_CONC } from '../samples/metroStationInfo.js';
+import { getRoadQuery } from '../../plan/roadQuery.js';
 import { hubOpening } from '../lots.js';
 import { lobbyGeometry, routeCorridor, footprint, carveRects } from './undergroundLinks.js';
 
@@ -43,28 +44,34 @@ export const undergroundStationIds = (plan) => ((plan.transit && plan.transit.un
 function computeLayout(plan, trenchRects) {
   const L = { stations: [], byId: new Map(), exitRects: [], links: [], linkByLot: new Map(), routedEntrances: new Set(), doorRects: [], skipped: [] };
   const tr = plan.transit; if (!tr || !tr.underground) return L;
-  const CELL = plan.CELL, HALF = plan.HALF, RT = plan.ROAD_TYPES;
-  const typeFor = (i) => (i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street');
-  const lines = [];
-  for (let i = 0; i <= plan.N_CELLS; i++) lines.push({ c: -HALF + i * CELL, t: RT[typeFor(i)] });
+  const HALF = plan.HALF;
+  const RQ = getRoadQuery(plan);
+  // axis-aligned road lines from the per-road fields (never from the grid index): xLines = roads running along z (x = c),
+  // zLines = roads running along x (z = c). Oblique / curved chords (roadsV2) are handled through roadQuery (obliqueIn).
+  const xLines = [], zLines = [], seen = new Set();
+  for (const r of plan.roads) {
+    const dx = r.dir ? r.dir.x : r.b.x - r.a.x, dz = r.dir ? r.dir.z : r.b.z - r.a.z, len = Math.hypot(dx, dz) || 1;
+    const alongZ = Math.abs(dx / len) < 1e-6, alongX = Math.abs(dz / len) < 1e-6;
+    if (!alongZ && !alongX) continue;
+    const c = alongZ ? r.a.x : r.a.z, k = (alongZ ? 'x' : 'z') + c + ':' + r.carriageway + ':' + r.width;
+    if (seen.has(k)) continue; seen.add(k);
+    (alongZ ? xLines : zLines).push({ c, t: { carriageway: r.carriageway, width: r.width } });
+  }
+  xLines.sort((p, q) => p.c - q.c); zLines.sort((p, q) => p.c - q.c);
+  const isAligned = (r) => { const d = r.dir; return !d || Math.abs(d.x) < 1e-6 || Math.abs(d.z) < 1e-6; };
+  const obliqueIn = (x0, x1, z0, z1) => RQ.roadsInRect(x0, x1, z0, z1).some((id) => !isAligned(plan.roads[id]));
   // ---- ground level (same rule as the player's groundY, no terrain / bridges): road 0.06, sidewalk 0.18, else 0
-  const lvl = (x, z) => {
-    let best = Infinity;
-    for (const v of [x, z]) {
-      const i = Math.round((v + HALF) / CELL); if (i < 0 || i > plan.N_CELLS) continue;
-      const d = Math.abs(v - lines[i].c), s = lines[i].t, h = d <= s.carriageway / 2 ? UG.RD : d <= s.width / 2 ? UG.SW : Infinity;
-      if (h < best) best = h;
-    }
-    return best === Infinity ? 0 : best;
-  };
-  const breaks = (a, b) => {
+  const lvl = (x, z) => RQ.gradeY(x, z);
+  const breaks = (a, b, lines, oblique) => {
     const out = [a, b];
     for (const l of lines) for (const o of [l.t.carriageway / 2, l.t.width / 2]) for (const s of [-1, 1]) { const q = l.c + s * o; if (q > a + 0.01 && q < b - 0.01) out.push(q); }
+    if (oblique) for (let q = a + 2.5; q < b - 0.01; q += 2.5) out.push(q);   // oblique roads: sample the level on a 2.5 m grid
     return [...new Set(out.map((v) => +v.toFixed(3)))].sort((p, q) => p - q);
   };
   /** split a rect into pieces of constant roof level */
   L.roofPieces = (r) => {
-    const xs = breaks(r.x0, r.x1), zs = breaks(r.z0, r.z1), out = [];
+    const ob = obliqueIn(r.x0, r.x1, r.z0, r.z1);
+    const xs = breaks(r.x0, r.x1, xLines, ob), zs = breaks(r.z0, r.z1, zLines, ob), out = [];
     for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < zs.length - 1; j++) out.push({ x0: xs[i], x1: xs[i + 1], z0: zs[j], z1: zs[j + 1], top: lvl((xs[i] + xs[i + 1]) / 2, (zs[j] + zs[j + 1]) / 2) });
     return out;
   };
@@ -134,7 +141,7 @@ function computeLayout(plan, trenchRects) {
     // ---- exits: stair trenches in cross-road sidewalk strips, entering a z-leg side wall
     const cand = (r, zEnd) => {
       const out = [];
-      for (const l of lines) {
+      for (const l of zLines) {
         for (const s of [-1, 1]) {
           const sa = l.c + s * l.t.carriageway / 2, sb = l.c + s * l.t.width / 2, z0 = Math.min(sa, sb), z1 = Math.max(sa, sb);
           if (z0 < r.z0 + 0.6 || z1 > r.z1 - 0.6) continue;
@@ -151,7 +158,8 @@ function computeLayout(plan, trenchRects) {
     const keepOK = (c, strict) => {
       const f = c.foot;
       if (Math.abs(f.x0) > HALF || Math.abs(f.x1) > HALF) return false;
-      for (const l of lines) { const hwx = l.t.width / 2 + 1; if (f.x1 > l.c - hwx && f.x0 < l.c + hwx) return false; }   // never in a crossing road's intersection / sidewalk
+      if (obliqueIn(f.x0 - 1, f.x1 + 1, f.z0 - 1, f.z1 + 1)) return false;   // oblique / curved road (roadsV2): keep the stair trench clear of it
+      for (const l of xLines) { const hwx = l.t.width / 2 + 1; if (f.x1 > l.c - hwx && f.x0 < l.c + hwx) return false; }   // never in a crossing road's intersection / sidewalk
       for (const k of trenchRects) if (hit(f, k, 1.2)) return false;
       for (const k of HOLLOW_S4_KEEPOUT) if (hit(f, k, 1.2)) return false;
       for (const k of taken) if (hit(f, k, 1.5)) return false;
@@ -177,7 +185,7 @@ function computeLayout(plan, trenchRects) {
         const dir = zEnd >= r.z1 - 1e-6 ? 1 : -1;
         let pick = cand(r, zEnd).sort((a, b) => a.d - b.d).find((c) => keepOK(c, true)), relaxed = false;
         if (!pick) {              // no clean spot inside the street: lengthen it (<= 75 m) to the next cross road and try its near sidewalk strip
-          const old = r[dir > 0 ? 'z1' : 'z0'], next = lines.filter((l) => (dir > 0 ? l.c - l.t.carriageway / 2 > old : l.c + l.t.carriageway / 2 < old)).sort((a, b) => dir * (a.c - b.c))[0];
+          const old = r[dir > 0 ? 'z1' : 'z0'], next = zLines.filter((l) => (dir > 0 ? l.c - l.t.carriageway / 2 > old : l.c + l.t.carriageway / 2 < old)).sort((a, b) => dir * (a.c - b.c))[0];
           if (next) {
             r[dir > 0 ? 'z1' : 'z0'] = dir > 0 ? next.c - next.t.carriageway / 2 + 0.7 : next.c + next.t.carriageway / 2 - 0.7;
             if (Math.abs(r[dir > 0 ? 'z1' : 'z0'] - old) <= 75) {
