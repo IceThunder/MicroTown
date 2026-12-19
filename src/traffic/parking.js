@@ -21,16 +21,33 @@ const RES = new Set(['resLow', 'resHigh']);
 const WORK_ZONES = new Set(['cbd', 'commercial', 'industrial', 'civic']);
 
 /**
- * Lane slots of one direction of a road (axis-aligned today; offsets are lateral distances from the centre line).
- * Streets: 1 car lane + a narrow kerb strip (slot 1, two-wheelers only). Avenues / arterials: 2 car lanes (slot 1 = kerb lane,
- * shared by everybody; heavy vehicles and two-wheelers keep to it and can be passed in lane 0).
+ * Lane slots of one direction of a road, read from the road's own fields (RFC 0001 B.6 / B.7; never from ROAD_TYPES or the grid).
+ * Offsets are lateral distances from the centre line, positive towards the driving side; lane 0 = innermost, last car lane = kerb lane.
+ *  - two-way road: lanesF / lanesB car lanes per direction either side of the median (`median` m, part of the carriageway):
+ *    lane width = (carriageway - median) / (lanesF + lanesB), off(k) = median / 2 + (k + 0.5) * laneW (same as roadQuery.laneCenter).
+ *  - one-way road (`oneway`: a->b only, lanesF lanes): the lanes share the whole carriageway, off(k) = -carriageway / 2 + (k + 0.5) * laneW.
+ * Legacy rule kept for grid roads: an avenue (1 lane per direction in the plan) is driven as 2 + 2 (#75). Streets are 1 + 1
+ * (+ an experimental two-wheeler strip as slot 1 with ?strip=1), arterials use their lanesF.
+ * d = +1 for travel a->b, -1 for b->a (lane counts may differ per direction).
  */
 const _q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
 const EXP_AV1 = _q.get('av1') === '1', EXP_STRIP = _q.get('strip') === '1';   // experiments
-export function laneModel(road) {
-  const half = road.carriageway / 2, nCar = road.type === 'street' || (EXP_AV1 && road.type === 'avenue') ? 1 : Math.max(2, road.lanes >> 1);
-  const laneW = half / nCar, strip = road.type === 'street' && EXP_STRIP;
-  return { nCar, nSlots: nCar + (strip ? 1 : 0), laneW, hasStrip: strip, off: (k) => (k < nCar ? (k + 0.5) * laneW : half - 0.4) };
+/** car lanes in travel direction d (+1 a->b / -1 b->a); 0 when the road is one-way against d */
+export function carLanes(road, d = 1) {
+  const h = (road.lanes ?? 2) / 2, f = road.lanesF ?? h, b = road.lanesB ?? h;
+  if (road.oneway) return d > 0 ? Math.max(1, f) : 0;
+  const floor = road.type === 'avenue' && !EXP_AV1 ? 2 : 1;      // legacy 2-lane avenues (#75)
+  return Math.max(floor, d > 0 ? f : b);
+}
+export function laneModel(road, d = 1) {
+  const half = road.carriageway / 2, nCar = carLanes(road, d), median = road.median || 0;
+  if (road.oneway) {
+    const laneW = road.carriageway / nCar;
+    return { nCar, nSlots: nCar, laneW, hasStrip: false, off: (k) => -half + (k + 0.5) * laneW };
+  }
+  const laneW = (road.carriageway - median) / (carLanes(road, 1) + carLanes(road, -1));
+  const strip = road.type === 'street' && EXP_STRIP;
+  return { nCar, nSlots: nCar + (strip ? 1 : 0), laneW, hasStrip: strip, off: (k) => (k < nCar ? median / 2 + (k + 0.5) * laneW : half - 0.4) };
 }
 export function buildParking(plan, { side = -1 } = {}) {
   const roads = plan.roads, ints = plan.intersections;
@@ -41,7 +58,7 @@ export function buildParking(plan, { side = -1 } = {}) {
   for (const r of roads) {
     const dx = r.b.x - r.a.x, dz = r.b.z - r.a.z, L = Math.hypot(dx, dz);
     rax[r.id] = r.a.x; raz[r.id] = r.a.z; rfx[r.id] = dx / L; rfz[r.id] = dz / L; rlen[r.id] = L;
-    usable[r.id] = !r.isBridge && L >= 2 * D_MIN + 8 && !ints[r.from].inWater && !ints[r.to].inWater ? 1 : 0;
+    usable[r.id] = !r.isBridge && !r.oneway && (r.structure ?? 'grade') === 'grade' && L >= 2 * D_MIN + 8 && !ints[r.from].inWater && !ints[r.to].inWater ? 1 : 0;
   }
   function nearestRoad(x, z) {
     let best = 1e18, br = -1, bt = 0;
@@ -67,7 +84,7 @@ export function buildParking(plan, { side = -1 } = {}) {
     if (tLo !== undefined) { const lo = Math.max(tLo, D_MIN), hi = Math.min(tHi, L - D_MIN); if (lo <= hi) t = Math.min(hi, Math.max(lo, 0.5 * (lo + hi))); }
     t = Math.min(L - D_MIN, Math.max(D_MIN, t));
     const s = d > 0 ? t : L - t;
-    const lm = laneModel(road), k = lm.nCar - 1, off = lm.off(k);
+    const lm = laneModel(road, d), k = lm.nCar - 1, off = lm.off(k);
     const tx = d > 0 ? fx : -fx, tz = d > 0 ? fz : -fz;
     const bx = d > 0 ? rax[r] : rax[r] + fx * L, bz = d > 0 ? raz[r] : raz[r] + fz * L;
     const lx = bx + tx * s + side * tz * off, lz = bz + tz * s - side * tx * off;
@@ -192,7 +209,7 @@ export function buildParking(plan, { side = -1 } = {}) {
     let inRoad = null;
     for (const rid of n.roads) {
       const r = roads[rid];
-      if (onX ? r.axis === 'x' : r.axis === 'z') inRoad = r;
+      if (onX ? Math.abs(r.dir.x) > 0.7 : Math.abs(r.dir.z) > 0.7) inRoad = r;   // the leg that runs away from the edge, not along it
     }
     if (!inRoad || inRoad.type === 'street' || inRoad.isBridge) continue;
     gateways.push({

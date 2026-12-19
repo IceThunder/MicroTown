@@ -1,27 +1,43 @@
 // =====================================================================
 //  Shortest-path routing on the intersection graph (Node-safe, no three.js).
+//  Directed graph (RFC 0001 B.7): a two-way road contributes an edge each way, a `oneway` road (a -> b only) one edge.
+//  Adjacency is CSR (outStart/outRid for leaving a node, inStart/inRid for arriving), built in the order of
+//  plan.intersections[n].roads so a plan without one-way roads routes exactly as before.
 //  table(node) = Float32Array(NI): free-flow travel time (s) from every intersection to `node`, cached per target
-//  (Dijkstra with a binary heap, ~0.2 ms for the 1,089-node graph).  next(node, fromRoad, tab, rng) picks the road
-//  to take at `node` towards the target: argmin over roads (not the one we came from, unless it is a dead end) of
-//  time(road) + tab[far end], with a little jitter so a flow spreads over near-equal routes.
+//  (backward Dijkstra with a binary heap, ~0.2 ms for the 1,089-node graph).  next(node, fromRoad, tab, rng) picks the road
+//  to take at `node` towards the target: argmin over roads that may be entered at `node` (not the one we came from, unless it is
+//  a dead end and two-way) of time(road) + tab[far end], with a little jitter so a flow spreads over near-equal routes.
 // =====================================================================
 export function createRouter(plan) {
   const NI = plan.intersections.length, NR = plan.roads.length;
-  const spd = (t) => plan.ROAD_TYPES[t].speed;
-  const rFrom = new Int32Array(NR), rTo = new Int32Array(NR), rTime = new Float32Array(NR);
+  const rFrom = new Int32Array(NR), rTo = new Int32Array(NR), rTime = new Float32Array(NR), rOne = new Uint8Array(NR);
   for (const r of plan.roads) {
-    rFrom[r.id] = r.from; rTo[r.id] = r.to;
+    rFrom[r.id] = r.from; rTo[r.id] = r.to; rOne[r.id] = r.oneway ? 1 : 0;
     // seconds-like cost, but speed enters as sqrt(): arterials are preferred without every flow piling onto them
     // (free-flow time would make an arterial 2.5x cheaper than a street and saturate the few corridors)
-    rTime[r.id] = r.length / (Math.sqrt(spd(r.type)) * 3.46) + (r.type === 'street' ? 3 : r.type === 'avenue' ? 2 : 1);
+    const spd = r.speed ?? plan.ROAD_TYPES[r.type].speed;
+    rTime[r.id] = r.length / (Math.sqrt(spd) * 3.46) + (r.type === 'street' ? 3 : r.type === 'avenue' ? 2 : 1);
   }
-  const adj = plan.intersections.map(n => n.roads);
+  // may a vehicle ENTER road rid at node n (n is an end of rid)?  one-way roads only at their `from` end
+  const canEnter = (rid, n) => !rOne[rid] || rFrom[rid] === n;
+  const outStart = new Int32Array(NI + 1), inStart = new Int32Array(NI + 1);
+  for (let n = 0; n < NI; n++) {
+    let o = 0, i = 0;
+    for (const rid of plan.intersections[n].roads) { if (canEnter(rid, n)) o++; if (!rOne[rid] || rTo[rid] === n) i++; }
+    outStart[n + 1] = outStart[n] + o; inStart[n + 1] = inStart[n] + i;
+  }
+  const outRid = new Int32Array(outStart[NI]), inRid = new Int32Array(inStart[NI]);
+  for (let n = 0; n < NI; n++) {
+    let o = outStart[n], i = inStart[n];
+    for (const rid of plan.intersections[n].roads) { if (canEnter(rid, n)) outRid[o++] = rid; if (!rOne[rid] || rTo[rid] === n) inRid[i++] = rid; }
+  }
   const cache = new Map();
+  const heapN = NR * 2 + NI + 8;
 
   function dijkstra(target) {
     const dist = new Float32Array(NI).fill(1e9);
     // binary heap of (dist, node)
-    const hd = new Float32Array(NI * 4), hn = new Int32Array(NI * 4);
+    const hd = new Float32Array(heapN), hn = new Int32Array(heapN);
     let hs = 0;
     const push = (d, n) => {
       let i = hs++;
@@ -50,7 +66,8 @@ export function createRouter(plan) {
     while (hs > 0) {
       const n = pop();
       if (popD > dist[n]) continue;
-      for (const rid of adj[n]) {
+      for (let p = inStart[n], e = inStart[n + 1]; p < e; p++) {      // roads that can be driven INTO n: relax their far end
+        const rid = inRid[p];
         const m = rFrom[rid] === n ? rTo[rid] : rFrom[rid];
         const nd = popD + rTime[rid];
         if (nd < dist[m]) { dist[m] = nd; push(nd, m); }
@@ -63,10 +80,11 @@ export function createRouter(plan) {
     if (!t) { t = dijkstra(target); cache.set(target, t); }
     return t;
   }
-  /** road to take at `node` towards the table's target, -1 when nothing is better than turning round */
+  /** road to take at `node` towards the table's target, -1 when nothing is better than turning round (never on a one-way road) */
   function next(node, fromRoad, tab, rng, allow, pen, jit = 0.25) {
     let best = -1, bc = 1e18, fallback = -1;
-    for (const rid of adj[node]) {
+    for (let p = outStart[node], e = outStart[node + 1]; p < e; p++) {
+      const rid = outRid[p];
       if (allow && !allow(rid)) continue;
       const m = rFrom[rid] === node ? rTo[rid] : rFrom[rid];
       if (rid === fromRoad) { fallback = rid; continue; }
@@ -76,5 +94,5 @@ export function createRouter(plan) {
     }
     return best >= 0 ? best : fallback;
   }
-  return { table, next, rTime, NI, cacheSize: () => cache.size };
+  return { table, next, rTime, NI, canEnter, outStart, outRid, cacheSize: () => cache.size };
 }
