@@ -6,6 +6,7 @@
 // =====================================================================
 import './ui.css';
 import { t } from '../core/i18n.js';
+import { roadLayers, isOblique, styleKey } from './roadLayers.js';
 
 /** Shared zone palette (also used by the HUD legend). */
 export const ZONE_COLORS = {
@@ -22,7 +23,7 @@ export const ZONE_COLORS = {
 };
 
 const GROUND = '#dcd6c4';
-const ROAD_COLORS = { arterial: '#474e5a', avenue: '#636b79', street: '#8b93a0' };
+const ROAD_COLORS = { arterial: '#474e5a', avenue: '#636b79', street: '#8b93a0', boulevard: '#4b5a60', ramp: '#7d8796' };   // boulevard / ramp: roadsV2 kinds
 const RAIL = '#2c3038';
 const SIZE = 220;
 // Landmark types drawn as dots on the minimap
@@ -48,10 +49,10 @@ function renderBase(plan, px) {
   }
 
   // roads by class / width (bridges drawn later, on top of the water)
-  g.lineCap = 'butt';
-  for (const r of plan.roads) {
-    if (r.isBridge) continue;
-    g.strokeStyle = ROAD_COLORS[r.type];
+  const layers = roadLayers(plan);   // grade roads here, raised surfaces (bridge / viaduct / ramp) after the water
+  for (const r of layers.grade) {
+    g.lineCap = isOblique(r) ? 'round' : 'butt';
+    g.strokeStyle = ROAD_COLORS[styleKey(r, ROAD_COLORS)];
     g.lineWidth = Math.max(1.2, r.width * s);
     line(r.a, r.b);
   }
@@ -69,10 +70,9 @@ function renderBase(plan, px) {
   g.fill();
 
   // bridges
-  g.lineCap = 'butt';
-  for (const r of plan.roads) {
-    if (!r.isBridge) continue;
-    g.strokeStyle = '#c7ccd5';
+  for (const r of layers.raised) {
+    g.lineCap = isOblique(r) ? 'round' : 'butt';
+    g.strokeStyle = r.isBridge || r.structure === 'bridge' ? '#c7ccd5' : ROAD_COLORS[styleKey(r, ROAD_COLORS)];
     g.lineWidth = Math.max(1.5, r.width * s);
     line(r.a, r.b);
   }

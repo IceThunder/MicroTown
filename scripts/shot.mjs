@@ -1,7 +1,7 @@
 // Headless screenshot + error check.
 // Usage: node scripts/shot.mjs [outDir] [preset...]
 //   presets: overview, cbd, river, lake, street, night, station, industrial, or "x,y,z,tx,tz[@hour]"
-// Env SMALL=1 renders 800x450 (faster). Env NOUI=1 hides the HTML UI overlay.
+// Env SMALL=1 renders 800x450 (faster). Env NOUI=1 hides the HTML UI overlay. Env QUERY='roads=v2' adds URL parameters.
 // Prints console errors and the module build report. Exit code 1 on page errors.
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
@@ -23,6 +23,8 @@ const PRESETS = {
   nightShop:  '-6,22,226,110,300@20.5',
   far:        '3200,2600,3600,0,0',
 };
+// Env QUERY adds URL parameters, e.g. QUERY='roads=v2&drive=left'
+const EXTRA = process.env.QUERY ? '&' + process.env.QUERY.replace(/^[?&]/, '') : '';
 const outDir = process.argv[2] || 'shots';
 const wanted = process.argv.slice(3).length ? process.argv.slice(3) : ['overview', 'cbd', 'river'];
 fs.mkdirSync(outDir, { recursive: true });
@@ -43,7 +45,7 @@ try {
     const errors = [];
     page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`[${m.type()}] ${m.text()}`); });
     page.on('pageerror', e => { errors.push('[pageerror] ' + e.message); failed = true; });
-    const url = `http://127.0.0.1:${port}/?shot&cam=${cam}&t=${hour ?? 10}`;
+    const url = `http://127.0.0.1:${port}/?shot&cam=${cam}&t=${hour ?? 10}${EXTRA}`;
     const t0 = Date.now();
     await page.goto(url, { timeout: 600000, waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__ready === true, null, { timeout: 600000 });

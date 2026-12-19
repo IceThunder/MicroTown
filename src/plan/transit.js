@@ -17,6 +17,7 @@ import { N, pick as pickName } from '../core/i18n.js';
 import { distToRiver, RIVER } from './cityPlan.js';
 import { reserveRect, findFreeRect } from './facilities.js';
 import { buildPath, registerLrtLines } from '../roads/transit/path.js';
+import { getRoadQuery } from './roadQuery.js';
 
 // ja base name -> [zh, en] (station = base + 站 / Station)
 const SITE_NAMES = {
@@ -219,26 +220,15 @@ function distToPath(path, closed, x, z) {
   return best;
 }
 
-/** same contract as roads/transit/path.js roadInfo (clear / half) but bucketed: 40x faster on 2000 road segments */
+/**
+ * same contract as roads/transit/path.js roadInfo (clear / half), answered by roadQuery (segment-true, handles oblique / curved
+ * chords: RFC 0001 P0b5). The old rectangle bucket assumed axis 'x' | 'z' and broke on axis:null roads.
+ */
 function fastRoadInfo(plan) {
-  const B = 120, grid = new Map();
-  for (const r of plan.roads) {
-    const h = r.carriageway / 2;
-    const q = r.axis === 'x' ? { ax: 0, x0: r.a.x, x1: r.b.x, z0: r.a.z - h, z1: r.a.z + h, h } : { ax: 1, x0: r.a.x - h, x1: r.a.x + h, z0: r.a.z, z1: r.b.z, h };
-    for (let i = Math.floor((q.x0 - 8) / B); i <= Math.floor((q.x1 + 8) / B); i++)
-      for (let j = Math.floor((q.z0 - 8) / B); j <= Math.floor((q.z1 + 8) / B); j++) {
-        const k = i * 100003 + j; let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(q);
-      }
-  }
-  const near = (x, z) => grid.get(Math.floor(x / B) * 100003 + Math.floor(z / B)) || [];
-  const dist = (r, x, z) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+  const q = getRoadQuery(plan);
   return {
-    clear: (x, z, m) => !near(x, z).some(r => dist(r, x, z) < m),
-    half: (x, z, tx, tz) => {
-      let b = 0;
-      for (const r of near(x, z)) if (dist(r, x, z) < 1 && (r.ax ? Math.abs(tz) : Math.abs(tx)) > 0.7) b = Math.max(b, r.h);
-      return b;
-    },
+    clear: (x, z, m) => q.clearOfCarriageway(x, z, m),
+    half: (x, z, tx, tz) => q.halfAlong(x, z, tx, tz),
   };
 }
 
@@ -293,8 +283,15 @@ export function buildTransit(plan, sites) {
   const stations = [];
   const modeOf = new Map(TRANSIT_DEF.lines.map(l => [l.id, l.mode]));
   const idOf = new Map();
-  const R = plan.ROAD_TYPES;
-  const roadAtLine = (v) => { const i = Math.round((v + plan.HALF) / plan.CELL); const t = i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street'; return R[t]; };
+  const RQ = getRoadQuery(plan);
+  // road running ALONG `run` ('x' = east-west) through (x,z): the per-road fields of the nearest matching segment (never the grid index);
+  // if the segment was dropped (roadsV2 river side) fall back to the legacy class of the nearest grid line.
+  const roadAlong = (x, z, run) => {
+    const hit = RQ.nearestRoad(x, z, { maxDist: 20, filter: (r) => Math.abs(run === 'x' ? r.dir.x : r.dir.z) > 0.7 });
+    if (hit) { const r = plan.roads[hit.roadId]; return { width: r.width, carriageway: r.carriageway, sidewalk: r.sidewalk }; }
+    const v = run === 'x' ? z : x, i = Math.round((v + plan.HALF) / plan.CELL);
+    return plan.ROAD_TYPES[i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street'];
+  };
   const ENT_MIN = 12.4, ENT_MAX = 17.6, ENT_GOAL = 15;
   const lobbyReport = [];
 
@@ -304,10 +301,6 @@ export function buildTransit(plan, sites) {
   // An entrance is CLEAR when that footprint touches no LRT pier (origin >= 4 m + column radius from a pier column),
   // no building lot (collider) and no carriageway. Otherwise the entrance moves into a building LOBBY (see below).
   const piers = lrtPiers(plan, sites);
-  const roadRects = plan.roads.map(r => {
-    const h = r.carriageway / 2;
-    return r.axis === 'x' ? { x0: r.a.x, x1: r.b.x, z0: r.a.z - h, z1: r.a.z + h } : { x0: r.a.x - h, x1: r.a.x + h, z0: r.a.z, z1: r.b.z };
-  });
   const FACE = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
   const FP = [[-1.4, -2.6], [5.8, -2.6], [-1.4, 3.5], [5.8, 3.5]];
   const footprint = (x, z, facing) => {
@@ -326,8 +319,8 @@ export function buildTransit(plan, sites) {
     const R = REL[facing];
     const fits = (px, pz) => {
       const x0 = px + R.x0 - MARGIN, x1 = px + R.x1 + MARGIN, z0 = pz + R.z0 - MARGIN, z1 = pz + R.z1 + MARGIN;
-      for (let i = 0; i < near.length; i++) { const r = near[i]; if (r.x0 < x1 && r.x1 > x0 && r.z0 < z1 && r.z1 > z0) return false; }
-      return true;
+      for (let i = 0; i < near.rects.length; i++) { const r = near.rects[i]; if (r.x0 < x1 && r.x1 > x0 && r.z0 < z1 && r.z1 > z0) return false; }
+      return !near.oblique || RQ.clearRect(x0, x1, z0, z1, 0);
     };
     if (fits(x, z)) return [x, z];
     for (let i = 0; i < NUDGE.length; i++) { const n = NUDGE[i]; if (fits(x + n[1], z + n[2])) return [x + n[1], z + n[2]]; }
@@ -353,8 +346,8 @@ export function buildTransit(plan, sites) {
   // tangent offset from `ref` having sign `tsign` (|offset| >= minSep), 12.4..17.6 m from the station point S.
   // Returns the first candidate (best score first) whose DRAWN footprint is clear; else {fail:'pier'|'collider'|..., fallback}.
   const entrance = (anchor, S, run, side, tsign, ref, minSep, taken, ownLot) => {
-    const road = run === 'x' ? roadAtLine(anchor.z) : roadAtLine(anchor.x);
-    const perp = run === 'x' ? roadAtLine(anchor.x) : roadAtLine(anchor.z);
+    const road = roadAlong(anchor.x, anchor.z, run);
+    const perp = roadAlong(anchor.x, anchor.z, run === 'x' ? 'z' : 'x');
     const h = road.width / 2, perpCar = perp.width / 2 - perp.sidewalk + 0.6;
     const at = run === 'x' ? anchor.x : anchor.z, cr = run === 'x' ? anchor.z : anchor.x;
     const facing = run === 'x' ? (side > 0 ? 'north' : 'south') : (side > 0 ? 'west' : 'east'); // faces the road
@@ -371,7 +364,6 @@ export function buildTransit(plan, sites) {
       }
     }
     cands.sort((p, q) => p.sc - q.sc);
-    if (!cands.length) throw new Error('transit: no entrance spot near ' + S.x + ',' + S.z);
     for (const c of cands) c.facing = facing;
     // second chance: any spot within 14 m of the station point, any facing (sidewalk-strip spots above are tried first)
     const wide = [];
@@ -381,7 +373,15 @@ export function buildTransit(plan, sites) {
     }
     wide.sort((p, q) => p.sc - q.sc);
     cands.push(...wide);
-    const near = roadRects.filter(r => r.x0 < S.x + 90 && r.x1 > S.x - 90 && r.z0 < S.z + 90 && r.z1 > S.z - 90);
+    // sidewalk strip beyond ENT_MAX of S (roadsV2: B4 is 44 m wide) -> only the wide candidates remain; they are still clash-checked
+    if (!cands.length) throw new Error('transit: no entrance spot near ' + S.x + ',' + S.z);
+    // carriageways near S: axis-aligned ones as plain rects (fast reject), oblique / curved chords (roadsV2) through roadQuery
+    const near = { rects: [], oblique: false };
+    for (const id of RQ.roadsInRect(S.x - 90, S.x + 90, S.z - 90, S.z + 90)) {
+      const g = RQ.segs[id], h = g.cw;
+      if (g.aligned) near.rects.push(g.tx === 0 ? { x0: g.ax - h, x1: g.ax + h, z0: Math.min(g.az, g.bz), z1: Math.max(g.az, g.bz) } : { x0: Math.min(g.ax, g.bx), x1: Math.max(g.ax, g.bx), z0: g.az - h, z1: g.az + h });
+      else near.oblique = true;
+    }
     let fallback = null, why = null, tries = 0, last = null;
     for (const c of cands) {
       const k = Math.round(c.x * 2) + ',' + Math.round(c.z * 2) + c.facing;
