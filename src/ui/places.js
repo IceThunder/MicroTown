@@ -22,21 +22,9 @@ export function doorKind(d) {
   }
 }
 
-const OPP = { north: 'south', south: 'north', east: 'west', west: 'east' };
-let towerRects = null;
-/** door facing, corrected for compound towers whose recorded facing points into the building */
-export function doorFacing(plan, d) {
-  if (!towerRects) {
-    towerRects = new Map();
-    for (const c of plan.compounds || []) for (const tw of c.towers || []) {
-      const a = towerRects.get(tw.lotId) || towerRects.set(tw.lotId, []).get(tw.lotId);
-      a.push([tw.x - tw.w / 2 - 0.3, tw.x + tw.w / 2 + 0.3, tw.z - tw.d / 2 - 0.3, tw.z + tw.d / 2 + 0.3]);
-    }
-  }
-  const f = d.facing, rects = towerRects.get(d.lotId);
-  if (!rects) return f;
-  const v = FACE[f] || FACE.south, px = d.x + v[0] * 1.5, pz = d.z + v[1] * 1.5;
-  return rects.some((r) => px > r[0] && px < r[1] && pz > r[2] && pz < r[3]) ? OPP[f] : f;
+/** door facing (pass-through for external callers like doorIcons.js; plan.doors facing already points outward) */
+export function doorFacing(_plan, d) {
+  return d.facing;
 }
 
 /** entrance of a block-scale landmark without a door record (hub, coach stations, city hall...) */
@@ -196,7 +184,7 @@ export function getPlaces(ctx) {
     if (!d) for (const door of plan.doors) if (door.kind === 'room' && door.floor === 0 && c.lotIds.includes(door.lotId)) { d = door; break; }
     const tw = c.towers && c.towers[0];
     add({ cat: 'residence', sub: S('高层住宅小区', 'High-rise compounds', '高層住宅団地'), names: c.names, x: tw ? tw.x : (d ? d.x : 0), z: tw ? tw.z : (d ? d.z : 0),
-      spot: c.gate ? spotAt(c.gate.x, c.gate.z, c.gate.facing, 3.5) : d ? spotAt(d.x, d.z, doorFacing(plan, d), 3.5) : { x: tw.x, z: tw.z + 30, lx: 0, lz: -1 }, icon: 'residence' });
+      spot: c.gate ? spotAt(c.gate.x, c.gate.z, c.gate.facing, 3.5) : d ? spotAt(d.x, d.z, d.facing, 3.5) : { x: tw.x, z: tw.z + 30, lx: 0, lz: -1 }, icon: 'residence' });
   }
   const pickFar = (type, n, label) => {
     const list = plan.doors.filter((d) => d.kind === 'room' && d.floor === 0 && d.type === type);
@@ -206,7 +194,7 @@ export function getPlaces(ctx) {
       if (out.length >= n) break;
     }
     out.forEach((d, i) => add({ cat: 'residence', sub: label, names: N(`${type === 'villa' ? '别墅' : '独栋住宅'} ${i + 1}`, `${type === 'villa' ? 'Villa' : 'House'} ${i + 1}`, `${type === 'villa' ? '別荘' : '一戸建て'} ${i + 1}`),
-      x: d.x, z: d.z, spot: spotAt(d.x, d.z, doorFacing(plan, d), 3.5), icon: 'residence' }));
+      x: d.x, z: d.z, spot: spotAt(d.x, d.z, d.facing, 3.5), icon: 'residence' }));
   };
   pickFar('villa', 3, S('别墅 / 独栋住宅', 'Villas & houses', '別荘・一戸建て'));
   pickFar('house', 3, S('别墅 / 独栋住宅', 'Villas & houses', '別荘・一戸建て'));
