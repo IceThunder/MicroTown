@@ -260,15 +260,15 @@ export function buildParks(ctx) {
   if (rg) {
     const gcI = [C(0x7aa84b), C(0x73a04a), C(0x82ad52)];
     for (const r of rg.greenRects) rectQuad(grass, r.x0, r.z0, r.x1, r.z1, GY, gcI[(Math.floor(r.x0 / 40) + Math.floor(r.z0 / 40) + 99) % 3], 1 / 14);
-    const rngG = mulberry32(5151), SP = 9;
+    const rngG = mulberry32(5151), SP = 11;
     const seen = new Set();
     for (const [x0, z0, x1, z1] of rg.greenBoxes) {
       for (let gx = Math.floor(x0 / SP) * SP; gx < x1; gx += SP) for (let gz = Math.floor(z0 / SP) * SP; gz < z1; gz += SP) {
         const key = gx * 100003 + gz; if (seen.has(key)) continue; seen.add(key);
         const x = gx + (rngG() - 0.5) * SP * 0.8, z = gz + (rngG() - 0.5) * SP * 0.8, r = rngG(), r2 = rngG();
-        if (r > 0.55 + 0.25 * noise(x, z)) continue;
+        if (r > 0.42 + 0.28 * noise(x, z)) continue;
         if (!rg.isGreen(x, z) || distToRiver(x, z) < 62) continue;
-        treeAt(r2 < 0.2 ? 'sakura' : r2 < 0.75 ? 'dec' : 'pine', x, z, 0.9);
+        treeAt(r2 < 0.2 ? 'sakura' : r2 < 0.75 ? 'dec' : 'pine', x, z, 0.85);
       }
     }
     // viewing platforms

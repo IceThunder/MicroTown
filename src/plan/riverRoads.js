@@ -1071,24 +1071,60 @@ export function clipBlocksAndLots(ctx, v2) {
     lot.w = +(lot.maxX - lot.minX).toFixed(2); lot.d = +(lot.maxZ - lot.minZ).toFixed(2); lot.x = +((lot.minX + lot.maxX) / 2).toFixed(2); lot.z = +((lot.minZ + lot.maxZ) / 2).toFixed(2);
     lot.clipped = true;
   };
+  const BUILDABLE_RELOC = new Set(['cbd', 'commercial', 'resHigh', 'resLow', 'industrial']);
+  const relocateBlockLandmark = (lot, lm) => {
+    const bOld = blocks[lot.blockId];
+    let best = null;
+    for (const b of blocks) {
+      if (b.id === bOld.id || b.landmark !== null || !BUILDABLE_RELOC.has(b.zone) || b.clipFrac !== undefined) continue;
+      if (b.w < lot.w - 0.5 || b.d < lot.d - 0.5) continue;
+      const dist = hyp(b.cx - bOld.cx, b.cz - bOld.cz);
+      if (dist > 300) continue;
+      if (b.lots.some(id => lotRemoved.has(id) || lots[id].landmarkId !== null || lots[id].use === 'compound')) continue;
+      const br = rectOf(b);
+      if (rampHit(br).length || hitsCorr(br, nearChords(br, CORR))) continue;
+      const score = dist + (Math.abs(b.w - lot.w) + Math.abs(b.d - lot.d)) * 10;
+      if (!best || score < best.score || (score === best.score && b.id < best.b.id)) best = { b, score };
+    }
+    if (!best) return false;
+    const bNew = best.b;
+    for (const lid of bNew.lots) lotRemoved.set(lid, 'relocate');
+    bOld.landmark = null;
+    bOld.zone = 'riverside';
+    rec.blocksToRiverside++;
+    bNew.zone = 'civic';
+    bNew.landmark = lm.id;
+    lot.blockId = bNew.id;
+    lot.minX = bNew.minX; lot.maxX = bNew.maxX; lot.minZ = bNew.minZ; lot.maxZ = bNew.maxZ;
+    lot.w = bNew.w; lot.d = bNew.d; lot.x = bNew.cx; lot.z = bNew.cz;
+    Object.assign(lm, { blockId: bNew.id, x: lot.x, z: lot.z, w: lot.w, d: lot.d, minX: lot.minX, maxX: lot.maxX, minZ: lot.minZ, maxZ: lot.maxZ });
+    rec.violations.push(`relocated ${lot.use} (lm ${lm.id}) from block ${bOld.id} to ${bNew.id} (${lot.w}x${lot.d} m)`);
+    return true;
+  };
   const boulevardLots = [];
   const relevant = lots.filter(l => !lotRemoved.has(l.id) && distToRiver(l.x, l.z) < 330);
   for (const lot of relevant) {
+    if (lotRemoved.has(lot.id)) continue;
     const r = rectOf(lot);
     const protectedLot = lot.landmarkId !== null || lot.use === 'compound';
+    const lm = lot.landmarkId !== null ? landmarks[lot.landmarkId] : null;
+    const canRelocate = !!(lm && lm.scale === 'block' && !lm.stationId);
     const rh = rampHit(r);
     if (rh.length) {
+      if (canRelocate && relocateBlockLandmark(lot, lm)) continue;
       if (protectedLot) { rec.violations.push(`lot ${lot.id} (${lot.use}) under ramp of interchange ${rh[0].ix.id}`); }
       else { lotRemoved.set(lot.id, `ix${rh[0].ix.id}`); lotReports.get(rh[0].ix.id).push({ use: lot.use, x: lot.x, z: lot.z }); continue; }
     }
     const cs = nearChords(r, CORR);
     if (!cs.length || !hitsCorr(r, cs)) continue;
     const trimmed = tryTrim(lot, cs, protectedLot);
+    const trimmedFrac = trimmed ? ((trimmed.maxX - trimmed.minX) * (trimmed.maxZ - trimmed.minZ)) / (lot.w * lot.d) : 0;
+    if (canRelocate && trimmedFrac < 0.85 && relocateBlockLandmark(lot, lm)) continue;
     if (trimmed && lot.use === 'compound') fitCompound(compounds[lot.compoundId - 1], lot, trimmed, rec);
     if (trimmed) {
       const w0 = lot.w, d0 = lot.d; setRect(lot, trimmed); rec.lotsTrimmed++; boulevardLots.push({ id: lot.id, how: 'trimmed', use: lot.use, protectedLot, from: [+w0.toFixed(1), +d0.toFixed(1)], to: [lot.w, lot.d] });
       if (lot.shopUnits && shopUnitsOf) lot.shopUnits = shopUnitsOf(lot.use, lot);
-      if (lot.landmarkId !== null) { const lm = landmarks[lot.landmarkId]; if (lm) Object.assign(lm, { x: lot.x, z: lot.z, w: lot.w, d: lot.d, minX: lot.minX, maxX: lot.maxX, minZ: lot.minZ, maxZ: lot.maxZ }); }
+      if (lm) Object.assign(lm, { x: lot.x, z: lot.z, w: lot.w, d: lot.d, minX: lot.minX, maxX: lot.maxX, minZ: lot.minZ, maxZ: lot.maxZ });
     } else if (protectedLot) { rec.violations.push(`lot ${lot.id} (${lot.use}) still touches the boulevard ROW`); }
     else { lotRemoved.set(lot.id, 'boulevard'); boulevardLots.push({ id: lot.id, how: 'removed', use: lot.use }); }
   }

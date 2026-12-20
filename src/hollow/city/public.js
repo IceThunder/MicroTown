@@ -181,33 +181,42 @@ function shell(api, H) {
   const slab = (x0, z0, x1, z1) => { F.box('pubVc', x0, -0.3, z0, x1, 0, z1, { color: c.floorHex, skip: 'dewns' }); F.collider(x0, z0, x1, z1, -0.3, 0, 'floor'); };
   if (!hole) slab(-ex, -ez, ex, ez);
   else { slab(-ex, -ez, hole.x0, ez); slab(hole.x1, -ez, ex, ez); slab(hole.x0, -ez, hole.x1, hole.z0); slab(hole.x0, hole.z1, hole.x1, ez); hubStairs(F, c, hole); }
-  // walls: back (-z), sides, front (+z) with the doorway
-  const bg = c.backGate;
-  if (bg) { piece(true, -ix, -bg / 2, -ex, ex, -ez, -iz, 0, Hw, 'n'); piece(true, bg / 2, ix, -ex, ex, -ez, -iz, 0, Hw, 'n'); piece(true, -bg / 2, bg / 2, -ex, ex, -ez, -iz, GATE_H, Hw, 'n', 'u'); }
-  else piece(true, -ix, ix, -ex, ex, -ez, -iz, 0, Hw, 'n');
-  piece(false, -ez, ez, -ez, ez, -ex, -ix, 0, Hw, 'w');
-  piece(false, -ez, ez, -ez, ez, ix, ex, 0, Hw, 'e');
-  // street facade (front, +z): REAL window openings - piers + spandrels are facade boxes, each opening holds a glass pane (both faces) mid-wall;
-  // the wall colliders below stay solid (glass blocks). Bays that touch the doorway stay solid.
-  {
-    const nbF = Math.max(2, Math.round(2 * ex / 3.6)), bwF = 2 * ex / nbF, pierW = 0.45, zm = (iz + ez) / 2;
-    const solid = (p0, p1, y0, y1) => { if (p1 - p0 > 0.04 && y1 - y0 > 0.04) piece(true, p0, p1, -ex, ex, iz, ez, y0, y1, 's'); };
-    for (let i = 0; i < nbF; i++) {
-      const a0 = Math.max(-ex + i * bwF, -ix), a1 = Math.min(-ex + (i + 1) * bwF, ix);
+  // walls: back (-z), west (-x), east (+x), front (+z) — all four walls have real window openings on walkable levels
+  // (piers + spandrels are facade boxes, each opening holds a translucent glass pane mid-wall; wall colliders below stay solid).
+  // Side walls own the four corner piers ([-ez,-iz] and [iz,ez]) so corners are watertight with no overlap; bays touching a doorway stay solid.
+  const piercedWall = (alongX, A0, A1, minP, maxP, q0, q1, out, gw = 0) => {
+    const nb = Math.max(2, Math.round((A1 - A0) / 3.6)), bw = (A1 - A0) / nb, pierW = 0.45, qm = (q0 + q1) / 2;
+    const solid = (p0, p1, y0, y1, skip = 'ud') => { if (p1 - p0 > 0.04 && y1 - y0 > 0.04) piece(alongX, p0, p1, A0, A1, q0, q1, y0, y1, out, skip); };
+    if (minP > A0 + 0.04) solid(A0, minP, 0, Hw);
+    if (A1 > maxP + 0.04) solid(maxP, A1, 0, Hw);
+    for (let i = 0; i < nb; i++) {
+      const a0 = Math.max(A0 + i * bw, minP), a1 = Math.min(A0 + (i + 1) * bw, maxP);
       if (a1 - a0 < 0.05) continue;
-      if (a1 > -gate / 2 - 0.05 && a0 < gate / 2 + 0.05) { solid(a0, Math.min(a1, -gate / 2), 0, Hw); solid(Math.max(a0, gate / 2), a1, 0, Hw); continue; }
+      if (gw && a1 > -gw / 2 - 0.05 && a0 < gw / 2 + 0.05) {
+        solid(a0, Math.min(a1, -gw / 2), 0, Hw);
+        solid(Math.max(a0, gw / 2), a1, 0, Hw);
+        continue;
+      }
       const pa = Math.min(a0 + pierW, a1);
       solid(a0, pa, 0, Hw);
+      if (a1 - pa <= 0.04) continue;
       for (let l = 0; l * S < Hw - 0.01; l++) {
         const yTop = Math.min((l + 1) * S, Hw);
         if (l >= c.levels) { solid(pa, a1, l * S, yTop); continue; }
         const sill = l * S + 0.2 * S, head = Math.min(l * S + 0.78 * S, yTop - 0.05);
-        solid(pa, a1, l * S, sill); solid(pa, a1, head, yTop);
-        F.box('glass', pa, sill, zm - 0.03, a1, head, zm + 0.03, { color: 0xffffff, skip: 'udew' });
+        solid(pa, a1, l * S, sill, 'd');
+        solid(pa, a1, head, yTop, 'u');
+        if (alongX) F.box('glass', pa, sill, qm - 0.03, a1, head, qm + 0.03, { color: 0xffffff, skip: 'udew' });
+        else F.box('glass', qm - 0.03, sill, pa, qm + 0.03, head, a1, { color: 0xffffff, skip: 'udns' });
       }
     }
-  }
-  piece(true, -gate / 2, gate / 2, -ex, ex, iz, ez, GATE_H, Hw, 's', 'u');           // lintel over the doorway
+    if (gw) piece(alongX, -gw / 2, gw / 2, A0, A1, q0, q1, GATE_H, Hw, out, 'u');    // lintel over the doorway
+  };
+  const bg = c.backGate || 0;
+  piercedWall(true, -ex, ex, -ix, ix, -ez, -iz, 'n', bg);
+  piercedWall(false, -ez, ez, -iz, iz, -ex, -ix, 'w', 0);
+  piercedWall(false, -ez, ez, -iz, iz, ix, ex, 'e', 0);
+  piercedWall(true, -ex, ex, -ix, ix, iz, ez, 's', gate);
   if (bg) { F.collider(-ix, -ez, -bg / 2, -iz, 0, Hw); F.collider(bg / 2, -ez, ix, -iz, 0, Hw); F.collider(-bg / 2, -ez, bg / 2, -iz, GATE_H, Hw); } else F.collider(-ix, -ez, ix, -iz, 0, Hw);
   F.collider(-ex, -ez, -ix, ez, 0, Hw); F.collider(ix, -ez, ex, ez, 0, Hw);
   F.collider(-ix, iz, -gate / 2, ez, 0, Hw); F.collider(gate / 2, iz, ix, ez, 0, Hw); F.collider(-gate / 2, iz, gate / 2, ez, GATE_H, Hw);
@@ -230,32 +239,7 @@ function shell(api, H) {
 }
 
 // ------------------------------------------------------------ interior
-const WIN_C = 0x9db8c9;
-/** inner-face window panes: one pale glass strip per bay and walkable storey, aligned with the facade windows (sill 0.2 S .. head 0.78 S) */
-function innerWindows(api, H) {
-  const c = H.cfg, S = H.S, { cs, sn, yb } = H, [ox, oz] = H.center, ix = c.W / 2 - 1, iz = c.D / 2 - 1;
-  const W = (x, z) => [ox + x * cs + z * sn, oz - x * sn + z * cs];
-  const wall = (alongX, len, fixed, nrm, skipGate, gw = c.gate) => {   // inner plane at `fixed` (z for alongX walls, x otherwise); nrm = inward normal sign along that axis
-    const nb = Math.max(2, Math.round(len / 3.6)), bw = len / nb, n = alongX ? [0, 0, nrm] : [nrm, 0, 0];
-    const nw = alongX ? [n[2] * sn, 0, n[2] * cs] : [n[0] * cs, 0, -n[0] * sn];
-    for (let l = 0; l < c.levels; l++) {
-      const y0 = yb + l * S + 0.2 * S, y1 = yb + l * S + 0.78 * S;
-      for (let i = 0; i < nb; i++) {
-        const a0 = -len / 2 + (i + 0.08) * bw, a1 = -len / 2 + (i + 0.92) * bw;
-        if (skipGate && l === 0 && a1 > -gw / 2 - 0.3 && a0 < gw / 2 + 0.3) continue;
-        const [p, q] = alongX ? [W(a0, fixed), W(a1, fixed)] : [W(fixed, a0), W(fixed, a1)];
-        const v = [[p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]]];
-        const ux = v[1][0] - v[0][0], uz = v[1][2] - v[0][2], uy = v[3][1] - v[0][1];   // (ux,0,uz) x (0,uy,0) = (-uz*uy, 0, ux*uy)
-        const dot = -uz * uy * nw[0] + ux * uy * nw[2];
-        api.quad('vc', dot >= 0 ? v : [v[0], v[3], v[2], v[1]], nw, WIN_C);
-      }
-    }
-  };
-  wall(true, 2 * ix, -iz + 0.03, 1, false, c.backGate);   // back wall, faces +z (skips the back doorway)
-  // (the front wall has real openings: see shell())
-  wall(false, 2 * iz, -ix + 0.03, 1, false);       // west wall, faces +x
-  wall(false, 2 * iz, ix - 0.03, -1, false);       // east wall, faces -x
-}
+// (all four outer walls have real window openings in shell(); no fake inner window quads needed)
 
 // ---- text signs (wayfinding / boards): one atlas for all templates, quads written per interior
 const SIGN_STYLE = { blue: ['#1b4a8a', '#ffffff'], green: ['#1f7a3a', '#ffffff'], dark: ['#10161e', '#ffb84d'] };
@@ -303,7 +287,6 @@ function* interior(api, H, THREE, mats, mapBelt, uvOf) {
     api.group.add(m);
     yield;
   }
-  innerWindows(api, H);
   if (t.signs.length) writeSigns(api, H, t, uvOf);
   yield;
   const F = frame(api, H);
