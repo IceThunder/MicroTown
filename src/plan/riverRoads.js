@@ -158,6 +158,10 @@ export function buildRoadsV2(ctx) {
   // boulevard is >= 60 deg and the interchanges regain their ramps. The old grid line on both banks stays as ordinary grid hooked to the boulevard.
   const skewReport = [], skewChosen = [];
   const otherBridgeSegs = bridgeInfos.filter(b => !SKEW_BRIDGES.has(b.k)).map(b => ({ k: b.k, A: b.P(b.tA), B: b.P(b.tB) }));
+  const otherBridgeApproaches = bridgeInfos.filter(b => !SKEW_BRIDGES.has(b.k)).map(b => {
+    const x0 = crossing(b, 0).t, x1 = crossing(b, 1).t;
+    return { k: b.k, A: b.P(Math.min(x0, x1) - GRADE_LEN - 40), B: b.P(Math.max(x0, x1) + GRADE_LEN + 40) };
+  });
   const searchSkew = (br) => {
     const orig = { axis: br.axis, c: br.c, lo: Math.min(br.tA, br.tB), hi: Math.max(br.tA, br.tB) };
     const mid = { x: (br.A.x + br.B.x) / 2, z: (br.A.z + br.B.z) / 2 };
@@ -193,6 +197,7 @@ export function buildRoadsV2(ctx) {
           if (segSegIntersect(W, E, A0, B0) || rectPolyDist({ minX: Math.min(A0.x, B0.x) - 25, maxX: Math.max(A0.x, B0.x) + 25, minZ: Math.min(A0.z, B0.z) - 25, maxZ: Math.max(A0.z, B0.z) + 25 }, [W, E]) < 1) continue;
         }
         if (otherBridgeSegs.some(o => o.k !== br.k && (segSegIntersect(W, E, o.A, o.B) || Math.min(distSegPoint(W, o.A, o.B), distSegPoint(E, o.A, o.B), distSegPoint(o.A, W, E), distSegPoint(o.B, W, E)) < 90))) continue;
+        if (otherBridgeApproaches.some(o => o.k !== br.k && Math.min(distSegPoint(W, o.A, o.B), distSegPoint(E, o.A, o.B)) < 60)) continue;
         if (skewChosen.some(o => segSegIntersect(W, E, o.W, o.E) || Math.min(distSegPoint(W, o.W, o.E), distSegPoint(E, o.W, o.E), distSegPoint(o.W, W, E), distSegPoint(o.E, W, E)) < 100)) continue;
         cands.push({ W, E, Ls, e, q: hit, shift: hyp(hit.x - mid.x, hit.z - mid.z) });
       }
@@ -536,13 +541,13 @@ export function buildRoadsV2(ctx) {
           h = (m.x * tg.x + m.z * tg.z) >= 0 ? m : { x: -m.x, z: -m.z };
         }
         const half = onBridge ? (ix.wide ? 17 : 11) : 15, w = half - 1.5;
-        const T = onBridge && rp.prof ? 0 : 28;
+        const T = onBridge && rp.prof ? 10 : 28;
         const nx = -sg * h.z, nz = sg * h.x;
         const sgnT = end === 0 ? 1 : -1;
         const O = { x: M.x + h.x * T * sgnT + nx * w, z: M.z + h.z * T * sgnT + nz * w };
         // drop the ramp points inside the taper, keep the rest
         let keep = end === 0 ? 1 : n - 2;
-        while (T > 0 && keep > 0 && keep < n - 1 && (hyp(pts[keep].x - M.x, pts[keep].z - M.z) < T * 0.9 || hyp(pts[keep].x - O.x, pts[keep].z - O.z) < 14)) keep += end === 0 ? 1 : -1;
+        while (T > 0 && keep > 0 && keep < n - 1 && (hyp(pts[keep].x - M.x, pts[keep].z - M.z) < T * 0.9 || hyp(pts[keep].x - O.x, pts[keep].z - O.z) < 14 || (!onBridge && !rp.prof && latOf(pts[keep].x, pts[keep].z) < 8))) keep += end === 0 ? 1 : -1;
         const q = pts[keep], dq = hyp(q.x - M.x, q.z - M.z) || 1;
         const yM = M.y !== undefined && onBridge ? pts[end === 0 ? 0 : n - 1].y : pts[end === 0 ? 0 : n - 1].y;
         const linkLen = hyp(T, w), dO = hyp(q.x - O.x, q.z - O.z) || 1;
@@ -561,7 +566,7 @@ export function buildRoadsV2(ctx) {
           }
           yO = pts[idx2(0)].y;
         }
-        const key = `${M.id}:${end}`;
+        const key = `${M.id}:${end}:${Math.round(h.x * 10)},${Math.round(h.z * 10)}`;
         let On = attachNodes.get(key);
         if (!On) {
           On = net.node(O.x, O.z, 'shape', { y: yO, rampEnd: true, mainNode: M.id, off: +w.toFixed(2) });
@@ -726,11 +731,16 @@ export function buildRoadsV2(ctx) {
       // keep the straight part only if it is long enough
       const dStraight = Math.abs(curve.startT - s.t0);
       let straightNode = nodeEnd;
-      if (dStraight > 6) {
+      if (dStraight > 6 && (curve.startT - s.t0) * (s.tRoot - s.t0) > 0) {
         const r1 = endIsA ? addGrid(type, axis, nodeEnd, nS) : addGrid(type, axis, nS, nodeEnd);
         void r1; straightNode = nS;
       } else straightNode = nodeEnd;
-      const pts = curve.pts.map(p => ({ x: p.x, z: p.z, y: LEVELS.road }));
+      const rawPts = curve.pts.map(p => ({ x: p.x, z: p.z, y: LEVELS.road }));
+      rawPts[0] = { x: straightNode.x, z: straightNode.z, y: LEVELS.road }; rawPts[rawPts.length - 1] = { x: T.x, z: T.z, y: LEVELS.road };
+      const cCum = polyCum(rawPts), cLen = cCum[cCum.length - 1];
+      const nSeg = Math.max(1, Math.floor(cLen / 12));
+      const pts = [];
+      for (let m = 0; m <= nSeg; m++) { const q = polyAt(rawPts, cCum, cLen * m / nSeg); pts.push({ x: q.x, z: q.z, y: LEVELS.road }); }
       pts[0] = { x: straightNode.x, z: straightNode.z, y: LEVELS.road }; pts[pts.length - 1] = { x: T.x, z: T.z, y: LEVELS.road };
       // from node to the tap: record direction a->b = along a (west/north) -> b for grid semantics only when straight; curves run node -> tap
       net.chain(pts, straightNode, T, { type, kind: 'connector', structure: 'grade', axis: null });
