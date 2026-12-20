@@ -3,10 +3,10 @@
 //    const H = createHollow(ctx)      -> ctx.hollow
 //    H.register({ id, kind, bounds, buildShell(api), buildInterior(api), streamRadius, disposeRadius, lotIds? })
 //  api (shell + interior): group, addCollider(box), addHole(rect), mat(name), box(mat,x0,y0,z0,x1,y1,z1,opts) / quad / floor
-//  (merged writers: shell geometry is merged per 480 m chunk, interior geometry per material), THREE, ctx, id.
+//  (merged writers: shell geometry is merged per 960 m chunk, interior geometry per material), THREE, ctx, id.
 //  buildInterior may be a generator function (yield = give the frame back; stepped under an ~8 ms budget).
 //  STREAMED SHELLS (opt-in): def.shellStream = true  (+ optional def.anchor = {x,z}, default bounds centre) puts the entry's buildShell into
-//  a SHELL_TILE (240 m) tile instead of the permanent 480 m chunks. A tile's shells (merged meshes + colliders) are built (generator-paced)
+//  a SHELL_TILE (240 m) tile instead of the permanent 960 m chunks. A tile's shells (merged meshes + colliders) are built (generator-paced)
 //  when the focus (player / orbit target) is within SHELL_BUILD_R of the tile and disposed beyond SHELL_DROP_R. Interiors of streamed entries
 //  load only while their tile is live. While a tile is live, ctx.hollowPlinth.get(tileKey) (the cheap closed ground floor drawn by
 //  buildings.js) is hidden; it is shown again before the shells are disposed, so there is never a hole.
@@ -26,7 +26,7 @@ import { buildCityMetroStations } from './city/metro.js';
 import { buildCityPublic } from './city/public.js';
 import { buildCityUndergroundStreets } from './city/undergroundStreets.js';
 
-const CHUNK = 480, MAX_LOADED = 12, BUDGET_MS = 8;
+const CHUNK = 960, MAX_LOADED = 12, BUDGET_MS = 8;
 const SHELL_BUILD_R = 350, SHELL_DROP_R = 500, SHELL_SHARE = 0.6, SHELL_BOOST_MS = 25;
 
 export function createHollow(ctx) {
