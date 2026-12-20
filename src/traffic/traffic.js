@@ -363,6 +363,7 @@ export function buildTraffic(ctx) {
   const rOvMask = new Uint32Array(NR);
   const rInvLen32 = new Float32Array(NR);
   const rHasLC = new Uint8Array(NR * 2);
+  const rHasBlk = new Uint8Array(NR * 2);
   const rIsRamp = new Uint8Array(NR);
   for (let r = 0; r < NR; r++) {
     rInvLen32[r] = 32 / Math.max(1e-3, rLen[r]);
@@ -834,7 +835,7 @@ export function buildTraffic(ctx) {
       for (let s = 3; s < rLen[r] - 3; s += 2) {
         const x = bx + tx * s + SIDE * tz * off, z = bz + tz * s - SIDE * tx * off;
         const a = SC.vehAt(x, z);
-        if (a && staticGap(a, x, z, tx, tz, 4.7, 2.7, rYs(r, d, s)) < 0.1) { kBlk[key] = 1; nBlockedLanes++; break; }
+        if (a && staticGap(a, x, z, tx, tz, 4.7, 2.7, rYs(r, d, s)) < 0.1) { kBlk[key] = 1; rHasBlk[q] = 1; nBlockedLanes++; break; }
       }
     }
   }
@@ -849,6 +850,7 @@ export function buildTraffic(ctx) {
   const vIgn = new Int32Array(N).fill(-1);   // blocker the probe ignores (senior creeping past a standing junior; hard guard still applies)
   const vRevFor = new Int32Array(N).fill(-1), vRevTot = new Float32Array(N), vRevBlk = new Float32Array(N);
   const vRevLeft = new Float32Array(N), vHold = new Float32Array(N); // give-way reverse distance left / hold time after it
+  const vRevCool = new Float32Array(N), vRevCount = new Uint16Array(N); // anti-oscillation reverse cooldown (s) / forced-reverse counter
   const vBlkT = new Float32Array(N);                              // time spent held by another vehicle
   const GC = Math.ceil((2 * plan.HALF) / GRID) + 2;
   const gHead = new Int32Array(GC * GC).fill(-1), gNext = new Int32Array(N);
@@ -1188,6 +1190,7 @@ export function buildTraffic(ctx) {
     setAnim(i, n);
     leaveQueue(i, st);
     vMode[i] = MD_ENTER; flow.dEndPark++;
+    if (st.r >= 0) { rHasLC[st.r * 2] = 1; rHasLC[st.r * 2 + 1] = 1; }
     return true;
   }
   function startMerge(i, st) {
@@ -1195,6 +1198,7 @@ export function buildTraffic(ctx) {
     rawP[0] = qX[i]; rawP[1] = qZ[i]; rawP[2] = st.elx; rawP[3] = st.elz; rawP[4] = st.elx + t0x * 6; rawP[5] = st.elz + t0z * 6;
     setAnim(i, 3);
     vMode[i] = MD_MERGE;
+    if (st.r >= 0) { rHasLC[st.r * 2] = 1; rHasLC[st.r * 2 + 1] = 1; }
   }
   // can a car pull out of the driveway onto the kerb lane right now? (time gap behind, room ahead)
   function laneGapOK(st) {
@@ -1262,7 +1266,7 @@ export function buildTraffic(ctx) {
     else if (md === MD_EXITA) { vMode[i] = MD_EXITW; vV[i] = 0; }
     else {                                       // merged: now an ordinary driver on the kerb lane
       vRoad[i] = st.r; vDir[i] = st.d; vLane[i] = st.lane; vS[i] = st.es + 6; vLatD[i] = 0;
-      vInTurn[i] = 0; vGo[i] = 0; vWait[i] = 0; vBlkT[i] = 0; vBrk[i] = 0; vRevLeft[i] = 0; vHold[i] = 0; vIgn[i] = -1; vStuckT[i] = 0; vStop[i] = 0; vHit[i] = -1; vGB[i] = -1;
+      vInTurn[i] = 0; vGo[i] = 0; vWait[i] = 0; vBlkT[i] = 0; vBrk[i] = 0; vRevLeft[i] = 0; vHold[i] = 0; vRevCool[i] = 0; vIgn[i] = -1; vStuckT[i] = 0; vStop[i] = 0; vHit[i] = -1; vGB[i] = -1;
       vMode[i] = MD_DRIVE; vCur[i] = -1; vTries[i] = 0; vT0[i] = simT; flow.dStartDep++;
       if (st.exitCar === i) st.exitCar = -1;
       chooseNext(i);
@@ -1560,8 +1564,8 @@ export function buildTraffic(ctx) {
     const bx = startX(r, d), bz = startZ(r, d);
     // left of travel = (tz, -tx)
     pX = bx + tx * s + SIDE * tz * off; pY = rYs(r, d, s); pZ = bz + tz * s - SIDE * tx * off; pC = tz; pS = tx;
-    if (vLatD[i] !== 0 && vV[i] > 0.3) {            // lane change: yaw into the lateral motion (lateral offset shrinks towards 0)
-      const sl = Math.max(-0.3, Math.min(0.3, -Math.sign(vLatD[i]) * vLatR[i] / Math.max(2, vV[i])));
+    if (vLatD[i] !== 0 && vV[i] > 0.05) {            // lane change: yaw into the lateral motion (smooth ramp from 0, no step snap at low speed)
+      const sl = Math.max(-0.3, Math.min(0.3, -Math.sign(vLatD[i]) * vLatR[i] / Math.max(2, vV[i]))) * Math.min(1, vV[i] / 2);
       const hx = tx + sl * SIDE * tz, hz = tz - sl * SIDE * tx, hn = 1 / Math.hypot(hx, hz);
       pS = hx * hn; pC = hz * hn;
     }
@@ -1933,11 +1937,11 @@ export function buildTraffic(ctx) {
     return false;
   }
   function tryReverse(i, j) {
-    if (j < 0 || vRevLeft[i] > 0 || vHold[i] > 0 || vV[j] > 0.3 || !inJunction(i)) return;
+    if (j < 0 || vRevLeft[i] > 0 || vHold[i] > 0 || vRevCool[i] > 0 || vV[j] > 0.3 || !inJunction(i)) return;
     const cyc = vStop[i] > 10 && inBlockerCycle(i, j);
     if (!(vGB[j] === i || vHit[j] === i || vStuckT[j] > REV_T || cyc)) return;
     if (!rankLower(i, j) && !(vRevLeft[j] <= 0 && (vStuckT[i] > REV_T + 15 || vBlkT[i] > REV_T + 15 || (cyc && (!vInTurn[i] || vStop[i] > 16))))) return;
-    vRevLeft[i] = REV_D; vRevFor[i] = j; vRevTot[i] = 0;
+    vRevLeft[i] = REV_D; vRevFor[i] = j; vRevTot[i] = 0; vRevCool[i] = 25; vRevCount[i]++;
   }
   // blocker id (-1 if clear) at the approach-lane spot a vehicle returns to on unTurn
   function unTurnBlocker(i) {
@@ -1994,27 +1998,27 @@ export function buildTraffic(ctx) {
       if (k >= 0) {
         if (vRevLeft[k] <= 0 && vHold[k] <= 0 && qHx[k] * qHx[i] + qHz[k] * qHz[i] > 0.5 &&
             (qX[k] - qX[i]) * qHx[i] + (qZ[k] - qZ[i]) * qHz[i] < 0) { vRevLeft[k] = REV_D; vRevFor[k] = vRevFor[i]; vRevTot[k] = 0; vRevBlk[k] = 0; }
-        if ((vRevBlk[i] += dt) > 10) { vRevLeft[i] = 0; vHold[i] = 2; vRevBlk[i] = 0; }
+        if ((vRevBlk[i] += dt) > 10) { vRevLeft[i] = 0; vHold[i] = 2; vRevBlk[i] = 0; vRevCool[i] = 25; }
         return true;
       }
       unTurn(i);
       if (vSRev[i]) { vSRev[i] = 0; chooseNext(i); }
       else if (vStop[i] > 15) replan(i);
     }   // backed out of a turn that a fixed obstacle blocks: plan another one
-    if (!vInTurn[i] && vS[i] - st < 0) { vRevLeft[i] = 0; vHold[i] = 4; return true; }
+    if (!vInTurn[i] && vS[i] - st < 0) { vRevLeft[i] = 0; vHold[i] = 4; vRevCool[i] = 25; return true; }
     if (moveBlocked(i, -st, true)) {
       // something stands right behind us: ask it to back up too (queue shuffles back), give up after 10 s
       const k = vGB[i];
       if (k >= 0 && vRevLeft[k] <= 0 && vHold[k] <= 0 && qHx[k] * qHx[i] + qHz[k] * qHz[i] > 0.5 &&
           (qX[k] - qX[i]) * qHx[i] + (qZ[k] - qZ[i]) * qHz[i] < 0) { vRevLeft[k] = REV_D; vRevFor[k] = vRevFor[i]; vRevTot[k] = 0; vRevBlk[k] = 0; }
-      if ((vRevBlk[i] += dt) > 10) { vRevLeft[i] = 0; vHold[i] = 2; vRevBlk[i] = 0; }
+      if ((vRevBlk[i] += dt) > 10) { vRevLeft[i] = 0; vHold[i] = 2; vRevBlk[i] = 0; vRevCool[i] = 25; }
       return true;
     }
     vRevBlk[i] = 0;
     if (vInTurn[i]) tProg[i] -= st; else vS[i] -= st;
     vOp[i] = 3;
     vRevLeft[i] -= st;
-    if (vRevLeft[i] <= 0) { vHold[i] = 4; vStuckT[i] = 0; vBlkT[i] = 0; }
+    if (vRevLeft[i] <= 0) { vHold[i] = 4; vStuckT[i] = 0; vBlkT[i] = 0; vRevCool[i] = 25; }
     return true;
   }
 
@@ -2170,7 +2174,7 @@ export function buildTraffic(ctx) {
         if (placeVehicle(i, vKind[i], true)) { vPend[i] = 0; vAct[i] = 1; vLeave[i] = 0; pendCount--; }
       }
     }
-    rHasLC.fill(0);
+    rHasLC.set(rHasBlk);
     { let n = 0; for (let a = 0; a < lcN; a++) { const j = lcList[a]; if (vLatD[j] !== 0 && vAct[j] && !vInTurn[j]) { lcList[n++] = j; rHasLC[vRoad[j] * 2 + (vDir[j] > 0 ? 0 : 1)] = 1; } } lcN = n; }
     sweep(dtF);                            // parked / abstract / outside cars: departures, arrivals, city entries
     const par = frameNo & 1;               // paths and probes refresh every other frame per vehicle
@@ -2179,10 +2183,17 @@ export function buildTraffic(ctx) {
     const midR = MID_R * (ctx.lod ? ctx.lod.scale : 1), midR2 = midR * midR;
     for (let i = 0; i < N; i++) {
       if (!vAct[i]) continue;
+      const md = vMode[i];
+      if (md >= MD_ENTER && md <= MD_MERGE) {
+        const sid = md === MD_ENTER ? vSite[i] : vCur[i];
+        if (sid >= 0) { const sr = sites[sid].r; if (sr >= 0) { rHasLC[sr * 2] = 1; rHasLC[sr * 2 + 1] = 1; } }
+      } else if (md === 0 && !vInTurn[i] && (vLatD[i] !== 0 || vDw[i] > 0)) {
+        rHasLC[vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1)] = 1;
+      }
       const dx = qX[i] - camX, dz = qZ[i] - camZ;
       const far = dx * dx + dz * dz + camY * camY > farR2;
       vFar[i] = far ? 1 : (dx * dx + dz * dz + camY * camY > midR2 ? 2 : 0);   // 1: beyond the drawn range, simulated every 4th frame; 2: far but drawn, every 2nd frame
-      if (vMode[i] !== 0) staticPath(i);                 // scripted lot drives stand still for the others' probes
+      if (md !== 0) staticPath(i);                 // scripted lot drives stand still for the others' probes
       else if (vV[i] < 0.05 && vLatD[i] === 0 && vRevLeft[i] <= 0 && !vInTurn[i] && vStop[i] > 0.2) { if (((frameNo + i) & 7) === 0 || frameNo === 1) buildPath(i); }
       else if (far ? ((frameNo + i) & 3) === 0 : ((i & 1) === par || frameNo === 1)) buildPath(i);
       registerPath(i);
@@ -2249,6 +2260,7 @@ export function buildTraffic(ctx) {
       } else vAcc[i] = 0;
       if (vMode[i] !== 0) { stepManaged(i, dt); if (!vAct[i]) continue; }
       else {
+      if (vRevCool[i] > 0) vRevCool[i] = Math.max(0, vRevCool[i] - dt);
       let v = vV[i];
       let acc;
       integrate: {
@@ -2653,7 +2665,7 @@ export function buildTraffic(ctx) {
         }
         return o;
       },
-      nodeCross, turnCnt, laneEnter, rKey, rNL, ovLog,
+      nodeCross, turnCnt, laneEnter, rKey, rNL, ovLog, vRevCount,
       profile: { n: 0, sv: 0, stopped: 0, cause: {}, green: {}, samples: 0 },
       profileSample(radius = 1000) {   // where do vehicles in the bubble stand still? (heads of queues by cause, followers)
         const P = this.profile, r2 = radius * radius; P.samples++;
