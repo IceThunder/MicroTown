@@ -42,11 +42,31 @@ export async function refine(kit) {
     const ps = [toW(cx, cz, ry, x0, z0), toW(cx, cz, ry, x1, z0), toW(cx, cz, ry, x0, z1), toW(cx, cz, ry, x1, z1)];
     return { minX: Math.min(...ps.map(p => p[0])), maxX: Math.max(...ps.map(p => p[0])), minZ: Math.min(...ps.map(p => p[1])), maxZ: Math.max(...ps.map(p => p[1])) };
   };
+  // roadsV2 (P6 #55): keep old-town street props, collider AABBs, and clothes lines off new boulevards, ramps, and under low decks.
+  // Flag off: immediate true, zero rng change, 100% unchanged.
+  const clearRoadsV2 = (x, z, r = 0.3, minClearY = 4.5) => {
+    if (!plan.roadsV2) return true;
+    if (kit.onCarriageway(x, z, r)) return false;
+    for (const s of kit.roadQuery.surfacesAt(x, z)) {
+      const rd = plan.roads[s.roadId];
+      if (rd && (rd.kind === 'boulevard' || rd.kind === 'ramp')) return false;
+      if (s.structure !== 'grade' && s.y < minClearY) return false;
+    }
+    return true;
+  };
   function tryPlace(kind, cx, cz, ry, y) {
     const k = K[kind], b = aabb(cx, cz, ry, k.fp);
     if (triRun + k.tri > TRI_BUDGET) return false;
     if (mineHit(b) || nearDoor(b)) return false;
     if (!kit.placeable(cx, cz, k.r)) return false;
+    if (plan.roadsV2) {
+      if (!clearRoadsV2(cx, cz, k.r)) return false;
+      for (const px of [b.minX, b.maxX]) for (const pz of [b.minZ, b.maxZ]) if (!clearRoadsV2(px, pz, 0.3)) return false;
+      for (const [x0, x1, z0, z1] of k.cols) {
+        const c = aabb(cx, cz, ry, [x0, x1, z0, z1]);
+        for (const px of [c.minX, c.maxX]) for (const pz of [c.minZ, c.maxZ]) if (!clearRoadsV2(px, pz, 0.3)) return false;
+      }
+    }
     for (const [lx, lz] of [[k.fp[0], k.fp[2]], [k.fp[1], k.fp[2]], [k.fp[0], k.fp[3]], [k.fp[1], k.fp[3]]]) { const [wx, wz] = toW(cx, cz, ry, lx, lz); if (!kit.placeable(wx, wz, 0.15)) return false; }
     mineAdd(b); triRun += k.tri + (k.glow.length * 80);
     const it = { x: cx, y, z: cz, ry }; if (k.tint) it.tint = k.tint[Math.floor(rng() * k.tint.length)];
@@ -131,6 +151,12 @@ export async function refine(kit) {
     const ends = [-e, e].map(o => axis === 'z' ? [L + o, t] : [t, L + o]);
     const b = { minX: Math.min(ends[0][0], ends[1][0]) - 0.1, maxX: Math.max(ends[0][0], ends[1][0]) + 0.1, minZ: Math.min(ends[0][1], ends[1][1]) - 0.1, maxZ: Math.max(ends[0][1], ends[1][1]) + 0.1 };
     if (triRun + K.laundry.tri > TRI_BUDGET) return;
+    if (plan.roadsV2) {
+      for (const f of [0, 0.25, 0.5, 0.75, 1]) {
+        const px = ends[0][0] + (ends[1][0] - ends[0][0]) * f, pz = ends[0][1] + (ends[1][1] - ends[0][1]) * f;
+        if (!clearRoadsV2(px, pz, 0.5, 6.8)) return;
+      }
+    }
     for (const [x, z] of ends) { if (!kit.placeable(x, z, 0.3)) return; if (nearDoor({ minX: x - 0.1, maxX: x + 0.1, minZ: z - 0.1, maxZ: z + 0.1 })) return; if (mineHit({ minX: x, maxX: x, minZ: z, maxZ: z }, 0.4)) return; }
     for (const [x, z] of ends) { const q = { minX: x - 0.08, maxX: x + 0.08, minZ: z - 0.08, maxZ: z + 0.08 }; mineAdd(q); kit.collider({ ...q, y0: 0, y1: 6 }); }
     triRun += K.laundry.tri; inst.laundry.push({ x: cx, y: 0.1, z: cz, ry });

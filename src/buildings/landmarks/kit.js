@@ -4,9 +4,10 @@ import * as THREE from 'three';
 
 const CH = 960;
 const NCH = 4;
-// geometry buckets per chunk: solid masses (always visible), small detail (LOD),
-// facades A/B/C + H (civic, always partly lit), sign atlas, neon (night-lit, vertex colour), led (animated screens)
+// geometry buckets: solid masses & facades/signs/neon/led are always visible (no LOD) so they merge globally (1 mesh per material);
+// small detail (LOD) stays per 960 m chunk so ctx.lod can cull it at distance.
 const BUCKETS = ['solid', 'small', 'A', 'B', 'C', 'H', 'sign', 'neon', 'led'];
+const GLOBAL_BUCKETS = ['solid', 'A', 'B', 'C', 'H', 'sign', 'neon', 'led'];
 const colCache = new Map();
 function lin(hex) {
   let c = colCache.get(hex);
@@ -45,6 +46,8 @@ export const T = {
 export class Kit {
   constructor(seedRng) {
     this.chunks = new Map();
+    this.global = {};
+    for (const n of GLOBAL_BUCKETS) this.global[n] = new Bucket();
     this.rng = seedRng;
     this.inst = { car: [], patrol: [], truck: [], bus: [], tree: [] };
     this.proxyRanges = new Map(); // hollow public buildings: tileKey -> [{ chunk, name, v0, v1 }] vertex ranges of the far-proxy mass (hidden while the hollow shell is live)
@@ -63,8 +66,8 @@ export class Kit {
     const key = ix + iz * NCH;
     let ch = this.chunks.get(key);
     if (!ch) {
-      ch = {};
-      for (const n of BUCKETS) ch[n] = new Bucket();
+      ch = { small: new Bucket() };
+      for (const n of GLOBAL_BUCKETS) ch[n] = this.global[n];
       this.chunks.set(key, ch);
     }
     this.cur = ch; this.curKey = key;
@@ -74,7 +77,7 @@ export class Kit {
   beginProxy() { this._pv = {}; for (const n of BUCKETS) this._pv[n] = this.cur[n].p.length / 3; this._prec = this.rec; this.rec = null; }
   endProxy(tileKey) {
     let list = this.proxyRanges.get(tileKey); if (!list) this.proxyRanges.set(tileKey, list = []);
-    for (const n of BUCKETS) { const v1 = this.cur[n].p.length / 3; if (v1 > this._pv[n]) list.push({ chunk: this.curKey, name: n, v0: this._pv[n], v1 }); }
+    for (const n of BUCKETS) { const v1 = this.cur[n].p.length / 3; if (v1 > this._pv[n]) list.push({ chunk: n === 'small' ? this.curKey : 'g', name: n, v0: this._pv[n], v1 }); }
     this.rec = this._prec; this._pv = null;
   }
   W(x, z) { return [this.cx + x * this.cs + this.sn * z, this.cz - x * this.sn + this.cs * z]; }

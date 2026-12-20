@@ -22,7 +22,7 @@ import { buildWater } from './world/water.js';
 import { buildParks } from './world/parks.js';
 import { buildRoads } from './roads/roads.js';
 import { buildBridges } from './roads/bridges.js';
-import { buildRailway } from './roads/railway.js';
+import { buildRailway } from './roads/transit/index.js';
 import { buildBuildings } from './buildings/buildings.js';
 import { buildLandmarks } from './buildings/landmarks.js';
 import { buildStreetProps } from './props/streetProps.js';

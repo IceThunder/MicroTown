@@ -109,7 +109,13 @@ export function prepareRoadsV2(plan, lay, at, rightHand = true) {
     const re = [-e[1], e[0]];                       // right-hand normal of the heading e
     const F = (u) => [P[0] + re[0] * u, P[1] + re[1] * u];
     const hits = (u, lat) => {
-      const f = F(u), lo = Math.max(0, Sn - 80), hi = Math.min(bc.len, Sn + 80), ss = bc.stations(lo, hi);
+      const f = F(u);
+      const fLat = ls * ((f[0] - N[0]) * nb[0] + (f[1] - N[1]) * nb[1]);
+      if (fLat <= Math.abs(lat) + 0.05) {
+        const pr = bc.project(f[0], f[1]);
+        return { t: 0, x: f[0], z: f[1], S: pr.S, clamped: true };
+      }
+      const lo = Math.max(0, Sn - 80), hi = Math.min(bc.len, Sn + 80), ss = bc.stations(lo, hi);
       const q = ss.map(s => bc.point(s, lat));
       let best = null;
       for (let i = 0; i < q.length - 1; i++) {
@@ -117,11 +123,11 @@ export function prepareRoadsV2(plan, lay, at, rightHand = true) {
         if (h && (!best || h.t < best.t)) best = { t: h.t, x: h.x, z: h.z, S: ss[i] + h.u * (ss[i + 1] - ss[i]) };
       }
       if (best) return best;
-      // fallback: straight model through the node
+      // fallback: straight model through the node (never project backward past P into the adjacent grid junction)
       const lam = ls * lat, den = ls * dot2(e, nb);
-      const tt = den > 1e-3 ? (lam - ls * ((f[0] - N[0]) * nb[0] + (f[1] - N[1]) * nb[1])) / den : 0;
+      const tt = den > 1e-3 ? Math.max(0, (lam - fLat) / den) : 0;
       const x = f[0] + e[0] * tt, z = f[1] + e[1] * tt, pr = bc.project(x, z);
-      return { t: tt / 90, x, z, S: pr.S };
+      return { t: tt / 90, x, z, S: pr.S, clamped: tt === 0 };
     };
     const us = [-hw, -cwh, cwh, hw], h15 = {}, h20 = {};
     for (const u of us) { h15[u] = hits(u, ls * Lc); h20[u] = hits(u, ls * Lw); }
@@ -193,20 +199,23 @@ export function prepareRoadsV2(plan, lay, at, rightHand = true) {
       buf.rgb(...rgb);
       for (const [i, j, k] of earClip(poly2)) buf.quad(pt(...poly2[i], y), pt(...poly2[j], y), pt(...poly2[k], y), pt(...poly2[k], y), UP);
     };
-    // asphalt: cross-section -> boulevard carriageway edge
-    const sA = h15[cwh].S, sB = h15[-cwh].S;
-    const edge15 = c.offsetPoly(lat15, sA, sB).map(p => [p[0], p[2]]);
-    edge15[0] = [h15[cwh].x, h15[cwh].z]; edge15[edge15.length - 1] = [h15[-cwh].x, h15[-cwh].z];
-    const A = [F(-cwh), F(cwh), ...edge15];
-    B.asph.rgb(1, 1, 1);
-    for (const [i, j, k] of earClip(A)) {
-      const p = [A[i], A[j], A[k]].map(q => pt(q[0], q[1], ry));
-      B.asph.quad(p[0], p[1], p[2], p[2], UP, p.concat([p[2]]).map(q => [q[0] / 8, q[2] / 8]));
+    // asphalt: cross-section -> boulevard carriageway edge (skip if both arm edges are already inside the boulevard carriageway)
+    if (!(h15[-cwh].clamped && h15[cwh].clamped)) {
+      const sA = h15[cwh].S, sB = h15[-cwh].S;
+      const edge15 = c.offsetPoly(lat15, sA, sB).map(p => [p[0], p[2]]);
+      edge15[0] = [h15[cwh].x, h15[cwh].z]; edge15[edge15.length - 1] = [h15[-cwh].x, h15[-cwh].z];
+      const A = [F(-cwh), F(cwh), ...edge15];
+      B.asph.rgb(1, 1, 1);
+      for (const [i, j, k] of earClip(A)) {
+        const p = [A[i], A[j], A[k]].map(q => pt(q[0], q[1], ry));
+        B.asph.quad(p[0], p[1], p[2], p[2], UP, p.concat([p[2]]).map(q => [q[0] / 8, q[2] / 8]));
+      }
     }
     // sidewalk fills (+ kerb faces towards the asphalt)
     const hiSide = h15[cwh].S > h15[-cwh].S ? 1 : -1;     // arm side (sign of u) whose gap end is Smax
     for (const sgn of [-1, 1]) {
       const ui = sgn * cwh, uo = sgn * hw, end = sgn === hiSide ? Smax : Smin;
+      if (h15[ui].clamped) continue;   // short stub arm already inside boulevard carriageway: no protruding sidewalk overlap
       const poly = [F(ui), ...c.offsetPoly(lat15, h15[ui].S, end).map(p => [p[0], p[2]]), ...c.offsetPoly(lat20, end, h20[uo].S).map(p => [p[0], p[2]]), F(uo)];
       poly[1] = [h15[ui].x, h15[ui].z]; poly[poly.length - 2] = [h20[uo].x, h20[uo].z];
       polyFill(B.pave, poly, sy, PAVE);
@@ -220,10 +229,10 @@ export function prepareRoadsV2(plan, lay, at, rightHand = true) {
         face([ke[i][0], ke[i][2]], [ke[i + 1][0], ke[i + 1][2]], [ls * tz, 0, -ls * tx]);   // towards the boulevard centre line
       }
     }
-    // markings on the arm: centre line to the stop line, stop line across the approach half
+    // markings on the arm: signed forward distance along e so short stubs never draw stop lines inside the boulevard carriageway
     const mid = [(h15[cwh].x + h15[-cwh].x) / 2, (h15[cwh].z + h15[-cwh].z) / 2];
-    const dist = Math.hypot(mid[0] - P[0], mid[1] - P[1]), ts = dist - 2.0, dy = ry + 0.04;
-    if (ts > 1.5) {
+    const dist = (mid[0] - P[0]) * e[0] + (mid[1] - P[1]) * e[1], ts = dist - 2.0, dy = ry + 0.04;
+    if (dist > 3.5 && ts > 1.5) {
       const Q = (t, u) => [P[0] + e[0] * t + re[0] * u, dy, P[1] + e[1] * t + re[1] * u];
       B.dash.rgb(...YELLOW);
       if (m.arm.type !== 'street') B.dash.quad(Q(0, -0.075), Q(ts, -0.075), Q(ts, 0.075), Q(0, 0.075), UP, [[0, 0], [ts / 8, 0], [ts / 8, 1], [0, 1]]);
