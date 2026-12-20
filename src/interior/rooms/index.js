@@ -7,8 +7,9 @@ import * as THREE from 'three';
 import * as mid from './apartmentMid.js';
 import * as low from './apartmentLow.js';
 import * as dwelling from './dwelling.js';
+import * as hotelRoom from './hotelRoom.js';
 
-const ID = /^([a-z]+)_(high|mid|low)_([abc])(_duplex)?$/;
+const ID = /^([a-zA-Z]+)_(high|mid|low)_([abc])(_duplex)?$/;
 
 function mirrored(api, W) {
   const outer = new THREE.Group(); outer.add(api.root); outer.scale.x = -1; outer.position.x = W; api.root = outer;
@@ -24,6 +25,9 @@ const wrap = (mod, W) => ({ build(layoutId, door) { const api = mod.build(layout
 const MID = wrap(mid, 9.0), LOW = wrap(low, 7.5);
 
 export function resolveRoom(layoutId, tier = 'mid') {
+  if (typeof layoutId === 'string' && /^(?:hotelRoom|hotel)(?:_|$)/i.test(layoutId)) {
+    return hotelRoom;
+  }
   const m = ID.exec(layoutId);
   if (!m) return (tier === 'low' ? LOW : MID);       // unknown id: old behaviour
   const [, type, t, , dup] = m;
