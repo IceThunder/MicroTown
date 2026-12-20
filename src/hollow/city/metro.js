@@ -498,6 +498,7 @@ export function buildCityMetroStations(ctx, H) {
     const rotY = F.axis === 'z' ? -Math.PI / 2 : 0;
     trains.place = () => {
       const M = trains.meshes; if (!M) return;
+      if (ctx.transitRide?.placeStationMetro?.(st.id, M, F)) return;
       const p0 = F.axis === 'x' ? [F.cx + prof(trains.t % CYC, 1), F.cz - 6.4] : [F.cx + 6.4, F.cz + prof(trains.t % CYC, 1)];
       const p1 = F.axis === 'x' ? [F.cx + prof((trains.t + CYC / 2) % CYC, -1), F.cz + 6.4] : [F.cx - 6.4, F.cz + prof((trains.t + CYC / 2) % CYC, -1)];
       M[0].position.set(p0[0], YT + 0.3, p0[1]); M[0].rotation.y = rotY;

@@ -36,6 +36,9 @@ export function buildPlayer(ctx) {
     /** fly speed (m/s, 10..400); walk speed is P.walkSpeed */
     speed: 25, walkSpeed: WALK,
     getYaw: () => yaw, setYaw: (y) => { yaw = y; },
+    getPitch: () => fpPitch, setPitch: (p) => { fpPitch = THREE.MathUtils.clamp(p, -FP_LIM, FP_LIM); },
+    resetMotion: () => { vy = 0; grounded = true; snap = true; stuckT = 0; },
+    keys,
     teleportCount: 0, // incremented by every teleport (interior auto-enter ignores landings)
     firstPerson: false, setEnabled, toggleFly, toggleFirstPerson, teleport,
   };
@@ -56,7 +59,7 @@ export function buildPlayer(ctx) {
   const input = prompt.querySelector('input');
   let lastLabel = '';
   function refreshLabel() {
-    const s = !enabled ? '' : fly
+    const s = (!enabled || ctx.transitRide?.isRiding) ? '' : fly
       ? S(`飞行 ${Math.round(P.speed)} m/s（F 步行，+/- 调速，空格/Ctrl 升降）`, `FLY ${Math.round(P.speed)} m/s  (F walk, +/- speed, Space/Ctrl up/down)`, `飛行 ${Math.round(P.speed)} m/s（F 歩行、+/- 速度、Space/Ctrl 上下）`) + '  ' + fmt()
       : S('步行（V 俯视，F 飞行，T 传送，L 传送列表，M 地图）', 'WALK  (V map, F fly, T teleport, L places, M map)', '歩行（V 俯瞰、F 飛行、T テレポート、L 一覧、M 地図）') + '  ' + fmt();
     if (s !== lastLabel) { lastLabel = s; label.textContent = s; label.style.display = s ? 'block' : 'none'; }
@@ -112,7 +115,7 @@ export function buildPlayer(ctx) {
   const SENS = 0.0022;
   const turn = (dx, dy) => {
     yaw -= dx * SENS;
-    if (fp) fpPitch = THREE.MathUtils.clamp(fpPitch - dy * SENS, -FP_LIM, FP_LIM);
+    if (fp || ctx.transitRide?.isRiding) fpPitch = THREE.MathUtils.clamp(fpPitch - dy * SENS, -FP_LIM, FP_LIM);
     else pitch = THREE.MathUtils.clamp(pitch + dy * SENS, -10 * Math.PI / 180, 70 * Math.PI / 180);
   };
   window.addEventListener('mousemove', (e) => {
@@ -142,6 +145,7 @@ export function buildPlayer(ctx) {
       enabled = true; paused = false; prevX = prevY = null; requestLock();
       ctx.camera.near = 0.15; ctx.camera.updateProjectionMatrix();   // walking: walls right in front of the eye must not clip (log depth buffer)
     } else {
+      ctx.transitRide?.onPlayerLeave?.();
       exitLock(); endDrag(); fp = P.firstPerson = false; char.root.visible = true; controls.enabled = true; keys.clear(); closePrompt();
       if (saved) { controls.enableDamping = saved.d; controls.minDistance = saved.m; controls.maxPolarAngle = saved.p; }
       controls.target.set(pos.x, pos.y, pos.z);
@@ -227,7 +231,10 @@ export function buildPlayer(ctx) {
     hasSafe = false; safeT = 0;
     const H = ctx.plan.HALF - 2;
     x = THREE.MathUtils.clamp(+x || 0, -H, H); z = THREE.MathUtils.clamp(+z || 0, -H, H);
-    if (face !== false) leaveInteriors(); // a teleport while inside any interior first exits it cleanly
+    if (face !== false) {
+      ctx.transitRide?.onPlayerLeave?.();
+      leaveInteriors(); // a teleport while inside any interior first exits it cleanly
+    }
     const p = { x, z };
     if (face === false) { P.teleportCount++; pos.set(p.x, y ?? world.groundY(p.x, p.z), p.z); vy = 0; grounded = y == null; snap = true; return pos; } // exact placement (interiors)
     // level of the destination (roadsV2): an explicit y > 2 means a deck; a point that is open water at grade but has a deck over it
@@ -274,10 +281,10 @@ export function buildPlayer(ctx) {
     if (c === 'KeyV' && !e.repeat) { setEnabled(!enabled); return; }
     if (!enabled) return;
     if (c === 'Escape') { if (!isLocked()) { paused = true; prevX = prevY = null; updateLockHint(); } return; }
-    if (c === 'KeyF' && !e.repeat) toggleFly();
-    else if (c === 'KeyG' && !e.repeat) toggleFirstPerson();
+    if (c === 'KeyF' && !e.repeat) { if (!ctx.transitRide?.isRiding) toggleFly(); }
+    else if (c === 'KeyG' && !e.repeat) { if (!ctx.transitRide?.isRiding) toggleFirstPerson(); }
     else if (c === 'KeyT' && !e.repeat) { e.preventDefault(); openPrompt(); }
-    else if (c === 'KeyU' && !e.repeat) unstick(true);
+    else if (c === 'KeyU' && !e.repeat) { if (!ctx.transitRide?.isRiding) unstick(true); }
     else if (c === 'Equal' || c === 'NumpadAdd') P.speed = Math.min(400, P.speed * 1.25);
     else if (c === 'Minus' || c === 'NumpadSubtract') P.speed = Math.max(10, P.speed / 1.25);
     else {
@@ -308,7 +315,7 @@ export function buildPlayer(ctx) {
     if (!enabled || (!syn && !(e.buttons & dragMask))) { endDrag(); return; }
     const mx = syn ? e.movementX : e.clientX - lastX, my = syn ? e.movementY : e.clientY - lastY;
     yaw -= mx * 0.005;
-    if (fp) fpPitch = THREE.MathUtils.clamp(fpPitch - my * 0.005, -FP_LIM, FP_LIM);
+    if (fp || ctx.transitRide?.isRiding) fpPitch = THREE.MathUtils.clamp(fpPitch - my * 0.005, -FP_LIM, FP_LIM);
     else pitch = THREE.MathUtils.clamp(pitch + my * 0.005, PITCH_MIN, PITCH_MAX);
     lastX = e.clientX; lastY = e.clientY;
   });
@@ -353,6 +360,7 @@ export function buildPlayer(ctx) {
   const lastSafe = new THREE.Vector3(); let hasSafe = false, safeT = 0;
   function update(dt, elapsed) {
     if (!enabled) return;
+    if (ctx.transitRide?.isRiding) { refreshLabel(); return; }
     dt = Math.min(dt, 0.1);
     const k = (c) => keys.has(c);
     const sprint = k('ShiftLeft') || k('ShiftRight');

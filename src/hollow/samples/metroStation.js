@@ -469,6 +469,7 @@ export function buildMetroStation(ctx, H) {
   ctx.onUpdate((dt) => {
     trains.t += dt;
     const M = trains.meshes; if (!M || !M[0].parent) return;
+    if (ctx.transitRide?.placeStationMetro?.(SID, M, { axis: 'x', cx: XM, cz: 0 })) return;
     M[0].position.x = XM + prof((trains.t) % CYC, 1);
     M[1].position.x = XM + prof((trains.t + CYC / 2) % CYC, -1);
   });

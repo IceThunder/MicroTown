@@ -19,6 +19,7 @@ export function buildRailway(ctx) {
   const stById = new Map(tr.stations.map(s => [s.id, s]));
   const center = plan.center || { x: 0, z: -60 };
   const trainList = [];
+  const lrtLines = [];
   const doneEntr = new Set();
   const road = roadInfo(plan);
 
@@ -35,6 +36,8 @@ export function buildRailway(ctx) {
     const sts = (line.stationIds || []).map(id => stById.get(id)).filter(Boolean);
     const P = buildPath(line.path, !!line.loop, sts, center, road);
     P.road = road;
+    const lineEntry = { line, P, stations: sts, trains: [] };
+    lrtLines.push(lineEntry);
     const stRange = new Uint8Array(P.N);
     P.stIdx.forEach(i => { for (let d = -8; d <= 8; d++) stRange[(i + d + P.N) % P.N] = 1; });
     buildGuideway(P, tiles, colls, wirePts, stRange);
@@ -47,7 +50,7 @@ export function buildRailway(ctx) {
         for (const en of st.entrances || []) if (en.kind !== 'lobby') buildEntrance(en, [mc.r, mc.g, mc.b], tiles, colls, road);
       }
     });
-    for (const t of createTrains(ctx, P, line)) { t.P = P; trainList.push(t); }
+    for (const t of createTrains(ctx, P, line, undefined, sts)) { t.P = P; lineEntry.trains.push(t); trainList.push(t); }
   });
 
   // ---- merge into per-tile meshes ----
@@ -81,6 +84,7 @@ export function buildRailway(ctx) {
     sys.update(0);
     ctx.onUpdate((dt, el) => sys.update(el));
   }
+  ctx.transitRuntime = { lrtLines, lrtTrains: trainList, stationsById: stById };
   ctx.onTimeChange((c) => { if (sys) sys.glassMat.emissiveIntensity = c.nightFactor * 1.4; lampMat.emissiveIntensity = c.nightFactor * 2.2; });
   ctx.addLayer('railway', root);
 }
