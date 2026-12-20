@@ -359,23 +359,45 @@ export function buildTraffic(ctx) {
   }
   laneModels.length = 0;
   // roads that meet another road at an acute angle (merge / diverge / oblique approach) or pass within carriageway clearance without a shared node:
-  // on these roads, straight-driving vehicles must not skip the dynamic hard guard or throttle the probe
-  const rOverlap = new Uint8Array(NR);
-  const rHasLC = new Uint8Array(NR);
+  // on those overlap zones (+-20 m around the acute endpoint or crossing point), straight-driving vehicles must not skip the dynamic hard guard or throttle the probe
+  const rOvMask = new Uint32Array(NR);
+  const rInvLen32 = new Float32Array(NR);
+  const rHasLC = new Uint8Array(NR * 2);
+  const rIsRamp = new Uint8Array(NR);
+  for (let r = 0; r < NR; r++) {
+    rInvLen32[r] = 32 / Math.max(1e-3, rLen[r]);
+    if (roads[r].kind === 'ramp') rIsRamp[r] = 1;
+  }
+  const inOverlap = (r, d, s) => {
+    const m = rOvMask[r];
+    if (m === 0) return false;
+    const sAB = d > 0 ? s : rLen[r] - s;
+    const b = (sAB * rInvLen32[r]) | 0;
+    return (m & (1 << (b < 0 ? 0 : b > 31 ? 31 : b))) !== 0;
+  };
   if (plan.roadsV2) {
-    const ptSeg2 = (px, pz, ax, az, bx, bz) => {
+    const markOv = (r, s, rad = 22) => {
+      const L = rLen[r];
+      if (L <= 40) { rOvMask[r] = 0xffffffff; return; }
+      const b0 = Math.max(0, Math.min(31, ((s - rad) * rInvLen32[r]) | 0));
+      const b1 = Math.max(0, Math.min(31, ((s + rad) * rInvLen32[r]) | 0));
+      let m = rOvMask[r];
+      for (let b = b0; b <= b1; b++) m |= (1 << b);
+      rOvMask[r] = m >>> 0;
+    };
+    const ptSegT = (px, pz, ax, az, bx, bz) => {
       const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
       const t = l2 > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0;
       const ex = px - (ax + t * dx), ez = pz - (az + t * dz);
-      return ex * ex + ez * ez;
+      return [ex * ex + ez * ez, t];
     };
-    const segCross = (ax, az, bx, bz, cx, cz, dx, dz) => {
+    const segCrossTU = (ax, az, bx, bz, cx, cz, dx, dz) => {
       const d1x = bx - ax, d1z = bz - az, d2x = dx - cx, d2z = dz - cz;
       const den = d1x * d2z - d1z * d2x;
-      if (Math.abs(den) < 1e-6) return false;
+      if (Math.abs(den) < 1e-6) return null;
       const t = ((cx - ax) * d2z - (cz - az) * d2x) / den;
       const u = ((cx - ax) * d1z - (cz - az) * d1x) / den;
-      return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+      return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [t, u] : null;
     };
     for (let r = 0; r < NR; r++) {
       const pad = 0.5 * roads[r].width + 14;
@@ -391,17 +413,31 @@ export function buildTraffic(ctx) {
         const sn = (fa === fb || fa === tb) ? fa : (ta === fb || ta === tb) ? ta : -1;
         if (sn >= 0) {
           const s1 = fa === sn ? 1 : -1, s2 = fb === sn ? 1 : -1;
-          if ((s1 * rFx[r]) * (s2 * rFx[r2]) + (s1 * rFz[r]) * (s2 * rFz[r2]) > 0.25) { rOverlap[r] = 1; rOverlap[r2] = 1; }
+          const dot = (s1 * rFx[r]) * (s2 * rFx[r2]) + (s1 * rFz[r]) * (s2 * rFz[r2]);
+          if (dot > 0.25) {
+            const sinA = Math.sqrt(Math.max(0.05, 1 - dot * dot));
+            const rad = Math.min(80, Math.max(22, (0.5 * (roads[r].carriageway + roads[r2].carriageway) + 5) / sinA));
+            markOv(r, fa === sn ? 0 : rLen[r], rad);
+            markOv(r2, fb === sn ? 0 : rLen[r2], rad);
+          } else if (Math.abs(dot) < 0.85 && (roads[r].carriageway > 18 || roads[r2].carriageway > 18)) {
+            markOv(r, fa === sn ? 0 : rLen[r], 22);
+            markOv(r2, fb === sn ? 0 : rLen[r2], 22);
+          }
         } else {
-          const thr = 0.5 * (roads[r].width + roads[r2].width) + 3;
-          if (segCross(rAx[r], rAz[r], rBx[r], rBz[r], rAx[r2], rAz[r2], rBx[r2], rBz[r2]) ||
-              Math.min(
-                ptSeg2(rAx[r], rAz[r], rAx[r2], rAz[r2], rBx[r2], rBz[r2]),
-                ptSeg2(rBx[r], rBz[r], rAx[r2], rAz[r2], rBx[r2], rBz[r2]),
-                ptSeg2(rAx[r2], rAz[r2], rAx[r], rAz[r], rBx[r], rBz[r]),
-                ptSeg2(rBx[r2], rBz[r2], rAx[r], rAz[r], rBx[r], rBz[r])
-              ) < thr * thr) {
-            rOverlap[r] = 1; rOverlap[r2] = 1;
+          const cr = segCrossTU(rAx[r], rAz[r], rBx[r], rBz[r], rAx[r2], rAz[r2], rBx[r2], rBz[r2]);
+          if (cr) {
+            markOv(r, cr[0] * rLen[r]);
+            markOv(r2, cr[1] * rLen[r2]);
+          } else if (!(roads[r].chainId && roads[r].chainId === roads[r2].chainId)) {
+            const thr = 0.5 * (roads[r].carriageway + roads[r2].carriageway) + 2.5, thr2 = thr * thr;
+            const p1 = ptSegT(rAx[r], rAz[r], rAx[r2], rAz[r2], rBx[r2], rBz[r2]);
+            const p2 = ptSegT(rBx[r], rBz[r], rAx[r2], rAz[r2], rBx[r2], rBz[r2]);
+            const p3 = ptSegT(rAx[r2], rAz[r2], rAx[r], rAz[r], rBx[r], rBz[r]);
+            const p4 = ptSegT(rBx[r2], rBz[r2], rAx[r], rAz[r], rBx[r], rBz[r]);
+            if (p1[0] < thr2) { markOv(r, 0); markOv(r2, p1[1] * rLen[r2]); }
+            if (p2[0] < thr2) { markOv(r, rLen[r]); markOv(r2, p2[1] * rLen[r2]); }
+            if (p3[0] < thr2) { markOv(r, p3[1] * rLen[r]); markOv(r2, 0); }
+            if (p4[0] < thr2) { markOv(r, p4[1] * rLen[r]); markOv(r2, rLen[r2]); }
           }
         }
       }
@@ -534,7 +570,9 @@ export function buildTraffic(ctx) {
         w = rWt[rid] * al[rTyp[rid]];
         if (w > 0) {                                  // random walkers also prefer to go straight (fewer junction conflicts)
           const ndc = rFrom[rid] === node ? 1 : -1, tx1 = tdx(r, d), tz1 = tdz(r, d), tx2 = tdx(rid, ndc), tz2 = tdz(rid, ndc);
-          if (tx1 * tx2 + tz1 * tz2 > 0.97) w *= WALK_STRAIGHT; else if (SIDE * (tz1 * tx2 - tx1 * tz2) <= 0) w *= WALK_FAR;
+          if (rIsRamp[rid]) w *= 2.5;
+          else if (tx1 * tx2 + tz1 * tz2 > 0.97) w *= WALK_STRAIGHT;
+          else if (SIDE * (tz1 * tx2 - tx1 * tz2) <= 0) w *= WALK_FAR;
         }
         if (goal && w > 0) {
           const fn = ints[rFrom[rid] === node ? rTo[rid] : rFrom[rid]];
@@ -1409,6 +1447,7 @@ export function buildTraffic(ctx) {
   // route choice prefers going straight, then kerb-side turns; far-side (left in RH traffic) turns cost the most: fewer conflicts at junctions
   let tpR = 0, tpD = 1, tpNode = 0;
   function turnPen(rid) {
+    if (NODE_KEEP[tpNode] === 1) return 0;
     const nd = rFrom[rid] === tpNode ? 1 : -1;
     const tx1 = tdx(tpR, tpD), tz1 = tdz(tpR, tpD), tx2 = tdx(rid, nd), tz2 = tdz(rid, nd);
     if (tx1 * tx2 + tz1 * tz2 > 0.97) return 0;
@@ -1669,7 +1708,7 @@ export function buildTraffic(ctx) {
     }
     // static colliders: sample the swept front (every PSTEP/2) against boxes of the carriageway-only grid
     hitS = 1e9;
-    {
+    if (vInTurn[i] !== 0 || vLatD[i] !== 0 || K_2W[vKind[i]] || kBlk[laneKey(vRoad[i], vDir[i], vLane[i])] || rLen[vRoad[i]] - vS[i] <= TURN_R + la + 4) {
       const rw = 0.5 * vWid[i] + 0.4;
       for (let q = 0; q <= nq && hitS > 1e8; q++) for (let h = 0; h < 2; h++) {
         let x = sxA[q], z = szA[q];
@@ -1741,12 +1780,12 @@ export function buildTraffic(ctx) {
   const vBoxJ = new Int32Array(N).fill(-1);   // who we are waiting for (debug)
   // mid-block (far from the next junction, straight lane): nothing can cross the path, so the probe (static obstacles, scripted
   // lot drives, lane changers) runs at half rate
-  const probeMid = (i, v) => vInTurn[i] === 0 && vLatD[i] === 0 && !rOverlap[vRoad[i]] && !rHasLC[vRoad[i]] && rLen[vRoad[i]] - vS[i] > TURN_R + 30 + 2 * v;
+  const probeMid = (i, v) => vInTurn[i] === 0 && vLatD[i] === 0 && !inOverlap(vRoad[i], vDir[i], vS[i]) && !rHasLC[vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1)] && rLen[vRoad[i]] - vS[i] > TURN_R + 30 + 2 * v;
   // a conflict found stays valid for 2 more frames (the vehicle keeps waiting); a clear result is re-checked every frame
   const vBoxT = new Uint8Array(N);
   function boxCached(i) {
     if (vBoxT[i] > 0) { vBoxT[i]--; return true; }
-    if (boxConflict(i)) { vBoxT[i] = 2; return true; }
+    if (boxConflict(i)) { vBoxT[i] = vV[i] < 0.3 ? 5 : 2; return true; }
     return false;
   }
   function boxConflict(i) {
@@ -1821,6 +1860,14 @@ export function buildTraffic(ctx) {
 
   // Hard guard: would moving vehicle i forward by dlt (m) put its footprint into another one?
   function moveBlocked(i, dlt, relief) {
+    // straight car lane, clear of junctions / overlapping roads / active lane changes / static obstacles: every vehicle that could move into this one
+    // runs its own guard; skip pose, static, and dynamic scans when moving forward (dlt > 0) on a clean mid-block segment with no probe hit
+    if (!relief && dlt > 0 && !vInTurn[i] && vLatD[i] === 0 && vHit[i] < 0 && !K_2W[vKind[i]] &&
+        !kBlk[laneKey(vRoad[i], vDir[i], vLane[i])] && !inOverlap(vRoad[i], vDir[i], vS[i]) &&
+        !rHasLC[vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1)] && vS[i] + dlt < rLen[vRoad[i]] - rTR[vRoad[i]] - 6) {
+      const L = leadOf[i];
+      if (L < 0 || vS[L] - vS[i] - 0.5 * (vLen[L] + vLen[i]) > dlt + 0.5) return false;
+    }
     if (vInTurn[i]) { const t0 = tProg[i]; tProg[i] = t0 + dlt; poseTurn(i); tProg[i] = t0; }
     else {
       const s0 = vS[i], s1 = s0 + dlt, ts = rLen[vRoad[i]] - rTR[vRoad[i]];
@@ -1838,9 +1885,7 @@ export function buildTraffic(ctx) {
         }
       }
     }
-    // straight lane, clear of junctions / overlapping roads / active lane changes: every vehicle that could move into this one
-    // runs its own guard; skip dynamic scan only when moving forward (dlt > 0) on a clean mid-block segment with no probe hit
-    if (!relief && dlt > 0 && !vInTurn[i] && vLatD[i] === 0 && vHit[i] < 0 && !rOverlap[vRoad[i]] && !rHasLC[vRoad[i]] &&
+    if (!relief && dlt > 0 && !vInTurn[i] && vLatD[i] === 0 && vHit[i] < 0 && !inOverlap(vRoad[i], vDir[i], vS[i]) && !rHasLC[vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1)] &&
         vS[i] + dlt < rLen[vRoad[i]] - rTR[vRoad[i]] - 6) {
       const L = leadOf[i];
       if (L < 0 || vS[L] - vS[i] - 0.5 * (vLen[L] + li) > dlt + 0.5) return false;
@@ -1863,17 +1908,35 @@ export function buildTraffic(ctx) {
   }
 
   // ---- Give way by backing out (no teleports) ------------------------------
-  // A pair of vehicles that block each other inside a junction (merging / opposing turns) resolves
+  // A pair (or short cycle) of vehicles that block each other inside a junction (merging / opposing turns) resolves
   // itself: the one that entered later reverses slowly along its own path (hard guard checked) and waits.
   function rankLower(i, j) {
     const ai = vInTurn[i] ? vTurnAge[i] : -1, aj = vInTurn[j] ? vTurnAge[j] : -1;
     return ai < aj - 0.02 || (ai <= aj + 0.02 && i > j);
   }
   const inJunction = (i) => vInTurn[i] === 1 || rLen[vRoad[i]] - vS[i] < TURN_R + 6 + 0.5 * vLen[i];   // (the body counts: a long vehicle 17 m from the node still blocks the turn paths)
+  function blockerOf(x) {
+    if (vV[x] > 0.3) return -1;
+    if (vGB[x] >= 0 && vStuckT[x] > 1) return vGB[x];
+    if (vHit[x] >= 0 && vBlkT[x] > 1) return vHit[x];
+    if ((vWhy[x] & 4) && vBoxJ[x] >= 0) return vBoxJ[x];
+    if ((vWhy[x] & 8) && leadOf[x] >= 0) return leadOf[x];
+    return -1;
+  }
+  function inBlockerCycle(i, j) {
+    let cur = j;
+    for (let step = 0; step < 6; step++) {
+      if (cur < 0) return false;
+      if (cur === i) return true;
+      cur = blockerOf(cur);
+    }
+    return false;
+  }
   function tryReverse(i, j) {
     if (j < 0 || vRevLeft[i] > 0 || vHold[i] > 0 || vV[j] > 0.3 || !inJunction(i)) return;
-    if (!(vGB[j] === i || vHit[j] === i || vStuckT[j] > REV_T)) return;
-    if (!rankLower(i, j) && !(vRevLeft[j] <= 0 && (vStuckT[i] > REV_T + 15 || vBlkT[i] > REV_T + 15))) return;
+    const cyc = vStop[i] > 10 && inBlockerCycle(i, j);
+    if (!(vGB[j] === i || vHit[j] === i || vStuckT[j] > REV_T || cyc)) return;
+    if (!rankLower(i, j) && !(vRevLeft[j] <= 0 && (vStuckT[i] > REV_T + 15 || vBlkT[i] > REV_T + 15 || (cyc && (!vInTurn[i] || vStop[i] > 16))))) return;
     vRevLeft[i] = REV_D; vRevFor[i] = j; vRevTot[i] = 0;
   }
   // blocker id (-1 if clear) at the approach-lane spot a vehicle returns to on unTurn
@@ -1936,6 +1999,7 @@ export function buildTraffic(ctx) {
       }
       unTurn(i);
       if (vSRev[i]) { vSRev[i] = 0; chooseNext(i); }
+      else if (vStop[i] > 15) replan(i);
     }   // backed out of a turn that a fixed obstacle blocks: plan another one
     if (!vInTurn[i] && vS[i] - st < 0) { vRevLeft[i] = 0; vHold[i] = 4; return true; }
     if (moveBlocked(i, -st, true)) {
@@ -1980,7 +2044,7 @@ export function buildTraffic(ctx) {
     vLane[i] = k; vLcBlk[i] = 0; vLcCD[i] = 5 + 3 * rng();
     planTurn(i, false);
     if (lcN < LC_LIST) lcList[lcN++] = i;
-    rHasLC[r] = 1;
+    rHasLC[r * 2 + (d > 0 ? 0 : 1)] = 1;
     lcCount++;
   }
   const vStatT = new Float32Array(N), vSRev = new Uint8Array(N);        // time stopped in front of a static obstacle / backing out of a blocked turn
@@ -2107,7 +2171,7 @@ export function buildTraffic(ctx) {
       }
     }
     rHasLC.fill(0);
-    { let n = 0; for (let a = 0; a < lcN; a++) { const j = lcList[a]; if (vLatD[j] !== 0 && vAct[j] && !vInTurn[j]) { lcList[n++] = j; rHasLC[vRoad[j]] = 1; } } lcN = n; }
+    { let n = 0; for (let a = 0; a < lcN; a++) { const j = lcList[a]; if (vLatD[j] !== 0 && vAct[j] && !vInTurn[j]) { lcList[n++] = j; rHasLC[vRoad[j] * 2 + (vDir[j] > 0 ? 0 : 1)] = 1; } } lcN = n; }
     sweep(dtF);                            // parked / abstract / outside cars: departures, arrivals, city entries
     const par = frameNo & 1;               // paths and probes refresh every other frame per vehicle
     const farR = FAR_SLOW * (ctx.lod ? ctx.lod.scale : 1), farR2 = farR * farR;
@@ -2119,6 +2183,7 @@ export function buildTraffic(ctx) {
       const far = dx * dx + dz * dz + camY * camY > farR2;
       vFar[i] = far ? 1 : (dx * dx + dz * dz + camY * camY > midR2 ? 2 : 0);   // 1: beyond the drawn range, simulated every 4th frame; 2: far but drawn, every 2nd frame
       if (vMode[i] !== 0) staticPath(i);                 // scripted lot drives stand still for the others' probes
+      else if (vV[i] < 0.05 && vLatD[i] === 0 && vRevLeft[i] <= 0 && !vInTurn[i] && vStop[i] > 0.2) { if (((frameNo + i) & 7) === 0 || frameNo === 1) buildPath(i); }
       else if (far ? ((frameNo + i) & 3) === 0 : ((i & 1) === par || frameNo === 1)) buildPath(i);
       registerPath(i);
     }
@@ -2347,9 +2412,12 @@ export function buildTraffic(ctx) {
             const dist = os - front;
             if (dist > -0.3 && v * v / 14 <= Math.max(dist, 0)) {
               obs = os; blockedByRoom = true; vWhy[i] |= 4;
-              // we wait for a vehicle inside the junction that our own footprint holds (hard guard): give way by backing out
+              // we wait for a vehicle inside the junction that our own footprint holds (directly or via a short cycle): give way by backing out or replanning
               const bj = vBoxJ[i];
-              if (bj >= 0 && v < 0.3 && vV[bj] < 0.3 && vGB[bj] === i && (vBlkT[i] += dt) > REV_T + 2) tryReverse(i, bj);
+              if (bj >= 0 && v < 0.3 && vV[bj] < 0.3) {
+                if ((vGB[bj] === i || (vStop[i] > 10 && inBlockerCycle(i, bj))) && (vBlkT[i] += dt) > REV_T + 2) tryReverse(i, bj);
+                else if (vWait[i] > 14 && vStop[bj] > 10 && replan(i)) { vBoxT[i] = 0; vWait[i] = 0; }
+              }
             }
           }
           if (obs < 1e8) {

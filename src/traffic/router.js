@@ -11,12 +11,29 @@
 export function createRouter(plan) {
   const NI = plan.intersections.length, NR = plan.roads.length;
   const rFrom = new Int32Array(NR), rTo = new Int32Array(NR), rTime = new Float32Array(NR), rOne = new Uint8Array(NR);
+  const ints = plan.intersections;
   for (const r of plan.roads) {
     rFrom[r.id] = r.from; rTo[r.id] = r.to; rOne[r.id] = r.oneway ? 1 : 0;
     // seconds-like cost, but speed enters as sqrt(): arterials are preferred without every flow piling onto them
     // (free-flow time would make an arterial 2.5x cheaper than a street and saturate the few corridors)
     const spd = r.speed ?? plan.ROAD_TYPES[r.type].speed;
-    rTime[r.id] = r.length / (Math.sqrt(spd) * 3.46) + (r.type === 'street' ? 3 : r.type === 'avenue' ? 2 : 1);
+    let pen = r.type === 'street' ? 3 : r.type === 'avenue' ? 2 : 1;
+    let effSpd = spd;
+    if (plan.roadsV2) {
+      const kf = ints[r.from].kind, kt = ints[r.to].kind;
+      if (r.oneway) {
+        pen = kt === 'shape' ? 0 : (kt === 'merge' || kt === 'diverge') ? 0.2 : pen;
+      } else if (kf === 'shape' && kt === 'shape') {
+        pen = 0;
+      } else if (kf === 'shape' || kt === 'shape') {
+        pen *= 0.5;
+      } else if ((r.kind === 'boulevard' || r.kind === 'bridge' || r.kind === 'approach') && (kf === 'merge' || kf === 'diverge' || kt === 'merge' || kt === 'diverge')) {
+        pen = 0.3;
+      }
+      if (r.kind === 'ramp') effSpd = spd * 1.45;
+      else if (r.kind === 'boulevard' || r.kind === 'bridge') effSpd = spd * 1.15;
+    }
+    rTime[r.id] = r.length / (Math.sqrt(effSpd) * 3.46) + pen;
   }
   // may a vehicle ENTER road rid at node n (n is an end of rid)?  one-way roads only at their `from` end
   const canEnter = (rid, n) => !rOne[rid] || rFrom[rid] === n;
