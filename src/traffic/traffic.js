@@ -454,7 +454,7 @@ export function buildTraffic(ctx) {
       const tz = d0 * tP[o + 1] + d1 * tP[o + 3] + d2 * tP[o + 5] + d3 * tP[o + 7];
       const l = Math.hypot(tx, tz) || 1;
       const a = SC.vehAt(x, z);
-      if (a && staticGap(a, x, z, tx / l, tz / l, li, wi) < 0.2) return true;
+      if (a && staticGap(a, x, z, tx / l, tz / l, li, wi, tY0[i] + (tY1[i] - tY0[i]) * u) < 0.2) return true;
     }
     return false;
   }
@@ -722,7 +722,7 @@ export function buildTraffic(ctx) {
       for (let s = 3; s < rLen[r] - 3; s += 2) {
         const x = bx + tx * s + SIDE * tz * off, z = bz + tz * s - SIDE * tx * off;
         const a = SC.vehAt(x, z);
-        if (a && staticGap(a, x, z, tx, tz, 4.7, 2.7) < 0.1) { kBlk[key] = 1; nBlockedLanes++; break; }
+        if (a && staticGap(a, x, z, tx, tz, 4.7, 2.7, rYs(r, d, s)) < 0.1) { kBlk[key] = 1; nBlockedLanes++; break; }
       }
     }
   }
@@ -747,7 +747,7 @@ export function buildTraffic(ctx) {
   }
   // Does a straight-lane spawn of vehicle i (pose already in q*) fit among the inserted vehicles?
   function spawnClear(i) {
-    if (staticGap(SC.vehAt(qX[i], qZ[i]), qX[i], qZ[i], qHx[i], qHz[i], vLen[i], vWid[i]) < 1.0) return false;
+    if (staticGap(SC.vehAt(qX[i], qZ[i]), qX[i], qZ[i], qHx[i], qHz[i], vLen[i], vWid[i], qY[i]) < 1.0) return false;
     const cx0 = gCell(qX[i], -1), cx1 = gCell(qX[i], 1), cz0 = gCell(qZ[i], -1), cz1 = gCell(qZ[i], 1);
     for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
       for (let j = gHead[cz * GC + cx]; j >= 0; j = gNext[j]) {
@@ -1603,6 +1603,7 @@ export function buildTraffic(ctx) {
         const a = SC.vehAt(x, z); if (!a) continue;
         for (let k = 0; k < a.length; k++) {
           const b = a[k];
+          if (qY[i] > b.y1 + 0.5) continue;                                  // box below the surface we drive on
           if (x + rw > b.minX && x - rw < b.maxX && z + rw > b.minZ && z - rw < b.maxZ) { hitS = (q + 0.5 * h) * PSTEP; break; }
         }
         if (hitS < 1e8) break;
@@ -1756,9 +1757,9 @@ export function buildTraffic(ctx) {
     {
       const sl = SC.vehAt(x, z);
       if (sl) {
-        const g = staticGap(sl, x, z, hx, hz, li, wi);
+        const g = staticGap(sl, x, z, hx, hz, li, wi, pY);
         if (g < GUARD_GAP) {
-          const g0 = staticGap(sl, qX[i], qZ[i], qHx[i], qHz[i], li, wi);
+          const g0 = staticGap(sl, qX[i], qZ[i], qHx[i], qHz[i], li, wi, pY);
           if (g < g0 - 0.01 || g < 0.04 || (g < 0.3 && g0 > g)) { vGB[i] = -1; return true; }
         }
       }
@@ -2415,7 +2416,7 @@ export function buildTraffic(ctx) {
       S.inflow = flow.gIn[hp]; S.outflow = flow.gOut[hp]; S.departures = flow.dep[hp]; S.arrivals = flow.arr[hp];   // previous game hour
       S.perHour = { gIn: Array.from(flow.gIn), gOut: Array.from(flow.gOut), dep: Array.from(flow.dep), arr: Array.from(flow.arr) };
       S.depPurp = Array.from(flow.depPurp); S.remLog = flow.remLog;
-      S.cum = { ...flow.cum, dStartDep: flow.dStartDep, dStartMat: flow.dStartMat, dStartGate: flow.dStartGate, dEndPark: flow.dEndPark, dEndAbs: flow.dEndAbs, dEndGate: flow.dEndGate, missLane: flow.missLane, missPast: flow.missPast, noExit: flow.noExit, wrongWay: flow.wrongWay, staticLC: flow.staticLC, abstracted: flow.abs, removedStuck: flow.removed, gaveUp: flow.gaveUp, fullArrivals: flow.fullHits };
+      S.cum = { ...flow.cum, dStartDep: flow.dStartDep, dStartMat: flow.dStartMat, dStartGate: flow.dStartGate, dEndPark: flow.dEndPark, dEndAbs: flow.dEndAbs, dEndGate: flow.dEndGate, missLane: flow.missLane, missPast: flow.missPast, noExit: flow.noExit, wrongWay: flow.wrongWay, staticLC: flow.staticLC, blockedLanes: nBlockedLanes, abstracted: flow.abs, removedStuck: flow.removed, gaveUp: flow.gaveUp, fullArrivals: flow.fullHits };
       S.lots = PKG.pub.map(st => ({ id: st.id, name: st.name, cap: st.cap, occ: st.occ, queue: st.qn }));
       return S;
     },
