@@ -369,10 +369,9 @@ export function buildTraffic(ctx) {
   /** surface height (incl. +0.03) at distance s along road r travelling in direction d (s counted from the start of that direction) */
   const rYs = (r, d, s) => (d > 0 ? rYa[r] + (rYb[r] - rYa[r]) * s / rLen[r] : rYb[r] + (rYa[r] - rYb[r]) * s / rLen[r]);
   const siteY = (st) => rYs(st.r, st.d, st.s);   // surface height at a parking site's driveway
-  for (let r = 0; r < NR; r++) if (rLen[r] < 32) rWt[r] = 0;   // no random spawns on very short links (slip / attach roads): not enough room for a vehicle clear of both junctions
   const cum = new Float64Array(NR);
   let cumTotal = 0;
-  for (let r = 0; r < NR; r++) { cumTotal += rLen[r] * rWt[r]; cum[r] = cumTotal; }
+  for (let r = 0; r < NR; r++) { cumTotal += rLen[r] < 32 ? 0 : rLen[r] * rWt[r]; cum[r] = cumTotal; }   // (no random spawns on very short links: not enough room clear of both junctions; they stay routable)
 
   // Signalised nodes and stop-line distance (from node centre) per approach (road, travel direction), RFC 0001 B.7:
   // half width of the widest road crossing the approach (roadQuery.approaches of the node, |cos| < 0.7) + 2 m (never inside the turn start TURN_R).
