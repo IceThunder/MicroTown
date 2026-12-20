@@ -551,6 +551,8 @@ export function buildStreetProps(ctx) {
       }
       // rails: kerb W-beam on the river side in ~25 % of 90 m windows, and a median barrier in ~35 % of 120 m windows
       const r0 = ch.roads[0];
+      // median barrier: the whole 1.2 m strip around the centre line must be median surface of the boulevard (no ramp / gore asphalt)
+      const medianOnly = (q) => [-0.6, 0, 0.6].every(l => { const P = poseAt(c, q, l); const sf = rq.surfacesAt(P.x, P.z); return sf.length > 0 && sf.every(o => o.structure === 'grade' && o.type === 'median'); });
       const rail = (S0, S1, lat) => {
         let run = null;
         const close = (sEnd) => {
@@ -560,7 +562,7 @@ export function buildStreetProps(ctx) {
         let last = S0;
         for (let S = S0; S < S1; S += 2) {
           const e = Math.min(S + 2, S1), m = poseAt(c, (S + e) / 2, lat);
-          if (blocked((S + e) / 2, 1) || hit(m.x, m.z, 1.2) || !ok(m.x, m.z)) close(last); else if (run === null) run = S;
+          if (blocked((S + e) / 2, 1) || hit(m.x, m.z, 1.2) || !ok(m.x, m.z) || (lat === 0 && ![S, (S + e) / 2, e].every(q => medianOnly(q)))) close(last); else if (run === null) run = S;
           last = e;
         }
         close(last);
@@ -613,7 +615,7 @@ export function buildStreetProps(ctx) {
     const decks = buildChains(plan, r => r.structure && r.structure !== 'grade');
     for (const ch of decks) {
       const cid = Number(ch.id) || 0, c = ch.curve;
-      const first = ch.roads[0], ramp = first.kind === 'ramp';
+      const first = ch.roads[0], ramp = first.kind === 'ramp', own = new Set(ch.roads.map(q => q.id));
       const joints = intervalSet(ch.nodes.filter(n => nodes[n.id].roads.length >= 3 || n === ch.nodes[0] || n === ch.nodes[ch.nodes.length - 1]).map(n => [n.S - 12, n.S + 12]));
       // lights on the deck (flush with the deck level)
       const sp = ramp ? 42 : 36;
@@ -623,8 +625,9 @@ export function buildStreetProps(ctx) {
         for (let S = 10 + ph; S < c.len - 10; S += sp) {
           if (joints(S)) continue;
           const r = roadAt(ch, S), W = r.width, kind = r.kind;
-          const lat = side * (ramp ? W / 2 - 0.55 : kind === 'bridge' ? W / 2 - 2.0 : W / 2 - 1.0);
+          const lat = side * (ramp ? W / 2 + 0.2 : kind === 'bridge' ? W / 2 - 2.0 : W / 2 - 1.0);
           const P = poseAt(c, S, lat);
+          if (rq.surfacesAt(P.x, P.z).some(o => o.type === 'carriageway' && Math.abs(o.y - P.y) < 1.6 && !own.has(o.roadId))) continue;   // another ramp / deck passes here
           const I = V(-side * P.nx, 0, -side * P.nz), fr = frameX(I), base = V(P.x, P.y, P.z);
           if (r.hasRailAbove) {   // an LRT guideway crosses above: low post-top lamp on the parapet line (3.2 m) instead of a 7 m mast
             place('dpost', P.x, P.z, mat(fr, base), COL.metal); place('dhead', P.x, P.z, mat(fr, base), COL.lamp);
@@ -654,7 +657,7 @@ export function buildStreetProps(ctx) {
       ownRoads = new Set(ch.roads.map(q => q.id));
       for (const side of [-1, 1]) {
         let run = null;
-        const lat = side * (first.width / 2 - 0.25);
+        const lat = side * (first.carriageway / 2 + 0.15);
         const closeRun = (sEnd) => {
           if (run === null || sEnd - run < 3) { run = null; return; }
           railRun((q) => poseAt(c, q, lat), run, sEnd, null); v2.rails++; run = null;
@@ -662,7 +665,7 @@ export function buildStreetProps(ctx) {
         let last = 0;
         for (let S = 12; S < Math.min(c.len, 60); S += 2) {
           const P = poseAt(c, S, lat);
-          if (P.y - Math.max(0, terrainHeight(P.x, P.z)) < 0.6 && !hit(P.x, P.z, 1.0)) { if (run === null) run = S; } else closeRun(last);
+          if (P.y - Math.max(0, terrainHeight(P.x, P.z)) < 0.6 && !hit(P.x, P.z, 1.0) && [-0.5, 0, 0.5].every(d => rq.surfacesAt(P.x + P.nx * d, P.z + P.nz * d).every(o => own.has(o.roadId) || o.type === 'sidewalk'))) { if (run === null) run = S; } else closeRun(last);
           last = S + 2;
         }
         closeRun(last);
