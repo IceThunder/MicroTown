@@ -1749,7 +1749,7 @@ export function buildTraffic(ctx) {
     const ai = vInTurn[i] ? vTurnAge[i] : -1, aj = vInTurn[j] ? vTurnAge[j] : -1;
     return ai < aj - 0.02 || (ai <= aj + 0.02 && i > j);
   }
-  const inJunction = (i) => vInTurn[i] === 1 || rLen[vRoad[i]] - vS[i] < TURN_R + 6;
+  const inJunction = (i) => vInTurn[i] === 1 || rLen[vRoad[i]] - vS[i] < TURN_R + 6 + 0.5 * vLen[i];   // (the body counts: a long vehicle 17 m from the node still blocks the turn paths)
   function tryReverse(i, j) {
     if (j < 0 || vRevLeft[i] > 0 || vHold[i] > 0 || vV[j] > 0.3 || !inJunction(i)) return;
     if (!(vGB[j] === i || vHit[j] === i || vStuckT[j] > REV_T) || !rankLower(i, j)) return;
