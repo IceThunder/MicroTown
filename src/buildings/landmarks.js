@@ -132,13 +132,14 @@ export function buildLandmarks(ctx) {
     root.add(m);
     if (lodFar) ctx.lod.register(m, { far: lodFar });
   };
+  const g = kit.global;
+  if (g.solid.p.length) addMesh(g.solid.geometry(), mats.solid, 0, 'g|solid');
+  for (const kd of ['A', 'B', 'C', 'H']) if (g[kd].p.length) addMesh(g[kd].geometry(), mats.facade[kd], 0, 'g|' + kd);
+  if (g.sign.p.length) addMesh(g.sign.geometry(), mats.sign, 0, 'g|sign');
+  if (g.neon.p.length) addMesh(g.neon.geometry(), neon, 0, 'g|neon');
+  if (g.led.p.length) addMesh(g.led.geometry(), led, 0, 'g|led');
   for (const [ck, ch] of kit.chunks) {
-    if (ch.solid.p.length) addMesh(ch.solid.geometry(), mats.solid, 0, ck + '|solid');
     if (ch.small.p.length) addMesh(ch.small.geometry(), mats.solid, LOD_SMALL, ck + '|small');
-    for (const kd of ['A', 'B', 'C', 'H']) if (ch[kd].p.length) addMesh(ch[kd].geometry(), mats.facade[kd], 0, ck + '|' + kd);
-    if (ch.sign.p.length) addMesh(ch.sign.geometry(), mats.sign);
-    if (ch.neon.p.length) addMesh(ch.neon.geometry(), neon);
-    if (ch.led.p.length) addMesh(ch.led.geometry(), led);
   }
 
   // far proxies of hollow public buildings: ctx.hollowProxy.get(tileKey).visible = false zeroes their vertex ranges (the hollow framework does
