@@ -65,7 +65,16 @@ export function buildCompounds(ctx) {
     const R = rng32((cp.id | 0) * 7919 + 17 + (Math.floor(cp.x) * 31 ^ Math.floor(cp.z)));
     const M = new Acc(), D = new Acc(), F = new Acc(true);
     const hw = cp.w / 2, hd = cp.d / 2;
-    const blks = (cp.blockIds || []).map((id) => plan.blocks[id]).filter(Boolean);
+    const blks = (cp.blockIds || []).map((id, i) => {
+      const b = plan.blocks[id];
+      if (!b) return null;
+      if (plan.roadsV2 && cp.lotIds && cp.lotIds[i] != null) {
+        const lid = cp.lotIds[i];
+        const l = (plan.lots[lid] && plan.lots[lid].id === lid) ? plan.lots[lid] : plan.lots.find((q) => q.id === lid);
+        if (l && l.clipped) return { ...b, minX: l.minX, maxX: l.maxX, minZ: l.minZ, maxZ: l.maxZ };
+      }
+      return b;
+    }).filter(Boolean);
     if (!blks.length) blks.push({ minX: cp.x - hw, maxX: cp.x + hw, minZ: cp.z - hd, maxZ: cp.z + hd });
     const LKI = (() => { for (const id of cp.lotIds || []) { const k = LKS && LKS.get(id); if (k && k.G.kind === 'compound') return k; } return null; })();
     const LG = LKI && LKI.G;                                                         // podium lobby geometry (or null)
