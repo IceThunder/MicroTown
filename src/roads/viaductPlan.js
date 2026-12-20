@@ -82,6 +82,55 @@ export function planViaducts(plan, opts = {}) {
       cum += r.length;
     });
     c.len = cum;
+    // roadsV2 P6 (#55): identify single-chord elevated attach links (traffic connectors inside the main bridge deck)
+    // and smoothly blend ramp chain noses to flush-match the main deck (0.03 m separation, <= 0.05 m step, zero z-fighting).
+    if (plan.roadsV2 && c.roads[0].kind === 'ramp') {
+      const nodes = plan.intersections;
+      const r0 = c.roads[0], rLast = c.roads[c.roads.length - 1];
+      const nf = nodes[r0.from], nt = nodes[rLast.to];
+      const isElevMain = (nd) => nd && nd.rampEnd && ((nodes[nd.mainNode]?.y ?? 0) >= 0.5);
+      if (c.roads.length === 1 && r0.chainId == null && ((nf?.rampEnd && nf.mainNode === r0.to && (nt?.y ?? 0) >= 0.5) || (nt?.rampEnd && nt.mainNode === r0.from && (nf?.y ?? 0) >= 0.5))) {
+        c.elevatedAttach = true;
+      } else {
+        const mainDeckY = (x, z) => {
+          let best = null;
+          for (const s of rq.surfacesAt(x, z)) {
+            const o = plan.roads[s.roadId];
+            if (o && (o.kind === 'bridge' || o.kind === 'approach') && (best === null || s.y > best)) best = s.y;
+          }
+          return best;
+        };
+        const blendEnd = (atStart) => {
+          const nd = atStart ? nf : nt;
+          if (!isElevMain(nd)) return;
+          const endRow = atStart ? c.rows[0][0] : c.rows[c.rows.length - 1][c.rows[c.rows.length - 1].length - 1];
+          const yMain = mainDeckY(endRow.x, endRow.z);
+          if (yMain === null) return;
+          const targetY = yMain - 0.03;   // 0.03 m below main deck: <= 0.05 m step and respects B5 >= 0.03 m separation
+          const delta = targetY - endRow.y;
+          if (Math.abs(delta) <= 0.015) return;
+          const blendLen = Math.min(c.len * 0.65, Math.max(28, Math.abs(delta) / 0.045));
+          for (const rows of c.rows) {
+            for (const row of rows) {
+              const d = atStart ? row.cum : c.len - row.cum;
+              if (d < blendLen) {
+                const w = 0.5 * (1 + Math.cos(Math.PI * d / blendLen));
+                row.y += delta * w;
+              }
+            }
+          }
+        };
+        blendEnd(true);
+        blendEnd(false);
+        // mark rows whose centerline lies inside the main bridge/approach deck footprint so parapets are omitted across the merge
+        for (const rows of c.rows) {
+          for (const row of rows) {
+            const ym = mainDeckY(row.x, row.z);
+            if (ym !== null && Math.abs(ym - row.y) < 0.6) row.inMainDeck = true;
+          }
+        }
+      }
+    }
   }
 
   // ---------------- keep-out data for piers ----------------
@@ -125,6 +174,7 @@ export function planViaducts(plan, opts = {}) {
   // ---------------- piers ----------------
   const piers = [], report = { why: {}, chains: chains.length, roads: el.length, longSpans: [], noPier: 0 };
   for (const c of chains) {
+    if (c.elevatedAttach) continue;
     const spacing = c.roads[0].width > 20 ? 30 : 22;
     // dense samples along the chain
     const smp = [];
