@@ -34,7 +34,7 @@ export function staticGap(list, x, z, hx, hz, L, W, y = NaN) {
   const rr = 0.5 * L + 0.5 * W + 1;
   for (let k = 0; k < list.length; k++) {
     const b = list[k];
-    if (y > b.y1 + 0.5) continue;                       // the box is entirely below the surface the vehicle drives on (ground props under a deck / ramp)
+    if (y > b.y1 + 0.5 && !globalThis.__NOSY) continue;                       // the box is entirely below the surface the vehicle drives on (ground props under a deck / ramp)
     const cx = (b.minX + b.maxX) * 0.5, cz = (b.minZ + b.maxZ) * 0.5;
     const sx = b.maxX - b.minX, sz = b.maxZ - b.minZ;
     const dx = cx - x, dz = cz - z, r = rr + 0.5 * Math.hypot(sx, sz);
