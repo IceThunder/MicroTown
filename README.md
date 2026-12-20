@@ -99,18 +99,40 @@ docs:                AGENTS.md（Agent 合约）、CONTRIBUTING.md（协作流�
 | [HOLLOW.md](HOLLOW.md) | 空心建筑框架合约与全城推广记录 |
 | [INTERIORS.md](INTERIORS.md) | 住宅房间与室内 builder 合约 |
 | [DISTRICTS.md](DISTRICTS.md) | 9 个行政区与分区细化合约（一区一文件） |
+| [SDK.md](SDK.md) | 程序化底座 `src/sdk/` 速查（几何、材质、招牌图集、预制件） |
+| [docs/rfc/](docs/rfc/) | 设计提案（RFC），例如 0001 河道路网重构 |
 
 ## 路线图
 
+> 进度看板：[MicroTown 开发看板](https://github.com/users/IceThunder/projects/2)（最后更新 2026-12-20）
+
 **已完成**
 - [x] 城市规划与渲染、夜景、信号灯与交通
-- [x] 人物、碰撞、住宅房间；全城空心化（商店、车站、地下街、公共建筑、枢纽、客运站、地下连接）
-- [x] 停车场、出行、进出城的交通平衡；城市地图、传送列表、门图标
-- [x] 9 个行政区，以及区域地图界面
+- [x] 人物、碰撞、住宅房间；全城空心化（商店、车站、地下街、公共建筑、交通枢纽、客运站、写字楼 / 小区 / 超高层地下连接）
+- [x] 交通平衡：停车场车位、出行目的、进出城城门；车道变换与性能优化（更新耗时约 4 ms）；偶发路口死锁修复
+- [x] 城市地图（`M`）、传送列表（`L`）、门图标；9 个行政区与区域地图界面
+- [x] 分区细化第一版：9 个区的街边细节、全城街区内部空地填充、公共建筑场地
+- [x] 中式道观 / 寺庙；公共建筑临街、侧面、背面的真实窗洞；第一个私密房间样板（酒店客房）
+- [x] 性能：全城俯视绘制调用由约 550 降到约 380（预算 500）
+- [x] 协作基础：GitHub 流程、CI 冒烟测试、Pages 在线试玩、`src/sdk/` 程序化底座、`ctx.spatial` / `ctx.events` 等扩展钩子（[#81](https://github.com/IceThunder/MicroTown/issues/81)）
 
-**进行中**
-- [ ] 路口通行模型重构：冲突区 / 时间槽预约
-- [ ] 分区细化：中央区、河西区先行，其余 7 个区按 DISTRICTS.md 逐个进行
+**进行中：河道路网重构（[RFC 0001](docs/rfc/0001-river-roads.md)，[#40](https://github.com/IceThunder/MicroTown/issues/40)）**
+
+目标：撤掉 11 座单车道跨河桥，中轴大桥改为双向 8 车道，两岸修双向 6 车道的滨河大道，河上不设十字路口，改用弯道立交。新路网目前在 `?roads=v2` 开关后面，默认关闭。
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| P0 | 统一道路查询接口 `roadQuery`，各模块切换完成 | ✅ |
+| P1 / P1b / P1c | 新路网规划数据、斜交桥、匝道接外侧车道、受保护地块、平面穿越和超短路段修正 | ✅ |
+| P2 / P2b / P2c | 连续弯道路面与标线、+6.5 m 桥梁与匝道、地形公园与亲水平台 | ✅ |
+| P4 / P5 / P6 | 多层碰撞（桥上桥下），沿曲线的附属物与出口标志，细调 | ✅ |
+| P3 | 新路网交通（单行匝道、合流 / 分流、T 字口信号）：48 h 长时间模拟验收中（[#52](https://github.com/IceThunder/MicroTown/issues/52) / [#93](https://github.com/IceThunder/MicroTown/pull/93)） | 🔄 |
+| P7 | 新路网默认开启，删除旧分支（[#56](https://github.com/IceThunder/MicroTown/issues/56)） | ⏳ 等 P3 |
+
+**进行中：其他**
+- [ ] 私密细节房间扩展：办公室、影院放映厅（[#31](https://github.com/IceThunder/MicroTown/issues/31)）
+- [ ] 交通车速提升、`traffic.js` 纯拆分（[#33](https://github.com/IceThunder/MicroTown/issues/33)、[#81](https://github.com/IceThunder/MicroTown/issues/81)，等 P3 合并后开始）
+- [ ] 加载性能：分区步骤 ≤ 1.5 s（[#67](https://github.com/IceThunder/MicroTown/issues/67)）
 
 **计划中**
 1. **按街区逐步细化**
