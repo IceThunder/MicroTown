@@ -1825,6 +1825,20 @@ export function buildTraffic(ctx) {
     if (!(vGB[j] === i || vHit[j] === i || vStuckT[j] > REV_T) || !rankLower(i, j)) return;
     vRevLeft[i] = REV_D; vRevFor[i] = j; vRevTot[i] = 0;
   }
+  // would the approach-lane spot a vehicle returns to (unTurn) overlap somebody who moved up into it meanwhile?
+  function unTurnClear(i) {
+    const key = vSrcKey[i], r1 = kRoad[key], d1 = kDir[key], k1 = kLane[key];
+    const s = rLen[r1] - rTR[r1] - 0.02, tx = tdx(r1, d1), tz = tdz(r1, d1), off = laneOff(r1, d1, k1);
+    const x = startX(r1, d1) + tx * s + SIDE * tz * off, z = startZ(r1, d1) + tz * s - SIDE * tx * off, y = rYs(r1, d1, s);
+    const cx0 = gCell(x, -1), cx1 = gCell(x, 1), cz0 = gCell(z, -1), cz1 = gCell(z, 1);
+    for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+      for (let j = gHead[cz * GC + cx]; j >= 0; j = gNext[j]) {
+        if (j === i || Math.abs(qY[j] - y) > LV_DY) continue;
+        if (obbGap(x, z, tx, tz, vLen[i], vWid[i], qX[j], qZ[j], qHx[j], qHz[j], vLen[j], vWid[j]) < 0.3) return false;
+      }
+    }
+    return true;
+  }
   function unTurn(i) {                      // step back out of a just-started turn onto the approach lane
     vOp[i] = 2;
     const key = vSrcKey[i], r1 = kRoad[key];
@@ -1835,7 +1849,7 @@ export function buildTraffic(ctx) {
   // just-started turn / re-plan before the junction so the vehicle takes another lane or exit. Never moves through it.
   function staticYield(i) {
     vStuckT[i] = 0;
-    if (vInTurn[i]) { if (tProg[i] < 5) { unTurn(i); chooseNext(i); } return; }
+    if (vInTurn[i]) { if (tProg[i] < 5 && unTurnClear(i)) { unTurn(i); chooseNext(i); } return; }
     if (rLen[vRoad[i]] - vS[i] < TURN_R + 40) chooseNext(i);
   }
   // returns true while vehicle i is reversing or holding after a reverse (normal driving is skipped)
@@ -1855,7 +1869,7 @@ export function buildTraffic(ctx) {
     if (vRevLeft[i] < 1 && j >= 0 && vRevTot[i] < 16 && vV[j] < 0.3 && (vHit[j] === i || vGB[j] === i)) vRevLeft[i] = 1.5;
     const st = REV_V * dt;
     vRevTot[i] += st;
-    if (vInTurn[i] && tProg[i] - st < 0.05) { unTurn(i); if (vSRev[i]) { vSRev[i] = 0; chooseNext(i); } }   // backed out of a turn that a fixed obstacle blocks: plan another one
+    if (vInTurn[i] && tProg[i] - st < 0.05) { if (!unTurnClear(i)) { vRevLeft[i] = 0; vHold[i] = 2; return true; } unTurn(i); if (vSRev[i]) { vSRev[i] = 0; chooseNext(i); } }   // backed out of a turn that a fixed obstacle blocks: plan another one
     if (!vInTurn[i] && vS[i] - st < 0) { vRevLeft[i] = 0; vHold[i] = 4; return true; }
     if (moveBlocked(i, -st, true)) {
       // something stands right behind us: ask it to back up too (queue shuffles back), give up after 10 s
@@ -2128,7 +2142,7 @@ export function buildTraffic(ctx) {
       if (vInTurn[i]) {
         vTurnAge[i] += dt;
         if (!NOSTAT && vHitS[i] < 1e8 && vV[i] < 0.3) {                // stopped by a fixed obstacle on the turn path: back out of the turn and take another lane / exit
-          if ((vStatT[i] += dt) > 2 * STATIC_YIELD_T) { vStatT[i] = 0; flow.staticLC++; if (tProg[i] < 5) { unTurn(i); chooseNext(i); } else { vRevLeft[i] = tProg[i] + 0.5; vRevFor[i] = -1; vRevTot[i] = 0; vRevBlk[i] = 0; vSRev[i] = 1; } }
+          if ((vStatT[i] += dt) > 2 * STATIC_YIELD_T) { vStatT[i] = 0; flow.staticLC++; if (tProg[i] < 5 && unTurnClear(i)) { unTurn(i); chooseNext(i); } else { vRevLeft[i] = tProg[i] + 0.5; vRevFor[i] = -1; vRevTot[i] = 0; vRevBlk[i] = 0; vSRev[i] = 1; } }
         } else vStatT[i] = 0;
         const q = v / tVT[i];
         const q2 = q * q;
