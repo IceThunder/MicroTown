@@ -13,6 +13,11 @@ const GREEN = 14, YELLOW = 3, ALLRED = 1; // per axis: 14 + 3 + 1 = 18 = CYCLE /
 export function hasSignal(ix, plan) {
   if (ix.inWater) return false;
   const roads = ix.roads.map(id => plan.roads[id]);
+  // roadsV2 junctions (RFC 0001 B.7): the plan may state it (`ix.signal`); merge / diverge / shape / gate nodes never have lights;
+  // a boulevard T-junction is signalised when an arterial / avenue joins it (streets yield instead). Grid nodes keep the legacy rule below.
+  if (ix.signal !== undefined && ix.signal !== null) return !!ix.signal;
+  if (ix.kind === 'merge' || ix.kind === 'diverge' || ix.kind === 'shape' || ix.kind === 'gate' || ix.kind === 'dead') return false;
+  if (ix.kind === 'tee') return roads.length === 3 && roads.some(r => r.kind !== 'boulevard' && (r.type === 'arterial' || r.type === 'avenue'));
   const hasX = roads.some(r => r.axis === 'x'), hasZ = roads.some(r => r.axis === 'z');
   if (!hasX || !hasZ || roads.length < 3) return false;
   const major = (t) => t === 'arterial' || t === 'avenue';
@@ -21,6 +26,7 @@ export function hasSignal(ix, plan) {
 
 /** Per-intersection offset: a mild "green wave" along arterials + jitter. */
 export function signalOffset(ix) {
+  if (ix.i == null || ix.j == null) return (ix.id * 3.1 + hash2(ix.id, 7, 99) * 6) % CYCLE;   // roadsV2 nodes without grid indices
   return (ix.i * 3.1 + ix.j * 1.7 + hash2(ix.i, ix.j, 99) * 6) % CYCLE;
 }
 
@@ -57,10 +63,27 @@ function approachAxis(plan, road) {
   return Math.abs(d.x) >= Math.abs(d.z) ? 'x' : 'z';
 }
 
+/**
+ * roadsV2 T-junctions (kind 'tee', boulevard through + one side road): 2 phases. The boulevard legs share the phase of their dominant
+ * heading, the side road gets the other one, even if its own heading would round to the same axis (oblique boulevards). Map roadId -> axis.
+ */
+function teePhases(plan, ix) {
+  const m = new Map();
+  const roads = ix.roads.map(id => plan.roads[id]);
+  const blv = roads.filter(r => r.kind === 'boulevard');
+  if (!blv.length) return m;
+  const A = approachAxis(plan, blv[0]), B = A === 'x' ? 'z' : 'x';
+  for (const r of roads) m.set(r.id, r.kind === 'boulevard' ? A : B);
+  return m;
+}
+
 /** Build ctx.signals (called by main.js before modules build). */
 export function createSignals(plan) {
   const ids = new Set();
   for (const ix of plan.intersections) if (hasSignal(ix, plan)) ids.add(ix.id);
+  const phases = new Map();   // ixId -> Map(roadId -> axis) for junctions whose phases are not simply "dominant heading"
+  for (const id of ids) { const ix = plan.intersections[id]; if (ix.kind === 'tee') { const m = teePhases(plan, ix); if (m.size) phases.set(id, m); } }
+  const axisOf = (ixId, road) => { const pm = phases.get(ixId); const id = typeof road === 'number' ? road : road.id; return (pm && pm.get(id)) || approachAxis(plan, road); };
   const sig = {
     CYCLE, ids, time: 0,
     has: (ixId) => ids.has(ixId),
@@ -69,8 +92,10 @@ export function createSignals(plan) {
     timeToGreen: (ixId, axis) => (ids.has(ixId) ? timeToGreen(plan.intersections[ixId], axis, sig.time) : 0),
     /** per-approach state (RFC 0001 B.7): `road` = road id (or road object) of the leg the vehicle enters on. Axis-aligned legs
      *  use their axis phase; oblique legs (axis null, boulevard / ramp T-junctions, P1+) use the dominant heading. Same phases as state(). */
-    stateApproach: (ixId, road) => (ids.has(ixId) ? axisState(plan.intersections[ixId], approachAxis(plan, road), sig.time) : 'green'),
-    timeToGreenApproach: (ixId, road) => (ids.has(ixId) ? timeToGreen(plan.intersections[ixId], approachAxis(plan, road), sig.time) : 0),
+    stateApproach: (ixId, road) => (ids.has(ixId) ? axisState(plan.intersections[ixId], axisOf(ixId, road), sig.time) : 'green'),
+    timeToGreenApproach: (ixId, road) => (ids.has(ixId) ? timeToGreen(plan.intersections[ixId], axisOf(ixId, road), sig.time) : 0),
+    /** phase axis ('x' | 'z') of the leg `road` at junction ixId (tees: boulevard vs side road; everything else: dominant heading) */
+    phaseAxis: (ixId, road) => axisOf(ixId, road),
   };
   return sig;
 }
