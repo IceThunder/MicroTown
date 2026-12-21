@@ -1419,6 +1419,7 @@ export function buildTraffic(ctx) {
     flowHour = -1;
   }
   // ---- parked cars on the painted bays of surface lots near the camera (drawn through the body InstancedMeshes) ----
+  let claimedCarIdx = -1;
   function renderParked(cxx, czz) {
     const sc = ctx.lod ? ctx.lod.scale : 1, r2 = PARK_NEAR * sc * PARK_NEAR * sc;
     for (let q = 0; q < visSites.length; q++) {
@@ -1428,7 +1429,7 @@ export function buildTraffic(ctx) {
       const B = st.bays, bc = st.bayCar;
       for (let b = 0; b < st.nBays; b++) {
         const c = bc[b];
-        if (c < 0) continue;
+        if (c < 0 || c === claimedCarIdx) continue;
         const kd = vKind[c], md = K_MODEL[kd];
         if (visCnt[md] >= capOf[md]) continue;
         const slot = visCnt[md]++, a = mats[md], o = slot * 16, sx = K_SX[kd], sy = K_SY[kd], sz = K_SZ[kd];
@@ -1726,6 +1727,25 @@ export function buildTraffic(ctx) {
         if (hitS < 1e8) break;
       }
     }
+    {
+      const pObs = ctx.driving?.obstacle;
+      if (pObs && pObs.active && Math.abs(qY[i] - (pObs.y || 0)) <= LV_DY) {
+        const odx = pObs.x - qX[i], odz = pObs.z - qZ[i];
+        if (odx * odx + odz * odz < 1764) {
+          const ohL = 0.5 * (pObs.L + vLen[i]) + 1.0, ohW = 0.5 * (pObs.W + vWid[i]) + 0.45;
+          for (let q = 0; q <= nq; q++) {
+            const dx = sxA[q] - pObs.x, dz = szA[q] - pObs.z;
+            const f = dx * pObs.hx + dz * pObs.hz;
+            if (f > ohL || f < -ohL) continue;
+            const l = dx * pObs.hz - dz * pObs.hx;
+            if (l > ohW || l < -ohW) continue;
+            const dHit = q * PSTEP;
+            if (dHit < hitS) hitS = dHit;
+            break;
+          }
+        }
+      }
+    }
     const R = 7.5, GR = R + 7.5;
     const cx0 = gCell(mnx - GR, 0), cx1 = gCell(mxx + GR, 0), cz0 = gCell(mnz - GR, 0), cz1 = gCell(mxz + GR, 0);
     const wi = vWid[i];
@@ -1864,9 +1884,11 @@ export function buildTraffic(ctx) {
 
   // Hard guard: would moving vehicle i forward by dlt (m) put its footprint into another one?
   function moveBlocked(i, dlt, relief) {
+    const pObs = ctx.driving?.obstacle;
+    const nearPObs = !!(pObs && pObs.active && (pObs.x - qX[i]) * (pObs.x - qX[i]) + (pObs.z - qZ[i]) * (pObs.z - qZ[i]) < 576);
     // straight car lane, clear of junctions / overlapping roads / active lane changes / static obstacles: every vehicle that could move into this one
     // runs its own guard; skip pose, static, and dynamic scans when moving forward (dlt > 0) on a clean mid-block segment with no probe hit
-    if (!relief && dlt > 0 && !vInTurn[i] && vLatD[i] === 0 && vHit[i] < 0 && !K_2W[vKind[i]] &&
+    if (!relief && !nearPObs && dlt > 0 && !vInTurn[i] && vLatD[i] === 0 && vHit[i] < 0 && !K_2W[vKind[i]] &&
         !kBlk[laneKey(vRoad[i], vDir[i], vLane[i])] && !inOverlap(vRoad[i], vDir[i], vS[i]) &&
         !rHasLC[vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1)] && vS[i] + dlt < rLen[vRoad[i]] - rTR[vRoad[i]] - 6) {
       const L = leadOf[i];
@@ -1889,7 +1911,17 @@ export function buildTraffic(ctx) {
         }
       }
     }
-    if (!relief && dlt > 0 && !vInTurn[i] && vLatD[i] === 0 && vHit[i] < 0 && !inOverlap(vRoad[i], vDir[i], vS[i]) && !rHasLC[vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1)] &&
+    if (nearPObs && Math.abs(y - (pObs.y || 0)) <= LV_DY) {
+      const pdx = pObs.x - x, pdz = pObs.z - z, prr = 0.5 * (li + pObs.L) + 0.6;
+      if (pdx * pdx + pdz * pdz <= prr * prr) {
+        const pg = obbGap(x, z, hx, hz, li, wi, pObs.x, pObs.z, pObs.hx, pObs.hz, pObs.L, pObs.W);
+        if (pg < GUARD_GAP) {
+          const pg0 = obbGap(qX[i], qZ[i], qHx[i], qHz[i], li, wi, pObs.x, pObs.z, pObs.hx, pObs.hz, pObs.L, pObs.W);
+          if (pg < pg0 - 0.01 || pg < 0.04) { vGB[i] = -1; return true; }
+        }
+      }
+    }
+    if (!relief && !nearPObs && dlt > 0 && !vInTurn[i] && vLatD[i] === 0 && vHit[i] < 0 && !inOverlap(vRoad[i], vDir[i], vS[i]) && !rHasLC[vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1)] &&
         vS[i] + dlt < rLen[vRoad[i]] - rTR[vRoad[i]] - 6) {
       const L = leadOf[i];
       if (L < 0 || vS[L] - vS[i] - 0.5 * (vLen[L] + li) > dlt + 0.5) return false;
@@ -2613,6 +2645,79 @@ export function buildTraffic(ctx) {
       return S;
     },
     parking: { sites, gates, getSite: (id) => sites[id] },
+    findNearestParkedCar(x, z, maxDist = 14) {
+      let best = null, bestD2 = maxDist * maxDist;
+      const siteR = maxDist + 65, siteR2 = siteR * siteR;
+      for (let q = 0; q < visSites.length; q++) {
+        const st = visSites[q];
+        const sdx = st.x - x, sdz = st.z - z;
+        if (sdx * sdx + sdz * sdz > siteR2) continue;
+        const B = st.bays, bc = st.bayCar;
+        for (let b = 0; b < st.nBays; b++) {
+          const c = bc[b];
+          if (c < 0 || c === claimedCarIdx) continue;
+          const bx = B[b * 8], bz = B[b * 8 + 1];
+          const dx = bx - x, dz = bz - z, d2 = dx * dx + dz * dz;
+          if (d2 >= bestD2) continue;
+          bestD2 = d2;
+          const kd = vKind[c], dm = DIM[kd];
+          best = {
+            siteId: st.id,
+            siteName: st.name || 'Roadside Parking',
+            bayIdx: b,
+            carIdx: c,
+            kindName: KD[kd][0],
+            color: [vCol[c * 3], vCol[c * 3 + 1], vCol[c * 3 + 2]],
+            x: bx,
+            y: 0.21,
+            z: bz,
+            hx: B[b * 8 + 2],
+            hz: B[b * 8 + 3],
+            L: dm.L,
+            W: dm.W,
+            dist: Math.sqrt(d2),
+          };
+        }
+      }
+      return best;
+    },
+    claimParkedCar(siteId, bayIdx) {
+      const st = sites[siteId];
+      if (!st || !st.bayCar || bayIdx < 0 || bayIdx >= st.nBays) return null;
+      const c = st.bayCar[bayIdx];
+      if (c < 0 || vMode[c] !== MD_PARKED) return null;
+      const prevDepG = vDepG[c], prevDepS = vDepS[c];
+      vDepG[c] = gT + 1e9;
+      vDepS[c] = simT + 1e9;
+      claimedCarIdx = c;
+      return { siteId, bayIdx, carIdx: c, prevDepG, prevDepS };
+    },
+    releaseParkedCar(claim) {
+      if (!claim) return;
+      const c = claim.carIdx;
+      if (claimedCarIdx === c) claimedCarIdx = -1;
+      if (c >= 0 && c < N && vMode[c] === MD_PARKED) {
+        vDepG[c] = Math.max(gT + 120, claim.prevDepG || gT + 600);
+        vDepS[c] = simT + 30;
+      }
+    },
+    nearestVehicles(x, z, r, out) {
+      let n = 0;
+      const r2 = r * r, maxN = out.length;
+      const cx0 = gCell(x - r, 0), cx1 = gCell(x + r, 0), cz0 = gCell(z - r, 0), cz1 = gCell(z + r, 0);
+      for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+        for (let j = gHead[cz * GC + cx]; j >= 0; j = gNext[j]) {
+          if (!vAct[j]) continue;
+          const dx = qX[j] - x, dz = qZ[j] - z;
+          if (dx * dx + dz * dz > r2) continue;
+          const o = out[n++];
+          o.x = qX[j]; o.y = qY[j]; o.z = qZ[j]; o.hx = qHx[j]; o.hz = qHz[j];
+          o.L = vLen[j]; o.W = vWid[j]; o.v = vV[j];
+          if (n >= maxN) return n;
+        }
+      }
+      return n;
+    },
     setDensity(f) {
       dens = Math.min(1, Math.max(0, f));
       refreshActivity();

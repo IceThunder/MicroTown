@@ -1,0 +1,1140 @@
+// =====================================================================
+//  Driveable vehicle system + Traffic-Police / Road-Maintenance
+//  anti-gridlock tow system (MicroTown AGENTS.md B9).
+//
+//  Players walk into roadside parking lots, enter parked cars (E),
+//  drive across the city road network with 3rd-person / 1st-person
+//  camera switching (C / G), and AI traffic yields cleanly without
+//  ever gridlocking thanks to automated carriageway clearance.
+// =====================================================================
+import { S, nameOf } from '../core/i18n.js';
+import { getRegion } from '../core/region.js';
+import { mulberry32 } from '../core/rng.js';
+import { createWorldQuery } from '../player/collision.js';
+import { obbGap } from './footprint.js';
+import { createDriveableCar } from './carModel.js';
+import { createCarAudio } from './carAudio.js';
+
+const ENTER_DIST = 5.6;
+const HIGHLIGHT_DIST = 14.0;
+const GARAGE_ENTER_DIST = 9.0;
+const WHEELBASE = 2.65;
+const MAX_FWD = 22.0;          // ~79 km/h
+const MAX_REV = 7.5;           // ~27 km/h
+const ACCEL = 8.6;
+const REV_ACCEL = 5.6;
+const BRAKE_DECEL = 16.5;
+const HANDBRAKE_DECEL = 22.0;
+const COAST_DRAG = 1.5;
+const TOW_DELAY = 12.0;        // s before abandoned carriageway car is towed back to parking
+const IDLE_WARN_T = 12.0;      // s stopped on carriageway (not red light) -> police warning
+const IDLE_TOW_T = 32.0;       // s blocking carriageway -> mandatory pull-off to parking
+const FAR_RELEASE_DIST = 160;  // m walking away from parked car -> return to traffic bay pool
+
+const KIND_LABELS = {
+  kei: () => S('微型车', 'Kei Car', '軽自動車'),
+  sedan: () => S('轿车', 'Sedan', 'セダン'),
+  suv: () => S('SUV', 'SUV', 'SUV'),
+};
+
+const GARAGE_PALETTE = [
+  [0.92, 0.92, 0.90],
+  [0.72, 0.74, 0.77],
+  [0.14, 0.16, 0.20],
+  [0.18, 0.28, 0.46],
+  [0.64, 0.16, 0.18],
+  [0.20, 0.38, 0.28],
+];
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+export function buildDriving(ctx) {
+  const { THREE, camera, controls, plan } = ctx;
+  const world = createWorldQuery(ctx);
+  const region = ctx.region || getRegion();
+  const drivingSide = region.drivingSide || 'right';
+
+  const car = createDriveableCar(THREE, { drivingSide });
+  const audio = createCarAudio();
+
+  const layer = new THREE.Group();
+  layer.name = 'drivingLayer';
+  layer.add(car.root);
+
+  // Subtle ground highlight ring shown under the nearest enterable parked car while walking
+  const ringGeo = new THREE.RingGeometry(1.75, 2.08, 32);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const highlightRing = new THREE.Mesh(ringGeo, ringMat);
+  highlightRing.visible = false;
+  highlightRing.userData.noCollide = true;
+  layer.add(highlightRing);
+  ctx.addLayer('driving', layer);
+
+  // ---- Runtime Vehicle State ----
+  let isDriving = false;
+  let carActive = false;       // true while detailed car exists in world (driven or parked nearby)
+  let cameraMode = 'third';    // 'third' | 'first'
+  let carX = 0, carY = 0.21, carZ = 0;
+  let carHeading = 0;          // 0 = +Z, +PI/2 = +X
+  let speed = 0;               // m/s along heading (+ forward, - reverse)
+  let steer = 0;               // rad (+ left, - right)
+  let carL = 4.66, carW = 1.84;
+  let carKind = 'sedan';
+  let carColor = [0.9, 0.91, 0.93];
+  let carLotName = '';
+  let claimed = null;          // { siteId, bayIdx, carIdx, ... } from ctx.traffic.claimParkedCar
+  let claimedLandmark = null;  // entry from ctx.landmarkParkedCars hidden while player drives it
+  const _zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+  let lightsOn = false;
+  let manualLights = false;
+  let nightFactor = ctx.nightFactor || 0;
+
+  // Suspension & visual smoothing
+  let suspPitch = 0, suspRoll = 0, roadPitch = 0;
+  let prevSpeed = 0;
+
+  // Camera orbit / look state (driven by player's mouse yaw/pitch deltas)
+  let camYawOffset = 0;        // relative to car heading
+  let camPitch = 0.24;         // 3rd-person elevation rad
+  let fpYawOffset = 0;         // 1st-person head turn rad
+  let fpPitchOffset = 0;       // 1st-person head tilt rad
+  let lastPlayerYaw = 0;
+  let lastPlayerPitch = 0;
+  let mouseIdleT = 0;
+  let camDist = 7.4;
+  let snapCam = true;
+
+  // Anti-gridlock Traffic-Police & Road-Maintenance state (AGENTS.md B9)
+  let towCountdown = 0;        // > 0 when abandoned on carriageway
+  let idleOnRoadT = 0;         // > 0 when stopped on carriageway while driving
+  let policeNoticeText = '';
+  let policeNoticeT = 0;       // transient toast timer
+  let towCount = 0;
+  let warningCount = 0;
+
+  // Shared obstacle descriptor read by traffic.js (zero per-frame allocations)
+  const obstacle = {
+    active: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    hx: 0,
+    hz: 1,
+    L: 4.66,
+    W: 1.84,
+    v: 0,
+  };
+
+  // Pre-allocated scratch vectors & vehicle query buffer (zero GC)
+  const _eyeLocal = new THREE.Vector3();
+  const _tgtLocal = new THREE.Vector3();
+  const _camTarget = new THREE.Vector3();
+  const _camTargetS = new THREE.Vector3();
+  const _camDir = new THREE.Vector3();
+  const _camPos = new THREE.Vector3();
+  const _nearVehs = [];
+  for (let k = 0; k < 16; k++) _nearVehs.push({ x: 0, z: 0, hx: 0, hz: 1, L: 4.5, W: 1.8, v: 0 });
+  let nearestCand = null;
+
+  function syncObstacle() {
+    const onRoad = carActive && (isDriving || towCountdown > 0 || (ctx.roadQuery ? ctx.roadQuery.onCarriageway(carX, carZ, 0.35, carY) : false));
+    obstacle.active = onRoad;
+    obstacle.x = carX;
+    obstacle.y = carY;
+    obstacle.z = carZ;
+    obstacle.hx = Math.sin(carHeading);
+    obstacle.hz = Math.cos(carHeading);
+    obstacle.L = carL;
+    obstacle.W = carW;
+    obstacle.v = Math.abs(speed);
+  }
+
+  // ---- Ground & Collision Helpers ----
+  function sampleGroundY(x, z, yHint) {
+    let g = ctx.roadQuery ? ctx.roadQuery.groundY(x, z, yHint) : world.groundY(x, z, yHint);
+    const sup = world.supportY(x, z, yHint, 0.85);
+    if (sup > g && sup - yHint <= 0.9) g = sup;
+    // Surface parking lot asphalt pads sit at y = 0.21 (matching traffic.js renderParked)
+    if (yHint < 2.0 && g < 0.21 && ctx.traffic?.parking?.sites) {
+      const sites = ctx.traffic.parking.sites;
+      for (let i = 0; i < sites.length; i++) {
+        const st = sites[i];
+        if (!st.vis || !st.frame) continue;
+        const f = st.frame;
+        const dx = x - f.cx, dz = z - f.cz;
+        if (Math.abs(dx) > f.w + f.d || Math.abs(dz) > f.w + f.d) continue;
+        const lx = dx * f.c + dz * f.s;
+        const lz = -dx * f.s + dz * f.c;
+        if (Math.abs(lx) <= f.w * 0.5 && Math.abs(lz) <= f.d * 0.5) {
+          g = 0.21;
+          break;
+        }
+      }
+    }
+    return g;
+  }
+
+  function hitsStaticOrWater(x, z, heading, y) {
+    const H = plan.HALF - 8;
+    if (x < -H || x > H || z < -H || z > H) return true;
+    const sh = Math.sin(heading), ch = Math.cos(heading);
+    const hl = carL * 0.46, hw = carW * 0.44;
+    // Check center + 4 corners + front/rear midpoints
+    for (let k = 0; k < 7; k++) {
+      let lx = 0, lz = 0;
+      if (k === 1) { lx = hw; lz = hl; }
+      else if (k === 2) { lx = -hw; lz = hl; }
+      else if (k === 3) { lx = hw; lz = -hl; }
+      else if (k === 4) { lx = -hw; lz = -hl; }
+      else if (k === 5) { lx = 0; lz = hl; }
+      else if (k === 6) { lx = 0; lz = -hl; }
+      const wx = x + ch * lx + sh * lz;
+      const wz = z - sh * lx + ch * lz;
+      if (world.waterAt(wx, wz, y)) return true;
+      if (world.hitBox(wx, wz, 0.34, y + 0.22, 1.25, 0.55)) return true;
+    }
+    return false;
+  }
+
+  function hitsTraffic(x, z, heading) {
+    if (!ctx.traffic?.nearestVehicles) return false;
+    const n = ctx.traffic.nearestVehicles(x, z, 11, _nearVehs);
+    if (n <= 0) return false;
+    const sh = Math.sin(heading), ch = Math.cos(heading);
+    for (let k = 0; k < n; k++) {
+      const v = _nearVehs[k];
+      const g = obbGap(x, z, sh, ch, carL, carW, v.x, v.z, v.hx, v.hz, v.L, v.W);
+      if (g < 0.08) return true;
+    }
+    return false;
+  }
+
+  function atRedLight(x, z, heading) {
+    if (!ctx.signals || !plan.intersections) return false;
+    const sh = Math.sin(heading), ch = Math.cos(heading);
+    const axis = Math.abs(sh) >= Math.abs(ch) ? 'x' : 'z';
+    for (let i = 0; i < plan.intersections.length; i++) {
+      const ix = plan.intersections[i];
+      const dx = ix.x - x, dz = ix.z - z;
+      if (dx * dx + dz * dz > 36 * 36) continue;
+      if (!ctx.signals.has(ix.id)) continue;
+      // Intersection ahead of us?
+      if (dx * sh + dz * ch < 0) continue;
+      if (ctx.signals.state(ix.id, axis) === 'red') return true;
+    }
+    return false;
+  }
+
+  // ---- Roadside Parking Candidate Search ----
+  function findGarageCandidate(px, pz) {
+    const sites = ctx.traffic?.parking?.sites;
+    if (!sites) return null;
+    let best = null, bestD2 = GARAGE_ENTER_DIST * GARAGE_ENTER_DIST;
+    for (let i = 0; i < sites.length; i++) {
+      const st = sites[i];
+      if (!st.pub || st.vis) continue; // public parking garage
+      const dx = st.x - px, dz = st.z - pz;
+      const d2 = dx * dx + dz * dz;
+      const dmx = st.mx - px, dmz = st.mz - pz;
+      const dm2 = dmx * dmx + dmz * dmz;
+      const useD2 = Math.min(d2, dm2);
+      if (useD2 < bestD2) {
+        bestD2 = useD2;
+        const hx = st.lx - st.mx, hz = st.lz - st.mz;
+        const hl = Math.hypot(hx, hz) || 1;
+        const rng = mulberry32(st.id * 97 + 13);
+        const col = GARAGE_PALETTE[Math.floor(rng() * GARAGE_PALETTE.length)];
+        best = {
+          source: 'garage',
+          siteId: st.id,
+          siteName: st.name || S('公共停车楼', 'Parking Garage', '立体駐車場'),
+          kindName: 'sedan',
+          color: col,
+          x: st.mx,
+          y: sampleGroundY(st.mx, st.mz, 0.2),
+          z: st.mz,
+          hx: hx / hl,
+          hz: hz / hl,
+          L: 4.7,
+          W: 1.8,
+          dist: Math.sqrt(useD2),
+        };
+      }
+    }
+    return best;
+  }
+
+  function findLandmarkParkedCar(px, py, pz) {
+    const list = ctx.landmarkParkedCars;
+    if (!list || !list.length) return null;
+    let best = null, bestD2 = HIGHLIGHT_DIST * HIGHLIGHT_DIST;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c === claimedLandmark) continue;
+      if (Math.abs(c.y - py) > 2.2) continue;
+      const dx = c.x - px, dz = c.z - pz, d2 = dx * dx + dz * dz;
+      if (d2 >= bestD2) continue;
+      bestD2 = d2;
+      best = {
+        source: 'landmark',
+        entry: c,
+        siteName: S('路边停车场', 'Parking Lot', '駐車場'),
+        kindName: 'sedan',
+        color: c.color,
+        x: c.x,
+        y: c.y,
+        z: c.z,
+        hx: c.hx,
+        hz: c.hz,
+        L: 4.66,
+        W: 1.84,
+        dist: Math.sqrt(d2),
+      };
+    }
+    return best;
+  }
+
+  function findNearestCandidate(px, py, pz) {
+    let best = null;
+    // 1. Player's own currently spawned parked car
+    if (carActive && Math.abs(carY - py) <= 2.4) {
+      const d = Math.hypot(carX - px, carZ - pz);
+      if (d <= HIGHLIGHT_DIST) {
+        best = {
+          source: 'own',
+          siteName: carLotName || S('当前车辆', 'Your Car', '現在の車'),
+          kindName: carKind,
+          color: carColor,
+          x: carX,
+          y: carY,
+          z: carZ,
+          hx: Math.sin(carHeading),
+          hz: Math.cos(carHeading),
+          L: carL,
+          W: carW,
+          dist: d,
+        };
+      }
+    }
+    // 2. Roadside surface parking lot bay car (live traffic lots)
+    const bay = ctx.traffic?.findNearestParkedCar?.(px, pz, HIGHLIGHT_DIST);
+    if (bay && Math.abs((bay.y ?? 0.21) - py) <= 2.4 && (!best || bay.dist < best.dist)) {
+      best = {
+        source: 'bay',
+        ...bay,
+      };
+    }
+    // 3. Landmark / private parking lot parked cars (parkingLot, supermarkets, malls, civic lots)
+    const lm = findLandmarkParkedCar(px, py, pz);
+    if (lm && (!best || lm.dist < best.dist)) {
+      best = lm;
+    }
+    if (best && best.dist <= ENTER_DIST) return best;
+    // 4. Public parking garage entrance (if closer or no car within enter distance)
+    const gar = findGarageCandidate(px, pz);
+    if (gar && (!best || gar.dist < best.dist)) return gar;
+    return best;
+  }
+
+  // ---- Tow / Return to Nearest Roadside Parking Lot (Anti-Gridlock B9) ----
+  function findNearestSafeParkingSpot(x, z) {
+    const sites = ctx.traffic?.parking?.sites;
+    if (!sites) return null;
+    let best = null, bestD2 = Infinity;
+    for (let i = 0; i < sites.length; i++) {
+      const st = sites[i];
+      if (!st.vis || !st.bays || st.nBays <= 0) continue;
+      const dx = st.x - x, dz = st.z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= bestD2) continue;
+      // Prefer an unoccupied bay; otherwise use the lot's aisle/first bay
+      let chosenB = -1;
+      for (let b = 0; b < st.nBays; b++) {
+        if (st.bayCar[b] < 0) { chosenB = b; break; }
+      }
+      if (chosenB >= 0) {
+        bestD2 = d2;
+        const bo = chosenB * 8;
+        best = {
+          site: st,
+          x: st.bays[bo],
+          z: st.bays[bo + 1],
+          hx: st.bays[bo + 2],
+          hz: st.bays[bo + 3],
+          name: st.name || S('路边停车场', 'Roadside Parking', '沿道駐車場'),
+        };
+      } else if (!best) {
+        bestD2 = d2;
+        const bo = 0;
+        best = {
+          site: st,
+          x: st.bays[bo],
+          z: st.bays[bo + 1],
+          hx: st.bays[bo + 2],
+          hz: st.bays[bo + 3],
+          name: st.name || S('路边停车场', 'Roadside Parking', '沿道駐車場'),
+        };
+      }
+    }
+    return best;
+  }
+
+  function releaseClaimedCar() {
+    if (claimed && ctx.traffic?.releaseParkedCar) {
+      ctx.traffic.releaseParkedCar(claimed);
+    }
+    claimed = null;
+    if (claimedLandmark) {
+      claimedLandmark.im.setMatrixAt(claimedLandmark.index, claimedLandmark.m);
+      claimedLandmark.im.instanceMatrix.needsUpdate = true;
+      claimedLandmark = null;
+    }
+  }
+
+  function towCarToParking(reason) {
+    towCount++;
+    towCountdown = 0;
+    idleOnRoadT = 0;
+    speed = 0;
+    steer = 0;
+
+    // If player was still sitting inside and forced-towed, relocate cleanly with car
+    const spot = findNearestSafeParkingSpot(carX, carZ);
+    if (!isDriving && claimed) {
+      // Abandoned car: return cleanly to its original traffic bay pool -> 0 extra meshes!
+      releaseClaimedCar();
+      carActive = false;
+      car.root.visible = false;
+      syncObstacle();
+    } else if (spot) {
+      carX = spot.x;
+      carZ = spot.z;
+      carY = sampleGroundY(carX, carZ, 0.25);
+      carHeading = Math.atan2(spot.hx, spot.hz);
+      carLotName = spot.name;
+      updateCarTransform(0, 0);
+      syncObstacle();
+      if (isDriving) {
+        ctx.player.position.set(carX, carY, carZ);
+        snapCam = true;
+      }
+    } else {
+      releaseClaimedCar();
+      carActive = false;
+      car.root.visible = false;
+      syncObstacle();
+    }
+
+    audio.playPoliceChirp();
+    policeNoticeText = reason || S(
+      '道路清障完成：违停车辆已移回最近停车场，行车道恢复畅通',
+      'Road clearance complete: parked car relocated to nearest lot',
+      'レッカー移動完了：駐車車両を最寄りの駐車場へ移動しました'
+    );
+    policeNoticeT = 6.0;
+    refreshUI();
+  }
+
+  // ---- Enter / Exit Driving Mode ----
+  function enterCar(cand) {
+    if (!cand || isDriving || !ctx.player?.enabled) return false;
+    if (ctx.transitRide?.isRiding || ctx.interior?.isInside || ctx.openInterior?.isInside) return false;
+
+    if (cand.source === 'bay') {
+      releaseClaimedCar();
+      const cl = ctx.traffic?.claimParkedCar?.(cand.siteId, cand.bayIdx);
+      if (!cl) return false;
+      claimed = cl;
+      carKind = cand.kindName || 'sedan';
+      carColor = cand.color || [0.9, 0.91, 0.93];
+      carL = cand.L || 4.66;
+      carW = cand.W || 1.84;
+      carX = cand.x;
+      carZ = cand.z;
+      carY = sampleGroundY(carX, carZ, cand.y ?? 0.21);
+      carHeading = Math.atan2(cand.hx, cand.hz);
+      carLotName = cand.siteName || S('路边停车场', 'Roadside Parking', '沿道駐車場');
+    } else if (cand.source === 'landmark' && cand.entry) {
+      releaseClaimedCar();
+      claimedLandmark = cand.entry;
+      claimedLandmark.im.setMatrixAt(claimedLandmark.index, _zeroMat);
+      claimedLandmark.im.instanceMatrix.needsUpdate = true;
+      carKind = cand.kindName || 'sedan';
+      carColor = cand.color || [0.9, 0.91, 0.93];
+      carL = cand.L || 4.66;
+      carW = cand.W || 1.84;
+      carX = cand.x;
+      carZ = cand.z;
+      carY = Math.max(sampleGroundY(carX, carZ, cand.y ?? 0.18), cand.y ?? 0.18);
+      carHeading = Math.atan2(cand.hx, cand.hz);
+      carLotName = cand.siteName || S('路边停车场', 'Parking Lot', '駐車場');
+    } else if (cand.source === 'garage') {
+      releaseClaimedCar();
+      carKind = cand.kindName || 'sedan';
+      carColor = cand.color || [0.9, 0.91, 0.93];
+      carL = cand.L || 4.66;
+      carW = cand.W || 1.84;
+      carX = cand.x;
+      carZ = cand.z;
+      carY = sampleGroundY(carX, carZ, cand.y ?? 0.21);
+      carHeading = Math.atan2(cand.hx, cand.hz);
+      carLotName = cand.siteName || S('公共停车楼', 'Parking Garage', '立体駐車場');
+    }
+    // source === 'own' reuses existing carX/Y/Z/Heading/claimed
+
+    car.applySpec({ kind: carKind, color: carColor });
+    car.root.visible = true;
+    carActive = true;
+    isDriving = true;
+    speed = 0;
+    steer = 0;
+    prevSpeed = 0;
+    towCountdown = 0;
+    idleOnRoadT = 0;
+    if (!manualLights) lightsOn = nightFactor > 0.3;
+
+    // Align camera & mouse-look tracking
+    camYawOffset = 0;
+    fpYawOffset = 0;
+    fpPitchOffset = 0;
+    camPitch = 0.24;
+    snapCam = true;
+    lastPlayerYaw = ctx.player.getYaw();
+    lastPlayerPitch = ctx.player.getPitch();
+    mouseIdleT = 0;
+
+    ctx.player.group.visible = false;
+    ctx.player.keys.clear();
+    ctx.player.resetMotion();
+    highlightRing.visible = false;
+
+    updateCameraNear();
+    updateCarTransform(0, 0);
+    syncObstacle();
+    audio.playDoor();
+    audio.startEngine();
+    refreshUI();
+    return true;
+  }
+
+  function findExitSpot() {
+    const sh = Math.sin(carHeading), ch = Math.cos(carHeading);
+    const side = car.driverSign; // +1 = left (+X), -1 = right (-X)
+    const offsets = [
+      [side * (carW * 0.5 + 0.85), 0.0],
+      [-side * (carW * 0.5 + 0.85), 0.0],
+      [0, -(carL * 0.5 + 1.1)],
+      [0, carL * 0.5 + 1.1],
+      [side * (carW * 0.5 + 1.6), -0.8],
+    ];
+    for (let i = 0; i < offsets.length; i++) {
+      const lx = offsets[i][0], lz = offsets[i][1];
+      const wx = carX + ch * lx + sh * lz;
+      const wz = carZ - sh * lx + ch * lz;
+      const wy = sampleGroundY(wx, wz, carY);
+      if (!world.waterAt(wx, wz, wy) && !world.hitBox(wx, wz, 0.55, wy + 0.1, 1.75, 0.6)) {
+        return { x: wx, y: wy, z: wz };
+      }
+    }
+    return { x: carX + ch * side * 1.5, y: carY, z: carZ - sh * side * 1.5 };
+  }
+
+  function exitCar(silent = false) {
+    if (!isDriving) return false;
+    isDriving = false;
+    speed = 0;
+    steer = 0;
+    idleOnRoadT = 0;
+
+    const spot = findExitSpot();
+    ctx.player.position.set(spot.x, spot.y, spot.z);
+    ctx.player.resetMotion();
+    ctx.player.keys.clear();
+    ctx.player.group.visible = !ctx.player.firstPerson;
+    ctx.player.setYaw(carHeading + Math.PI);
+    ctx.player.setPitch(0);
+    if (ctx.camera) {
+      ctx.camera.near = ctx.player.enabled ? 0.15 : 1;
+      ctx.camera.updateProjectionMatrix();
+    }
+
+    audio.stopEngine();
+    if (!silent) audio.playDoor();
+
+    // Anti-gridlock check (AGENTS.md B9): parked on carriageway vs parking lot
+    const onRoad = ctx.roadQuery ? ctx.roadQuery.onCarriageway(carX, carZ, 0.35, carY) : false;
+    if (onRoad) {
+      towCountdown = TOW_DELAY;
+      warningCount++;
+      if (!silent) audio.playPoliceChirp();
+      policeNoticeText = '';
+    } else {
+      towCountdown = 0;
+      if (!silent) {
+        policeNoticeText = S(
+          '车辆已安全停放（按 E 可再次上车）',
+          'Vehicle parked safely (press E to drive again)',
+          '駐車完了（Eキーで再び乗車できます）'
+        );
+        policeNoticeT = 3.5;
+      }
+    }
+    syncObstacle();
+    refreshUI();
+    return true;
+  }
+
+  function onPlayerLeave() {
+    if (isDriving) exitCar(true);
+  }
+
+  function updateCameraNear() {
+    if (!ctx.camera) return;
+    const want = isDriving && cameraMode === 'first' ? 0.08 : (ctx.player?.enabled ? 0.15 : 1);
+    if (Math.abs(ctx.camera.near - want) > 0.005) {
+      ctx.camera.near = want;
+      ctx.camera.updateProjectionMatrix();
+    }
+  }
+
+  function setCameraMode(mode) {
+    const next = mode === 'first' ? 'first' : 'third';
+    if (next === cameraMode) return cameraMode;
+    cameraMode = next;
+    fpYawOffset = 0;
+    fpPitchOffset = 0;
+    camYawOffset = 0;
+    snapCam = true;
+    updateCameraNear();
+    refreshUI();
+    return cameraMode;
+  }
+
+  function toggleCameraMode() {
+    return setCameraMode(cameraMode === 'third' ? 'first' : 'third');
+  }
+
+  // ---- Transform & Physics Update ----
+  function updateCarTransform(dt, elapsed) {
+    car.root.position.set(carX, carY, carZ);
+    car.root.rotation.set(roadPitch, carHeading, 0, 'YXZ');
+
+    const gear = !isDriving ? 'P' : speed < -0.15 ? 'R' : 'D';
+    const braking = isDriving && (
+      ctx.player.keys.has('Space') ||
+      (speed > 0.3 && (ctx.player.keys.has('KeyS') || ctx.player.keys.has('ArrowDown'))) ||
+      (speed < -0.3 && (ctx.player.keys.has('KeyW') || ctx.player.keys.has('ArrowUp'))) ||
+      Math.abs(speed) < 0.25
+    );
+    const hazard = towCountdown > 0 || idleOnRoadT >= IDLE_WARN_T;
+
+    car.updateVisuals({
+      dt,
+      speed,
+      steer,
+      braking,
+      reversing: gear === 'R',
+      lightsOn: isDriving && lightsOn,
+      nightFactor,
+      pitch: suspPitch,
+      roll: suspRoll,
+      gear,
+      hazard,
+      elapsed,
+      warning: hazard,
+    });
+  }
+
+  function stepPhysics(dt, elapsed) {
+    const k = (c) => ctx.player.keys.has(c);
+    const throttleIn = (k('KeyW') || k('ArrowUp')) ? 1 : 0;
+    const brakeIn = (k('KeyS') || k('ArrowDown')) ? 1 : 0;
+    const handbrake = k('Space');
+    const steerIn = ((k('KeyA') || k('ArrowLeft')) ? 1 : 0) - ((k('KeyD') || k('ArrowRight')) ? 1 : 0);
+
+    // Longitudinal dynamics
+    if (handbrake) {
+      if (Math.abs(speed) <= HANDBRAKE_DECEL * dt) speed = 0;
+      else speed -= Math.sign(speed) * HANDBRAKE_DECEL * dt;
+    } else if (throttleIn) {
+      if (speed < -0.2) speed = Math.min(0, speed + BRAKE_DECEL * dt);
+      else speed = Math.min(MAX_FWD, speed + ACCEL * dt * (1 - Math.max(0, speed) / (MAX_FWD * 1.35)));
+    } else if (brakeIn) {
+      if (speed > 0.2) speed = Math.max(0, speed - BRAKE_DECEL * dt);
+      else speed = Math.max(-MAX_REV, speed - REV_ACCEL * dt);
+    } else {
+      const drag = (COAST_DRAG + 0.012 * speed * speed) * dt;
+      if (Math.abs(speed) <= drag) speed = 0;
+      else speed -= Math.sign(speed) * drag;
+    }
+
+    // Speed-sensitive Ackermann steering
+    const maxSteer = 0.58 / (1 + Math.abs(speed) * 0.068);
+    const targetSteer = steerIn * maxSteer;
+    const steerRate = steerIn !== 0 ? 5.2 : 7.5;
+    steer += (targetSteer - steer) * (1 - Math.exp(-dt * steerRate));
+
+    // Bicycle kinematic heading integration
+    let nextHeading = carHeading;
+    if (Math.abs(speed) > 0.04) {
+      const hbBoost = handbrake ? 1.35 : 1.0;
+      const omega = (speed / WHEELBASE) * Math.tan(steer) * hbBoost;
+      nextHeading = wrapAngle(carHeading + omega * dt);
+    }
+
+    // Sub-stepped displacement & collision checking
+    const disp = speed * dt;
+    const steps = Math.max(1, Math.ceil(Math.abs(disp) / 0.45));
+    const subDisp = disp / steps;
+    const dHead = wrapAngle(nextHeading - carHeading) / steps;
+    let collided = false;
+
+    for (let s = 0; s < steps; s++) {
+      const candH = wrapAngle(carHeading + dHead);
+      const nx = carX + Math.sin(candH) * subDisp;
+      const nz = carZ + Math.cos(candH) * subDisp;
+      if (!hitsStaticOrWater(nx, nz, candH, carY) && !hitsTraffic(nx, nz, candH)) {
+        carX = nx;
+        carZ = nz;
+        carHeading = candH;
+      } else {
+        // Attempt gentle axis-aligned glancing slide before stopping
+        const tryX = !hitsStaticOrWater(nx, carZ, carHeading, carY) && !hitsTraffic(nx, carZ, carHeading);
+        const tryZ = !hitsStaticOrWater(carX, nz, carHeading, carY) && !hitsTraffic(carX, nz, carHeading);
+        if (tryX && Math.abs(nx - carX) > 1e-4) {
+          carX = nx;
+          speed *= 0.86;
+        } else if (tryZ && Math.abs(nz - carZ) > 1e-4) {
+          carZ = nz;
+          speed *= 0.86;
+        } else {
+          collided = true;
+          speed = Math.abs(speed) > 2.5 ? -speed * 0.18 : 0;
+          break;
+        }
+      }
+    }
+
+    // Multi-level road / bridge / ramp elevation + road slope pitch
+    const gCenter = sampleGroundY(carX, carZ, carY);
+    carY += (gCenter - carY) * (1 - Math.exp(-dt * 18));
+    const sh = Math.sin(carHeading), ch = Math.cos(carHeading);
+    const gFront = sampleGroundY(carX + sh * 1.65, carZ + ch * 1.65, carY);
+    const gRear = sampleGroundY(carX - sh * 1.65, carZ - ch * 1.65, carY);
+    const targetSlope = Math.atan2(gRear - gFront, 3.3); // +X rotation pitches nose down when rear > front
+    roadPitch += (THREE.MathUtils.clamp(targetSlope, -0.28, 0.28) - roadPitch) * (1 - Math.exp(-dt * 10));
+
+    // Suspension squat / dive & cornering roll
+    const accelEst = dt > 1e-4 ? (speed - prevSpeed) / dt : 0;
+    prevSpeed = speed;
+    const wantSuspPitch = THREE.MathUtils.clamp(-accelEst * 0.0055, -0.045, 0.045);
+    const latAccel = speed * (speed / WHEELBASE) * Math.tan(steer);
+    const wantSuspRoll = THREE.MathUtils.clamp(-latAccel * 0.009, -0.065, 0.065);
+    suspPitch += (wantSuspPitch - suspPitch) * (1 - Math.exp(-dt * 9));
+    suspRoll += (wantSuspRoll - suspRoll) * (1 - Math.exp(-dt * 9));
+
+    // Keep player position synced with car (updates minimap, LOD, hollow streaming, sun shadow frustum)
+    ctx.player.position.set(carX, carY, carZ);
+    controls.target.set(carX, carY + 1.0, carZ);
+
+    // Anti-gridlock Traffic-Police check while driving (AGENTS.md B9)
+    const onRoad = ctx.roadQuery ? ctx.roadQuery.onCarriageway(carX, carZ, 0.35, carY) : false;
+    if (onRoad && Math.abs(speed) < 0.35 && !atRedLight(carX, carZ, carHeading)) {
+      const prevIdle = idleOnRoadT;
+      idleOnRoadT += dt;
+      if (prevIdle < IDLE_WARN_T && idleOnRoadT >= IDLE_WARN_T) {
+        warningCount++;
+        audio.playPoliceChirp();
+      }
+      if (idleOnRoadT >= IDLE_TOW_T) {
+        towCarToParking(S(
+          '交警清障：车辆在行车道长时间阻挡交通，已协助移至最近停车场',
+          'Traffic Police: vehicle blocking carriageway moved to nearest parking lot',
+          '交通整理：車道を長時間塞いでいたため最寄りの駐車場へ移動しました'
+        ));
+      }
+    } else {
+      idleOnRoadT = 0;
+    }
+
+    audio.updateEngine(Math.abs(speed), throttleIn > 0 || brakeIn > 0);
+    updateCarTransform(dt, elapsed);
+    syncObstacle();
+    return collided;
+  }
+
+  function updateDrivingCamera(dt) {
+    // Capture mouse look deltas accumulated by player.js
+    const curPYaw = ctx.player.getYaw();
+    const curPPitch = ctx.player.getPitch();
+    const dYaw = curPYaw - lastPlayerYaw;
+    const dPitch = curPPitch - lastPlayerPitch;
+    lastPlayerYaw = curPYaw;
+    lastPlayerPitch = curPPitch;
+
+    if (Math.abs(dYaw) > 1e-5 || Math.abs(dPitch) > 1e-5) {
+      mouseIdleT = 0;
+      if (cameraMode === 'first') {
+        fpYawOffset = THREE.MathUtils.clamp(fpYawOffset + dYaw, -2.0, 2.0);
+        fpPitchOffset = THREE.MathUtils.clamp(fpPitchOffset + dPitch, -0.45, 0.72);
+      } else {
+        camYawOffset = wrapAngle(camYawOffset + dYaw);
+        camPitch = THREE.MathUtils.clamp(camPitch - dPitch, 0.05, 1.05);
+      }
+    } else {
+      mouseIdleT += dt;
+    }
+
+    const sh = Math.sin(carHeading), ch = Math.cos(carHeading);
+
+    if (cameraMode === 'first') {
+      // Driver eye in local car coordinates -> world coordinates
+      car.getDriverEyeLocal(_eyeLocal);
+      const ex = carX + ch * _eyeLocal.x + sh * _eyeLocal.z;
+      const ey = carY + _eyeLocal.y - _eyeLocal.z * Math.sin(roadPitch);
+      const ez = carZ - sh * _eyeLocal.x + ch * _eyeLocal.z;
+      camera.position.set(ex, ey, ez);
+
+      const lookYaw = carHeading + fpYawOffset;
+      const lookPitch = THREE.MathUtils.clamp(fpPitchOffset - roadPitch * 0.75, -0.55, 0.75);
+      const cp = Math.cos(lookPitch);
+      camera.lookAt(
+        ex + Math.sin(lookYaw) * cp * 12,
+        ey + Math.sin(lookPitch) * 12,
+        ez + Math.cos(lookYaw) * cp * 12
+      );
+      snapCam = false;
+      return;
+    }
+
+    // Third-person smooth chase camera
+    if (Math.abs(speed) > 1.2 && mouseIdleT > 0.75) {
+      camYawOffset *= Math.exp(-dt * 2.8);
+    }
+
+    car.getTargetLocal(_tgtLocal);
+    _camTarget.set(
+      carX + ch * _tgtLocal.x + sh * _tgtLocal.z,
+      carY + _tgtLocal.y,
+      carZ - sh * _tgtLocal.x + ch * _tgtLocal.z
+    );
+    if (snapCam) _camTargetS.copy(_camTarget);
+    else _camTargetS.lerp(_camTarget, 1 - Math.exp(-dt * 12));
+
+    // Camera sits behind heading (carHeading + PI + camYawOffset)
+    const behindYaw = carHeading + Math.PI + camYawOffset;
+    const cp = Math.cos(camPitch);
+    _camDir.set(Math.sin(behindYaw) * cp, Math.sin(camPitch), Math.cos(behindYaw) * cp);
+
+    const baseDist = 7.2 + Math.min(2.2, Math.abs(speed) * 0.085);
+    let wantDist = baseDist;
+    const rayHit = world.rayBoxes(_camTargetS.x, _camTargetS.y, _camTargetS.z, _camDir.x, _camDir.y, _camDir.z, wantDist + 0.5);
+    if (rayHit < wantDist + 0.5) wantDist = Math.max(2.6, rayHit - 0.5);
+    if (snapCam || wantDist < camDist) camDist = wantDist;
+    else camDist += (wantDist - camDist) * (1 - Math.exp(-dt * 5.5));
+
+    _camPos.copy(_camTargetS).addScaledVector(_camDir, camDist);
+    const floorMin = sampleGroundY(_camPos.x, _camPos.z, carY + 1.2) + 0.75;
+    if (_camPos.y < floorMin) _camPos.y = floorMin;
+    const ceilMax = world.ceilingY(_camPos.x, _camPos.z, carY);
+    if (ceilMax !== Infinity && _camTargetS.y < ceilMax && _camPos.y > ceilMax - 0.15) {
+      _camPos.y = ceilMax - 0.15;
+    }
+    camera.position.copy(_camPos);
+    camera.lookAt(_camTargetS);
+    snapCam = false;
+  }
+
+  // ---- Compact Non-Occluding UI (zero backdrop-filter, zero pulsing dots) ----
+  const uiRoot = typeof document !== 'undefined' ? (document.getElementById('ui-root') || document.body) : null;
+  let promptEl = null, hudEl = null, toastEl = null;
+  let speedValEl = null, gearValEl = null, camBtnEl = null, lightBtnEl = null, muteBtnEl = null;
+  let lastPromptText = '', lastToastText = '';
+
+  if (uiRoot) {
+    // Enter-car prompt shown when walking near a parked car
+    promptEl = document.createElement('div');
+    promptEl.style.cssText = 'position:fixed;left:50%;bottom:48px;transform:translateX(-50%);padding:7px 14px;border-radius:6px;background:rgba(12,18,28,0.88);border:1px solid rgba(56,189,248,0.45);color:#f1f5f9;font:500 13px/1.35 system-ui,"PingFang SC",sans-serif;z-index:55;display:none;white-space:nowrap;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,0.35)';
+    promptEl.addEventListener('click', () => { if (nearestCand) enterCar(nearestCand); });
+    uiRoot.appendChild(promptEl);
+
+    // Non-blocking Traffic-Police / Road-Maintenance banner
+    toastEl = document.createElement('div');
+    toastEl.style.cssText = 'position:fixed;left:50%;bottom:88px;transform:translateX(-50%);padding:6px 14px;border-radius:6px;background:rgba(34,24,10,0.92);border:1px solid rgba(245,158,11,0.6);color:#fde68a;font:500 12px/1.4 system-ui,"PingFang SC",sans-serif;z-index:56;display:none;white-space:nowrap;pointer-events:none;box-shadow:0 4px 12px rgba(0,0,0,0.35)';
+    uiRoot.appendChild(toastEl);
+
+    // Bottom driving telemetry & control bar
+    hudEl = document.createElement('div');
+    hudEl.style.cssText = 'position:fixed;left:50%;bottom:12px;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:7px 12px;border-radius:8px;background:rgba(11,16,24,0.88);border:1px solid rgba(148,163,184,0.28);color:#f8fafc;font:12px/1.2 system-ui,"PingFang SC",sans-serif;z-index:56;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,0.4)';
+
+    const btnCss = 'padding:5px 9px;border-radius:5px;border:1px solid rgba(148,163,184,0.32);background:rgba(30,41,59,0.9);color:#e2e8f0;font:500 12px/1 system-ui,"PingFang SC",sans-serif;cursor:pointer';
+
+    const speedWrap = document.createElement('div');
+    speedWrap.style.cssText = 'display:flex;align-items:baseline;gap:4px;padding-right:8px;border-right:1px solid rgba(148,163,184,0.22)';
+    speedValEl = document.createElement('span');
+    speedValEl.style.cssText = 'font:700 20px/1 ui-monospace,SFMono-Regular,monospace;font-variant-numeric:tabular-nums;min-width:34px;text-align:right;color:#f8fafc';
+    speedValEl.textContent = '0';
+    const unitEl = document.createElement('span');
+    unitEl.style.cssText = 'font-size:11px;color:#94a3b8';
+    unitEl.textContent = 'km/h';
+    gearValEl = document.createElement('span');
+    gearValEl.style.cssText = 'margin-left:4px;padding:2px 6px;border-radius:4px;background:#1e293b;border:1px solid #38bdf8;font:700 12px/1 ui-monospace,monospace;color:#38bdf8';
+    gearValEl.textContent = 'D';
+    speedWrap.append(speedValEl, unitEl, gearValEl);
+
+    camBtnEl = document.createElement('button');
+    camBtnEl.type = 'button';
+    camBtnEl.style.cssText = btnCss;
+    camBtnEl.addEventListener('click', () => toggleCameraMode());
+
+    lightBtnEl = document.createElement('button');
+    lightBtnEl.type = 'button';
+    lightBtnEl.style.cssText = btnCss;
+    lightBtnEl.addEventListener('click', () => { manualLights = true; lightsOn = !lightsOn; refreshUI(); });
+
+    const hornBtn = document.createElement('button');
+    hornBtn.type = 'button';
+    hornBtn.style.cssText = btnCss;
+    hornBtn.textContent = S('鸣笛 [H]', 'Horn [H]', 'クラクション [H]');
+    hornBtn.addEventListener('click', () => audio.playHorn());
+
+    muteBtnEl = document.createElement('button');
+    muteBtnEl.type = 'button';
+    muteBtnEl.style.cssText = btnCss;
+    muteBtnEl.addEventListener('click', () => {
+      audio.setMuted(!audio.muted);
+      if (!audio.muted && isDriving) audio.startEngine();
+      refreshUI();
+    });
+
+    const parkBtn = document.createElement('button');
+    parkBtn.type = 'button';
+    parkBtn.style.cssText = btnCss;
+    parkBtn.textContent = S('回停车场 [R]', 'Return Lot [R]', '駐車場へ [R]');
+    parkBtn.addEventListener('click', () => {
+      towCarToParking(S('已将车辆移回最近停车场', 'Vehicle returned to nearest parking lot', '最寄りの駐車場へ戻しました'));
+    });
+
+    const exitBtn = document.createElement('button');
+    exitBtn.type = 'button';
+    exitBtn.style.cssText = btnCss + ';background:rgba(127,29,29,0.85);border-color:rgba(248,113,113,0.45);color:#fee2e2';
+    exitBtn.textContent = S('下车 [E]', 'Exit [E]', '降車 [E]');
+    exitBtn.addEventListener('click', () => exitCar());
+
+    hudEl.append(speedWrap, camBtnEl, lightBtnEl, hornBtn, muteBtnEl, parkBtn, exitBtn);
+    uiRoot.appendChild(hudEl);
+  }
+
+  function refreshUI() {
+    if (!uiRoot) return;
+    hudEl.style.display = isDriving ? 'flex' : 'none';
+    if (isDriving) {
+      speedValEl.textContent = String(Math.round(Math.abs(speed) * 3.6));
+      const g = speed < -0.15 ? 'R' : Math.abs(speed) < 0.15 ? 'P' : 'D';
+      gearValEl.textContent = g;
+      gearValEl.style.color = g === 'R' ? '#fbbf24' : '#38bdf8';
+      gearValEl.style.borderColor = g === 'R' ? '#f59e0b' : '#38bdf8';
+      camBtnEl.textContent = cameraMode === 'first'
+        ? S('第一人称 [C]', '1st Person [C]', '一人称 [C]')
+        : S('第三人称 [C]', '3rd Person [C]', '三人称 [C]');
+      lightBtnEl.textContent = lightsOn
+        ? S('车灯:开 [B]', 'Lights:On [B]', 'ライト:ON [B]')
+        : S('车灯:关 [B]', 'Lights:Off [B]', 'ライト:OFF [B]');
+      muteBtnEl.textContent = audio.muted ? S('静音', 'Muted', '消音') : S('音效', 'Audio', '音声');
+    }
+
+    // Enter-car prompt
+    let pText = '';
+    if (!isDriving && ctx.player?.enabled && nearestCand && nearestCand.dist <= (nearestCand.source === 'garage' ? GARAGE_ENTER_DIST : ENTER_DIST)) {
+      const kLbl = (KIND_LABELS[nearestCand.kindName] || KIND_LABELS.sedan)();
+      const lot = typeof nearestCand.siteName === 'string' ? nearestCand.siteName : nameOf(nearestCand.siteName);
+      pText = nearestCand.source === 'garage'
+        ? S(`[E] 从${lot}取车驾驶`, `[E] Take car from ${lot}`, `[E] ${lot}から出庫して運転`)
+        : nearestCand.source === 'own'
+          ? S(`[E] 继续驾驶这辆${kLbl}`, `[E] Drive this ${kLbl}`, `[E] この${kLbl}を運転`)
+          : S(`[E] 驾驶这辆${kLbl}（${lot}）`, `[E] Drive ${kLbl} (${lot})`, `[E] この${kLbl}を運転（${lot}）`);
+    }
+    if (pText !== lastPromptText) {
+      lastPromptText = pText;
+      promptEl.textContent = pText;
+      promptEl.style.display = pText ? 'block' : 'none';
+    }
+
+    // Traffic-Police / Road-Maintenance anti-gridlock notice
+    let tText = '';
+    if (towCountdown > 0) {
+      const sec = Math.ceil(towCountdown);
+      tText = S(
+        `道路清障提示：车辆违停在行车道，${sec} 秒后自动移回最近停车场（防止拥堵）`,
+        `Road Clearance: vehicle on carriageway — towing to parking lot in ${sec}s`,
+        `レッカー警告：車道駐車を検知、${sec}秒後に最寄りの駐車場へ移動します`
+      );
+    } else if (isDriving && idleOnRoadT >= IDLE_WARN_T) {
+      const left = Math.max(1, Math.ceil(IDLE_TOW_T - idleOnRoadT));
+      tText = S(
+        `交警提示：请勿在行车道长时间停车以免拥堵（${left} 秒后将引导回停车场）`,
+        `Traffic Police: do not block carriageway (${left}s before relocation)`,
+        `交通整理：車道での長時間停車はご遠慮ください（${left}秒後に移動）`
+      );
+    } else if (policeNoticeT > 0 && policeNoticeText) {
+      tText = policeNoticeText;
+    }
+    if (tText !== lastToastText) {
+      lastToastText = tText;
+      toastEl.textContent = tText;
+      toastEl.style.display = tText ? 'block' : 'none';
+    }
+  }
+
+  // ---- Keyboard Bindings ----
+  if (typeof window !== 'undefined') {
+    const typing = (e) => e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable);
+    window.addEventListener('keydown', (e) => {
+      if (typing(e) || e.metaKey || e.repeat) return;
+      if (!ctx.player?.enabled) return;
+      const c = e.code;
+      if (c === 'KeyE') {
+        if (isDriving) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          exitCar();
+        } else if (nearestCand && nearestCand.dist <= (nearestCand.source === 'garage' ? GARAGE_ENTER_DIST : ENTER_DIST)) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          enterCar(nearestCand);
+        }
+      } else if (isDriving) {
+        if (c === 'KeyC' || c === 'KeyG') {
+          e.preventDefault();
+          toggleCameraMode();
+        } else if (c === 'KeyB') {
+          manualLights = true;
+          lightsOn = !lightsOn;
+          refreshUI();
+        } else if (c === 'KeyH') {
+          audio.playHorn();
+        } else if (c === 'KeyR') {
+          towCarToParking(S('已将车辆移回最近停车场', 'Vehicle returned to nearest parking lot', '最寄りの駐車場へ戻しました'));
+        }
+      }
+    });
+  }
+
+  // ---- Time of Day Sync ----
+  ctx.onTimeChange((c) => {
+    nightFactor = c.nightFactor;
+    if (!manualLights) lightsOn = nightFactor > 0.3;
+  });
+
+  // ---- Per-Frame Update ----
+  ctx.onUpdate((dt, elapsed) => {
+    dt = Math.min(Math.max(dt, 0), 0.1);
+
+    if (policeNoticeT > 0) {
+      policeNoticeT = Math.max(0, policeNoticeT - dt);
+    }
+
+    if (isDriving) {
+      if (!ctx.player?.enabled) { exitCar(true); return; }
+      stepPhysics(dt, elapsed);
+      updateDrivingCamera(dt);
+      refreshUI();
+      return;
+    }
+
+    // Abandoned car on carriageway -> Road-Maintenance tow countdown (B9)
+    if (carActive && towCountdown > 0) {
+      towCountdown -= dt;
+      updateCarTransform(dt, elapsed);
+      syncObstacle();
+      if (towCountdown <= 0) {
+        towCarToParking();
+      }
+    } else if (carActive) {
+      // Auto-release parked car back to bay pool if player moves far away (keeps overview at 0 extra draw calls)
+      const px = ctx.player?.position ? ctx.player.position.x : 0;
+      const pz = ctx.player?.position ? ctx.player.position.z : 0;
+      if (!ctx.player?.enabled || Math.hypot(carX - px, carZ - pz) > FAR_RELEASE_DIST) {
+        releaseClaimedCar();
+        carActive = false;
+        car.root.visible = false;
+        syncObstacle();
+      } else {
+        updateCarTransform(dt, elapsed);
+      }
+    }
+
+    // Walking mode: scan nearby parked cars in roadside lots
+    const canBoard = ctx.player?.enabled && !ctx.transitRide?.isRiding && !ctx.interior?.isInside && !ctx.openInterior?.isInside;
+    if (canBoard) {
+      const px = ctx.player.position.x, py = ctx.player.position.y, pz = ctx.player.position.z;
+      nearestCand = findNearestCandidate(px, py, pz);
+      if (nearestCand && nearestCand.source !== 'garage') {
+        highlightRing.position.set(nearestCand.x, (nearestCand.y ?? 0.21) + 0.05, nearestCand.z);
+        highlightRing.visible = true;
+      } else {
+        highlightRing.visible = false;
+      }
+    } else {
+      nearestCand = null;
+      highlightRing.visible = false;
+    }
+    refreshUI();
+  });
+
+  // ---- Public API on ctx.driving ----
+  const api = {
+    get isDriving() { return isDriving; },
+    get cameraMode() { return cameraMode; },
+    get obstacle() { return obstacle; },
+    enterNearest() {
+      if (!ctx.player?.enabled) return false;
+      const px = ctx.player.position.x, py = ctx.player.position.y, pz = ctx.player.position.z;
+      const cand = findNearestCandidate(px, py, pz);
+      return cand ? enterCar(cand) : false;
+    },
+    enterCar,
+    exit: () => exitCar(false),
+    onPlayerLeave,
+    setCameraMode,
+    toggleCameraMode,
+    towToParking: () => towCarToParking(),
+    state() {
+      return {
+        isDriving,
+        carActive,
+        cameraMode,
+        x: +carX.toFixed(2),
+        y: +carY.toFixed(2),
+        z: +carZ.toFixed(2),
+        heading: +carHeading.toFixed(3),
+        speed: +speed.toFixed(2),
+        kmh: Math.round(Math.abs(speed) * 3.6),
+        steer: +steer.toFixed(3),
+        kind: carKind,
+        lightsOn,
+        drivingSide,
+        driverSign: car.driverSign,
+        towCountdown: +towCountdown.toFixed(1),
+        idleOnRoadT: +idleOnRoadT.toFixed(1),
+        towCount,
+        warningCount,
+        obstacleActive: obstacle.active,
+      };
+    },
+    _car: car,
+  };
+  ctx.driving = api;
+  return api;
+}

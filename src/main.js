@@ -29,6 +29,7 @@ import { buildLandmarks } from './buildings/landmarks.js';
 import { buildStreetProps } from './props/streetProps.js';
 import { buildSignage } from './signage/signage.js';
 import { buildTraffic } from './traffic/traffic.js';
+import { buildDriving } from './traffic/driving.js';
 import { buildHUD } from './ui/hud.js';
 import { buildMinimap } from './ui/minimap.js';
 import { buildPlayer } from './player/player.js';
@@ -203,7 +204,7 @@ const pipeline = [
   ['streetProps', buildStreetProps], ['frontage', buildFrontage], ['signage', buildSignage], ['traffic', buildTraffic],
   ['hollow', buildHollowSamples],
   ['districts', buildDistrictDetails],   // per-district refinement (src/districts/<key>.js, DISTRICTS.md); after hollow: avoids walk-in buildings
-  ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['transitRide', buildTransitRide], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
+  ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['transitRide', buildTransitRide], ['driving', buildDriving], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
 ];
 const buildReport = [];
 async function build() {

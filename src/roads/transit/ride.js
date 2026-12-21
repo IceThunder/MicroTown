@@ -1003,7 +1003,7 @@ export function buildTransitRide(ctx) {
 
       const keys = p.keys;
       if (keys) {
-        const yDelta = ((keys.has('KeyQ') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0)) * 1.8 * dt;
+        const yDelta = ((keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0)) * 1.8 * dt;
         if (yDelta) p.setYaw(p.getYaw() + yDelta);
         const pDelta = ((keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0)) * 1.0 * dt;
         if (pDelta && p.setPitch && p.getPitch) {

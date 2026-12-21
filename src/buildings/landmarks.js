@@ -174,10 +174,30 @@ export function buildLandmarks(ctx) {
     geos.tree = mergeGeometries([geos.tree, trunk]);
   }
   const col = new THREE.Color();
+  const landmarkParkedCars = [];
   for (const key of Object.keys(kit.inst)) {
     for (const items of byKey(kit.inst[key]).values()) {
       const im = new THREE.InstancedMesh(geos[key], mats.inst, items.length);
-      items.forEach((it, i) => { im.setMatrixAt(i, it.m); im.setColorAt(i, col.set(it.hex ?? 0xffffff)); });
+      items.forEach((it, i) => {
+        im.setMatrixAt(i, it.m);
+        col.set(it.hex ?? 0xffffff);
+        im.setColorAt(i, col);
+        if (key === 'car') {
+          const e = it.m.elements;
+          const hl = Math.hypot(e[8], e[10]) || 1;
+          landmarkParkedCars.push({
+            im,
+            index: i,
+            m: it.m.clone(),
+            x: e[12],
+            y: e[13],
+            z: e[14],
+            hx: e[8] / hl,
+            hz: e[10] / hl,
+            color: [col.r, col.g, col.b],
+          });
+        }
+      });
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.castShadow = true; im.receiveShadow = true;
       im.computeBoundingSphere();
@@ -185,6 +205,7 @@ export function buildLandmarks(ctx) {
       ctx.lod.register(im, { far: key === 'tree' ? LOD_TREE : LOD_VEHICLE });
     }
   }
+  ctx.landmarkParkedCars = landmarkParkedCars;
 
   // ground light pools (stadium floods, station canopy, shrine/temple lanterns, school masts)
   for (const items of byKey(kit.pools).values()) {
