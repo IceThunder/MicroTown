@@ -681,6 +681,8 @@ export function generatePlan(seed = SEED, opts = {}) {
     // compact the lots removed by the clip (ids stay dense; blocks / landmarks / compounds follow)
     const keepL = lots.filter(l => !l.drop), remapL = new Map();
     keepL.forEach((l, i) => remapL.set(l.id, i));
+    // key of the random draws below: lots removed inland still count, so removing one does not reshuffle the whole city (#114)
+    { let key = 0; for (const l of lots) { if (!l.drop) l.drawKey = key++; else if (l.keepKey) key++; } }
     for (const b of blocks) b.lots = [];
     keepL.forEach((l, i) => { l.id = i; blocks[l.blockId].lots.push(i); });
     for (const lm of landmarks) if (lm.lotId != null) lm.lotId = remapL.get(lm.lotId);
@@ -702,7 +704,7 @@ export function generatePlan(seed = SEED, opts = {}) {
         if (done >= n) break;
         if ((per.get(l.blockId) || 0) >= 1) continue;
         per.set(l.blockId, 1);
-        const f = Math.round(f0 + (f1 - f0) * (hash2(l.id, 5, seed) ** 1.5));
+        const f = Math.round(f0 + (f1 - f0) * (hash2(l.drawKey ?? l.id, 5, seed) ** 1.5));
         l.use = 'office'; l.floors = f; l.height = +(f * FLOOR_H.office).toFixed(1); delete l.shopUnits; done++;
       }
     };
@@ -796,7 +798,7 @@ export function generatePlan(seed = SEED, opts = {}) {
     const isRes = (l) => categoryOfUse(l.use) === 'residential';
     // industrial: every industrial block stays built up (visual fill; count exceeds the profile, see report)
     // residential: trim the surplus (plain apartments first, random order)
-    const rnd = (l, s) => hash2(l.id, s, seed);
+    const rnd = (l, s) => hash2(l.drawKey ?? l.id, s, seed);
     const alive = (f) => lots.filter(l => !l.drop && f(l));
     let over = alive(isRes).length - COUNT.residential;
     if (over > 0) alive(l => l.landmarkId === null && (l.use === 'apartment' || l.use === 'apartmentLow') && blocks[l.blockId].zone === 'resLow')
@@ -834,6 +836,7 @@ export function generatePlan(seed = SEED, opts = {}) {
       for (const t of c.towers) t.lotId = remap.get(t.lotId);
     }
     lots.length = 0; lots.push(...keep);
+    for (const l of lots) delete l.drawKey;
   }
   // tiers by quota (dataset 4.1 / 4.3 上海), ranked by a prestige score so tall / central / large come first
   {

@@ -971,7 +971,8 @@ export function clipBlocksAndLots(ctx, v2) {
   for (const rd of v2.roads) if ((rd.width === ROAD_SPECS_V2.arterial8.width && rd.kind !== 'bridge') || rd.kind === 'connector') chords.push({ a: rd.a, b: rd.b, bank: -1, hw: rd.width / 2 });
   // oblique A' bridges (issue #71): their ground / approach chords cut across blocks (ROW + 2 m setback)
   const skewChains = new Set(v2.bridgeInfos.filter(b => b.skew).map(b => b.chainId));
-  for (const rd of v2.roads) if (skewChains.has(rd.chainId) && rd.kind !== 'bridge') chords.push({ a: rd.a, b: rd.b, bank: -1, hw: rd.width / 2 + 2 });
+  const skewChords = v2.roads.filter(rd => skewChains.has(rd.chainId) && rd.kind !== 'bridge').map(rd => ({ a: rd.a, b: rd.b, bank: -1, hw: rd.width / 2 + 2 }));
+  chords.push(...skewChords);
   const ramps = [];
   for (const ix of v2.interchanges) for (const rp of ix.plan.ramps) ramps.push({ ix, pts: rp.pts, cum: polyCum(rp.pts), half: (ix.wide ? 6 : 4) + 3 });
   const nearChords = (r, m) => chords.filter(c => Math.min(c.a.x, c.b.x) - m - c.hw <= r.maxX && Math.max(c.a.x, c.b.x) + m + c.hw >= r.minX && Math.min(c.a.z, c.b.z) - m - c.hw <= r.maxZ && Math.max(c.a.z, c.b.z) + m + c.hw >= r.minZ);
@@ -986,12 +987,18 @@ export function clipBlocksAndLots(ctx, v2) {
   };
   const hitsCorr = (r, cs) => cs.some(c => hitChord(r, c));
   const rampHit = (r) => ramps.filter(q => rectPolyDist(r, q.pts, q.half + 2) < q.half);
+  // Blocks / lots near the river are always checked; further inland only those that really stand in the ROW of an oblique approach
+  // or on a ramp (issue #114): the setbacks do not apply there.
+  const INLAND = 330;
+  const inApproach = (o) => skewChords.some(c => hitChord(o, { ...c, hw: c.hw - 2 }));
+  const builtRamps = v2.roads.filter(rd => rd.kind === 'ramp');   // the drawn segments: short links leave the planned curve (`ramps`)
+  const onRamp = (o) => builtRamps.some(rd => rectPolyDist(o, [rd.a, rd.b], rd.width / 2 + 1) < rd.width / 2);
 
   // ---- blocks: poly against the corridor, occupancy by ramps ----
   const blockInfo = [];
   for (const b of blocks) {
-    if (distToRiver(b.cx, b.cz) > 330) continue;
     const r = rectOf(b);
+    if (distToRiver(b.cx, b.cz) > INLAND && !inApproach(r)) continue;
     const cs = nearChords(r, CORR);
     const rh = rampHit(r);
     if (!cs.length && !rh.length) continue;
@@ -1111,8 +1118,8 @@ export function clipBlocksAndLots(ctx, v2) {
     rec.violations.push(`relocated ${lot.use} (lm ${lm.id}) from block ${bOld.id} to ${bNew.id} (${lot.w}x${lot.d} m)`);
     return true;
   };
-  const boulevardLots = [];
-  const relevant = lots.filter(l => !lotRemoved.has(l.id) && distToRiver(l.x, l.z) < 330);
+  const boulevardLots = [], keepKey = new Set();   // keepKey: lots removed by the #114 checks (see drawKey in cityPlan.js)
+  const relevant = lots.filter(l => !lotRemoved.has(l.id) && (distToRiver(l.x, l.z) < INLAND || inApproach(l) || onRamp(l)));
   for (const lot of relevant) {
     if (lotRemoved.has(lot.id)) continue;
     const r = rectOf(lot);
@@ -1120,6 +1127,7 @@ export function clipBlocksAndLots(ctx, v2) {
     const lm = lot.landmarkId !== null ? landmarks[lot.landmarkId] : null;
     const canRelocate = !!(lm && lm.scale === 'block' && !lm.stationId);
     const rh = rampHit(r);
+    if (!rh.length && !protectedLot && onRamp(r)) { lotRemoved.set(lot.id, 'ramp'); keepKey.add(lot.id); continue; }
     if (rh.length) {
       if (canRelocate && relocateBlockLandmark(lot, lm)) continue;
       if (protectedLot) { rec.violations.push(`lot ${lot.id} (${lot.use}) under ramp of interchange ${rh[0].ix.id}`); }
@@ -1136,9 +1144,9 @@ export function clipBlocksAndLots(ctx, v2) {
       if (lot.shopUnits && shopUnitsOf) lot.shopUnits = shopUnitsOf(lot.use, lot);
       if (lm) Object.assign(lm, { x: lot.x, z: lot.z, w: lot.w, d: lot.d, minX: lot.minX, maxX: lot.maxX, minZ: lot.minZ, maxZ: lot.maxZ });
     } else if (protectedLot) { rec.violations.push(`lot ${lot.id} (${lot.use}) still touches the boulevard ROW`); }
-    else { lotRemoved.set(lot.id, 'boulevard'); boulevardLots.push({ id: lot.id, how: 'removed', use: lot.use }); }
+    else { lotRemoved.set(lot.id, 'boulevard'); if (distToRiver(lot.x, lot.z) >= INLAND) keepKey.add(lot.id); boulevardLots.push({ id: lot.id, how: 'removed', use: lot.use }); }
   }
-  for (const l of lots) if (lotRemoved.has(l.id)) { l.drop = true; rec.lotsRemoved++; rec.residentsRemoved += residentsOfLot(l); }
+  for (const l of lots) if (lotRemoved.has(l.id)) { l.drop = true; l.keepKey = keepKey.has(l.id); rec.lotsRemoved++; rec.residentsRemoved += residentsOfLot(l); }
   // ---- per-interchange street cuts ----
   const cutsBy = new Map();
   for (const c of v2.cuts) {
