@@ -30,6 +30,7 @@ const TOW_DELAY = 12.0;        // s before abandoned carriageway car is towed ba
 const IDLE_WARN_T = 12.0;      // s stopped on carriageway (not red light) -> police warning
 const IDLE_TOW_T = 32.0;       // s blocking carriageway -> mandatory pull-off to parking
 const FAR_RELEASE_DIST = 160;  // m walking away from parked car -> return to traffic bay pool
+const LEVEL_DY = 3.6;          // m; vehicles this far apart vertically are on different levels (same as LV_DY in traffic.js)
 
 const KIND_LABELS = {
   kei: () => S('微型车', 'Kei Car', '軽自動車'),
@@ -144,7 +145,7 @@ export function buildDriving(ctx) {
   const _camDir = new THREE.Vector3();
   const _camPos = new THREE.Vector3();
   const _nearVehs = [];
-  for (let k = 0; k < 16; k++) _nearVehs.push({ x: 0, z: 0, hx: 0, hz: 1, L: 4.5, W: 1.8, v: 0 });
+  for (let k = 0; k < 16; k++) _nearVehs.push({ x: 0, y: 0, z: 0, hx: 0, hz: 1, L: 4.5, W: 1.8, v: 0 });
   let nearestCand = null;
 
   function syncObstacle() {
@@ -161,8 +162,21 @@ export function buildDriving(ctx) {
   }
 
   // ---- Ground & Collision Helpers ----
+  // With roadsV2 the ground query must keep ramps and decks in separate layers (same as player/collision.js).
+  const ROAD_SPLIT = !!plan.roadsV2 && !!ctx.roadQuery;
+  const LV_SIDEWALK = plan.LEVELS.sidewalk;
   function sampleGroundY(x, z, yHint) {
-    let g = ctx.roadQuery ? ctx.roadQuery.groundY(x, z, yHint) : world.groundY(x, z, yHint);
+    let g = ctx.roadQuery ? ctx.roadQuery.groundY(x, z, yHint, ROAD_SPLIT) : world.groundY(x, z, yHint);
+    if (ROAD_SPLIT && g > LV_SIDEWALK + 0.02) {
+      // Where a ramp overlaps the deck it merges into, only the deck is drawn: the deck wins over a ramp surface within 0.6 m.
+      let ramp = false, deck = -Infinity;
+      for (const o of ctx.roadQuery.surfacesAt(x, z, true)) {
+        if (o.structure === 'grade' || o.y > g + 0.01 || o.y <= g - 0.6) continue;
+        if (o.structure !== 'ramp') deck = Math.max(deck, o.y);
+        else if (Math.abs(o.y - g) < 0.01) ramp = true;
+      }
+      if (ramp && deck > -Infinity) g = deck;
+    }
     const sup = world.supportY(x, z, yHint, 0.85);
     if (sup > g && sup - yHint <= 0.9) g = sup;
     // Surface parking lot asphalt pads sit at y = 0.21 (matching traffic.js renderParked)
@@ -186,7 +200,7 @@ export function buildDriving(ctx) {
   }
 
   function hitsStaticOrWater(x, z, heading, y) {
-    const H = plan.HALF - 8;
+    const H = plan.HALF - 1;   // outermost roads sit at +-1920 (inner lanes +-1917.25); world.waterAt handles the edge
     if (x < -H || x > H || z < -H || z > H) return true;
     const sh = Math.sin(heading), ch = Math.cos(heading);
     const hl = carL * 0.46, hw = carW * 0.44;
@@ -214,6 +228,8 @@ export function buildDriving(ctx) {
     const sh = Math.sin(heading), ch = Math.cos(heading);
     for (let k = 0; k < n; k++) {
       const v = _nearVehs[k];
+      // Vehicles on another level (e.g. a viaduct overhead) never block us; same threshold as LV_DY in traffic.js.
+      if (Math.abs(v.y - carY) > LEVEL_DY) continue;
       const g = obbGap(x, z, sh, ch, carL, carW, v.x, v.z, v.hx, v.hz, v.L, v.W);
       if (g < 0.08) return true;
     }

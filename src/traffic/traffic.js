@@ -321,7 +321,11 @@ export function buildTraffic(ctx) {
   const rNL = new Uint8Array(NR * 2);      // lane slots per direction (streets: car lane + two-wheeler strip; 0 = one-way against this direction)
   const rNC = new Uint8Array(NR * 2);      // car lanes per direction
   const rKey = new Int32Array(NR * 2 + 1); // lane key of lane 0 of each (road, direction)
-  const rYa = new Float32Array(NR), rYb = new Float32Array(NR);   // surface height for vehicles at a / b (linear between)
+  const rYa = new Float32Array(NR), rYb = new Float32Array(NR);   // surface height for vehicles at a / b (linear between, unless the road has a profile)
+  const rPf = new Int32Array(NR + 1);      // height profile of road r (roadsV2 bridges / approaches): breakpoints rPf[r] .. rPf[r + 1] - 1 of pfS / pfY (none = linear ya -> yb)
+  const nPf = roads.reduce((n, r) => n + (RQ.segs[r.id].profile?.length || 0), 0);
+  const pfS = new Float32Array(nPf), pfY = new Float32Array(nPf);   // metres from a, surface height
+  const rYlo = new Float32Array(NR), rYhi = new Float32Array(NR);   // height range of the whole road
   const rSpd = new Float32Array(NR);       // road speed (m/s)
   const rWt = new Float32Array(NR);        // route choice / spawn weight
   const rTyp = new Uint8Array(NR);         // class for vehicle permissions: 0 street, 1 avenue, 2 arterial / boulevard / ramp ...
@@ -342,8 +346,9 @@ export function buildTraffic(ctx) {
       rNC[id * 2 + di] = lm.nCar; rNL[id * 2 + di] = lm.nCar > 0 ? lm.nSlots : 0;
       rKey[id * 2 + di] = NK; NK += rNL[id * 2 + di];
     }
-    const sg = RQ.segs[id];                   // heights: ya -> yb linear (profile later), +0.03 above the paving
+    const sg = RQ.segs[id];                   // heights: the profile, else ya -> yb linear; +0.03 above the paving
     rYa[id] = sg.ya + 0.03; rYb[id] = sg.yb + 0.03;
+    rYlo[id] = Math.min(rYa[id], rYb[id]); rYhi[id] = Math.max(rYa[id], rYb[id]);
     rSpd[id] = r.speed ?? plan.ROAD_TYPES[r.type].speed;
     rOne[id] = r.oneway ? 1 : 0;
     rTyp[id] = r.type === 'street' ? 0 : r.type === 'avenue' ? 1 : 2;
@@ -352,6 +357,14 @@ export function buildTraffic(ctx) {
     rFrom[id] = r.from; rTo[id] = r.to;
   }
   rKey[NR * 2] = NK;
+  for (let r = 0, k = 0; r < NR; r++) {    // pack the profiles in road id order
+    rPf[r] = k;
+    for (const p of RQ.segs[r].profile || []) {
+      pfS[k] = p.s; pfY[k] = p.y + 0.03;
+      rYlo[r] = Math.min(rYlo[r], pfY[k]); rYhi[r] = Math.max(rYhi[r], pfY[k]); k++;
+    }
+    rPf[r + 1] = k;
+  }
   const kRoad = new Int32Array(NK), kDir = new Int8Array(NK), kLane = new Uint8Array(NK), kOff = new Float32Array(NK);   // decode a lane key / its lateral offset
   for (let q = 0; q < NR * 2; q++) {
     const lm = laneModels[q];
@@ -405,11 +418,11 @@ export function buildTraffic(ctx) {
       const x0 = Math.min(rAx[r], rBx[r]) - pad, x1 = Math.max(rAx[r], rBx[r]) + pad;
       const z0 = Math.min(rAz[r], rBz[r]) - pad, z1 = Math.max(rAz[r], rBz[r]) + pad;
       const near = RQ.roadsInRect(x0, x1, z0, z1);
-      const yMinA = Math.min(rYa[r], rYb[r]), yMaxA = Math.max(rYa[r], rYb[r]);
+      const yMinA = rYlo[r], yMaxA = rYhi[r];
       for (let q = 0; q < near.length; q++) {
         const r2 = near[q];
         if (r2 <= r) continue;
-        if (yMinA > Math.max(rYa[r2], rYb[r2]) + LV_DY || Math.min(rYa[r2], rYb[r2]) > yMaxA + LV_DY) continue;
+        if (yMinA > rYhi[r2] + LV_DY || rYlo[r2] > yMaxA + LV_DY) continue;
         const fa = rFrom[r], ta = rTo[r], fb = rFrom[r2], tb = rTo[r2];
         const sn = (fa === fb || fa === tb) ? fa : (ta === fb || ta === tb) ? ta : -1;
         if (sn >= 0) {
@@ -453,7 +466,14 @@ export function buildTraffic(ctx) {
   const rYield = new Uint8Array(NR);
   for (const r of roads) if (r.oneway && r.kind === 'ramp' && ints[r.to].kind === 'merge') rYield[r.id] = 1;
   /** surface height (incl. +0.03) at distance s along road r travelling in direction d (s counted from the start of that direction) */
-  const rYs = (r, d, s) => (d > 0 ? rYa[r] + (rYb[r] - rYa[r]) * s / rLen[r] : rYb[r] + (rYa[r] - rYb[r]) * s / rLen[r]);
+  const rYs = (r, d, s) => {
+    const k0 = rPf[r], k1 = rPf[r + 1];
+    if (k0 === k1) return d > 0 ? rYa[r] + (rYb[r] - rYa[r]) * s / rLen[r] : rYb[r] + (rYa[r] - rYb[r]) * s / rLen[r];
+    const u = d > 0 ? s : rLen[r] - s;     // profile s is measured from a (same piecewise-linear rule as roadQuery yAt)
+    if (u <= pfS[k0]) return pfY[k0];
+    for (let k = k0 + 1; k < k1; k++) if (u <= pfS[k]) return pfY[k - 1] + (pfY[k] - pfY[k - 1]) * (u - pfS[k - 1]) / ((pfS[k] - pfS[k - 1]) || 1);
+    return pfY[k1 - 1];
+  };
   const siteY = (st) => rYs(st.r, st.d, st.s);   // surface height at a parking site's driveway
   const cum = new Float64Array(NR);
   let cumTotal = 0;
@@ -523,6 +543,7 @@ export function buildTraffic(ctx) {
   const tP = new Float32Array(N * 8);        // cubic Bezier: P0,P1,P2,P3 (x,z)
   const tL = new Float32Array(N), tProg = new Float32Array(N), tVT = new Float32Array(N);
   const tY0 = new Float32Array(N), tY1 = new Float32Array(N);
+  const tLegIn = new Int32Array(N), tLegOut = new Int32Array(N);   // turns touching a profiled road: the two legs (road * 2 + di); tLegIn -1 = plain tY0 -> tY1
   const keyOf = new Int32Array(N), order = new Int32Array(N), leadOf = new Int32Array(N);
   const bucket = new Int32Array(NK + 1), cursor = new Int32Array(NK + 1);
   const tailBack = new Float32Array(NK), tailV = new Float32Array(NK);   // rear of the last car in a lane
@@ -683,6 +704,8 @@ export function buildTraffic(ctx) {
     tL[i] = L || 1;
     tVT[i] = vNVT[i];
     tY0[i] = rYs(r1, d1, s1); tY1[i] = rYs(r2, d2, rTR[r2]);
+    const pf = rPf[r1] !== rPf[r1 + 1] || rPf[r2] !== rPf[r2 + 1];
+    tLegIn[i] = pf ? r1 * 2 + (d1 > 0 ? 0 : 1) : -1; tLegOut[i] = r2 * 2 + (d2 > 0 ? 0 : 1);
   }
   const turnCnt = new Uint32Array(8);        // [managed S,K,F,U, other S,K,F,U]
   const nodeCross = new Uint32Array(NI);   // vehicles that entered each junction (throughput audit)
@@ -1581,7 +1604,12 @@ export function buildTraffic(ctx) {
     const tx = d0 * tP[o] + d1 * tP[o + 2] + d2 * tP[o + 4] + d3 * tP[o + 6];
     const tz = d0 * tP[o + 1] + d1 * tP[o + 3] + d2 * tP[o + 5] + d3 * tP[o + 7];
     const len = Math.hypot(tx, tz) || 1;
-    pY = tY0[i] + (tY1[i] - tY0[i]) * u;
+    const q1 = tLegIn[i];
+    if (q1 < 0) pY = tY0[i] + (tY1[i] - tY0[i]) * u;
+    else {                                     // follow both legs' heights: end of the incoming road, then start of the outgoing one
+      const r1 = q1 >> 1, q2 = tLegOut[i], r2 = q2 >> 1, a = u * (rTR[r1] + rTR[r2]) - rTR[r1];   // metres past the node
+      pY = a < 0 ? rYs(r1, (q1 & 1) ? -1 : 1, rLen[r1] + a) : rYs(r2, (q2 & 1) ? -1 : 1, a);
+    }
     pC = tz / len; pS = tx / len;
   }
 
