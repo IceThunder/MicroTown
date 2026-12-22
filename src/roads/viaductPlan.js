@@ -108,7 +108,7 @@ export function planViaducts(plan, opts = {}) {
           if (yMain === null) return;
           const targetY = yMain - 0.03;   // 0.03 m below main deck: <= 0.05 m step and respects B5 >= 0.03 m separation
           const delta = targetY - endRow.y;
-          if (Math.abs(delta) <= 0.015) return;
+          if (Math.abs(delta) <= 0.015 || delta > 0.6) return;   // lifting that far = a deck overhead, not the one this nose merges with (#114)
           const blendLen = Math.min(c.len * 0.65, Math.max(28, Math.abs(delta) / 0.045));
           for (const rows of c.rows) {
             for (const row of rows) {
@@ -122,13 +122,6 @@ export function planViaducts(plan, opts = {}) {
         };
         blendEnd(true);
         blendEnd(false);
-        // mark rows whose centerline lies inside the main bridge/approach deck footprint so parapets are omitted across the merge
-        for (const rows of c.rows) {
-          for (const row of rows) {
-            const ym = mainDeckY(row.x, row.z);
-            if (ym !== null && Math.abs(ym - row.y) < 0.6) row.inMainDeck = true;
-          }
-        }
       }
     }
   }

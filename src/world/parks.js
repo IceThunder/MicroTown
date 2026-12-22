@@ -121,6 +121,16 @@ export function buildParks(ctx) {
     if (rg && (rg.nearRoad(x, z, 4.5) || inKeepOut(x, z))) return;   // never on / under any carriageway, median, sidewalk, deck or ramp
     trees[type].push([x, 0.05, z, rng() * 6.28, s * (0.8 + rng() * 0.7)]);
   };
+  // roadsV2: a prop of height h standing on the ground must not touch any carriageway (any layer, incl. ramp / viaduct decks lower than h)
+  // within 0.5 m of its footprint [x0..x1]x[z0..z1]. Flag off: never called.
+  const onRoadBox = (x0, z0, x1, z1, h) => {
+    const n = Math.max(2, Math.ceil(Math.max(x1 - x0, z1 - z0) / 1.5));
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+      const x = x0 - 0.5 + (x1 - x0 + 1) * i / n, z = z0 - 0.5 + (z1 - z0 + 1) * j / n;
+      for (const o of ctx.roadQuery.surfacesAt(x, z)) if (o.type === 'carriageway' && o.y < h) return true;
+    }
+    return false;
+  };
   const benchAt = (x, z, fx, fz, y = PATH_Y) => { if (rg && (rg.nearRoad(x, z, 1.5) || (inKeepOut(x, z) && y < 0.2 && !extraBench))) return; benches.push([x, y, z, Math.atan2(fx, fz)]); };
   let extraBench = false;
 
@@ -133,20 +143,21 @@ export function buildParks(ctx) {
     rectQuad(gravel, x0, z0, x1, z1, PATH_Y, C(0xb9694a), 1 / 5);
     // sandbox
     const sx = x0 + 5, sz = z0 + 5;
-    pgCur.push(box(6, 0.3, 0.2, C(0x8a6a44), sx, 0.25, sz - 3), box(6, 0.3, 0.2, C(0x8a6a44), sx, 0.25, sz + 3),
+    const sandOn = rg && onRoadBox(sx - 3, sz - 3, sx + 3, sz + 3, 1.0), slideOn = rg && onRoadBox(x1 - 7, z0 + 5, x1 - 5, z0 + 10.6, 3.0), swingOn = rg && onRoadBox(cx - 2.8, z1 - 5.9, cx + 2.8, z1 - 4.1, 2.8);
+    if (!sandOn) pgCur.push(box(6, 0.3, 0.2, C(0x8a6a44), sx, 0.25, sz - 3), box(6, 0.3, 0.2, C(0x8a6a44), sx, 0.25, sz + 3),
       box(0.2, 0.3, 6, C(0x8a6a44), sx - 3, 0.25, sz), box(0.2, 0.3, 6, C(0x8a6a44), sx + 3, 0.25, sz),
       box(5.8, 0.1, 5.8, C(0xe3cf9a), sx, 0.2, sz));
     // slide
     const bx = x1 - 6, bz = z0 + 6;
-    pgCur.push(box(1.6, 0.12, 1.6, C(0xe0b030), bx, 1.7, bz), ...[[-.75, -.75], [.75, -.75], [-.75, .75], [.75, .75]].map(([a, b]) => box(0.1, 1.7, 0.1, C(0x3a6ec8), bx + a, 0.9, bz + b)),
+    if (!slideOn) pgCur.push(box(1.6, 0.12, 1.6, C(0xe0b030), bx, 1.7, bz), ...[[-.75, -.75], [.75, -.75], [-.75, .75], [.75, .75]].map(([a, b]) => box(0.1, 1.7, 0.1, C(0x3a6ec8), bx + a, 0.9, bz + b)),
       box(1.0, 0.08, 3.4, C(0xdadde0), bx, 0.95, bz + 2.9, 0, 0.5), box(0.1, 0.35, 3.4, C(0xc83a3a), bx - 0.55, 1.1, bz + 2.9, 0, 0.5), box(0.1, 0.35, 3.4, C(0xc83a3a), bx + 0.55, 1.1, bz + 2.9, 0, 0.5),
       box(0.9, 0.08, 0.1, C(0x3a6ec8), bx, 0.5, bz - 0.9), box(0.9, 0.08, 0.1, C(0x3a6ec8), bx, 1.1, bz - 0.9));
     // swings
     const wx = cx, wz = z1 - 5;
-    pgCur.push(box(0.14, 2.6, 0.14, C(0xc83a3a), wx - 2.6, 1.3, wz - 0.9, 0, 0, 0.22), box(0.14, 2.6, 0.14, C(0xc83a3a), wx - 2.6, 1.3, wz + 0.9, 0, 0, 0.22),
+    if (!swingOn) pgCur.push(box(0.14, 2.6, 0.14, C(0xc83a3a), wx - 2.6, 1.3, wz - 0.9, 0, 0, 0.22), box(0.14, 2.6, 0.14, C(0xc83a3a), wx - 2.6, 1.3, wz + 0.9, 0, 0, 0.22),
       box(0.14, 2.6, 0.14, C(0xc83a3a), wx + 2.6, 1.3, wz - 0.9, 0, 0, -0.22), box(0.14, 2.6, 0.14, C(0xc83a3a), wx + 2.6, 1.3, wz + 0.9, 0, 0, -0.22),
       box(5.4, 0.14, 0.14, C(0xc83a3a), wx, 2.55, wz));
-    for (const dx of [-1, 1]) pgCur.push(box(0.8, 0.07, 0.3, C(0x2a2a2a), wx + dx, 0.65, wz), box(0.03, 1.95, 0.03, C(0x777777), wx + dx - 0.35, 1.6, wz), box(0.03, 1.95, 0.03, C(0x777777), wx + dx + 0.35, 1.6, wz));
+    if (!swingOn) for (const dx of [-1, 1]) pgCur.push(box(0.8, 0.07, 0.3, C(0x2a2a2a), wx + dx, 0.65, wz), box(0.03, 1.95, 0.03, C(0x777777), wx + dx - 0.35, 1.6, wz), box(0.03, 1.95, 0.03, C(0x777777), wx + dx + 0.35, 1.6, wz));
     // spring rider-ish bench
     benchAt(cx + 3, z0 + 2, 0, 1); benchAt(cx - 5, z0 + 2, 0, 1);
     return [x0 - 2, z0 - 2, x1 + 2, z1 + 2];
@@ -459,6 +470,7 @@ export function buildParks(ctx) {
       const t = (k + 0.5) / n, side = k % 2 ? 1 : -1, o = ww / 2 + 0.9;
       const px = ax + (bx - ax) * t - uz * side * o, pz = az + (bz - az) * t + ux * side * o;
       if (ok && !ok(px, pz)) continue;
+      if (rg && onRoadBox(px, pz, px, pz, 3.2)) continue;
       lampsL.push([px, PATH_Y, pz, 0]);
       glowsL.push([px, 0.22, pz, 0, 6]);
     }

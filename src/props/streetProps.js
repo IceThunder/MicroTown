@@ -477,6 +477,13 @@ export function buildStreetProps(ctx) {
       for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; for (const o of rq.surfacesAt(x + Math.cos(a) * R, z + Math.sin(a) * R)) if (o.structure !== 'grade') return false; }
       return true;
     };
+    // roadsV2: a deck pole stands on its own deck's edge line by design. It is rejected only by a carriageway of a DIFFERENT road (`own` = the
+    // chain's road ids) whose surface lies at a height between the pole base and its top, within 0.5 m of the 9-point footprint.
+    // Split layers (surfacesAt(x, z, true)) so a ramp next to a deck does not hide the deck surface.
+    const footprintOnRoad = (x, y, z, h, own) => {
+      for (let k = -1; k <= 1; k++) for (let l = -1; l <= 1; l++) for (const o of rq.surfacesAt(x + k * 0.5, z + l * 0.5, true)) if (o.type === 'carriageway' && !own.has(o.roadId) && o.y > y - 0.3 && o.y < y + h) return true;
+      return false;
+    };
     const deckAbove = (x, z, g) => { for (const o of rq.surfacesAt(x, z)) if (o.structure !== 'grade' && o.y > g + 1.5) return true; return false; };
     const armOf = (n, r) => (r.from === n.id ? { x: r.dir.x, z: r.dir.z } : { x: -r.dir.x, z: -r.dir.z });
     // light-pool variant that follows the deck height
@@ -628,6 +635,7 @@ export function buildStreetProps(ctx) {
           const lat = side * (ramp ? W / 2 + 0.2 : kind === 'bridge' ? W / 2 - 2.0 : W / 2 - 1.0);
           const P = poseAt(c, S, lat);
           if (rq.surfacesAt(P.x, P.z).some(o => o.type === 'carriageway' && Math.abs(o.y - P.y) < 1.6 && !own.has(o.roadId))) continue;   // another ramp / deck passes here
+          if (footprintOnRoad(P.x, P.y, P.z, r.hasRailAbove ? 3.2 : 7, own)) { v2.skipped++; continue; }   // pole would stand on a carriageway (roadsV2, refs #114)
           const I = V(-side * P.nx, 0, -side * P.nz), fr = frameX(I), base = V(P.x, P.y, P.z);
           if (r.hasRailAbove) {   // an LRT guideway crosses above: low post-top lamp on the parapet line (3.2 m) instead of a 7 m mast
             place('dpost', P.x, P.z, mat(fr, base), COL.metal); place('dhead', P.x, P.z, mat(fr, base), COL.lamp);

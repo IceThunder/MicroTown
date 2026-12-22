@@ -15,6 +15,7 @@ import { planViaducts, SLAB, EMB } from './viaductPlan.js';
 
 const TILE = 1920;   // 2 x 2 tiles: few draw calls (5 materials per tile)
 const UP = [0, 1, 0], DOWN = [0, -1, 0];
+const DY = 0.6, TUCK = 1.4;   // merge openings (#114): decks this close in height are one floor / a parapet would poke through
 const WHITE = [0.93, 0.93, 0.9], YELLOW = [0.95, 0.72, 0.08];
 
 /**
@@ -76,9 +77,47 @@ export function buildViaducts(ctx, style) {
       });
     }
   }
-  /** sub-spans [u0,u1] of the segment P->Q (x = [0], z = [2]) that stay outside every lane rect */
-  const openSpans = (P, Q) => {
-    if (!laneRects.length) return [[0, 1]];
+  // ---- merge openings (#114): no wall / parapet where its own line lies on another deck at about the same height ----
+  // Footprints are the drawn chords, inset to just inside the parapet line so coincident edges keep their railing. Removing
+  // only those parts leaves the outline of the union of the decks: there is deck on both sides of every opening.
+  const INSET = 0.25, decks = [];
+  for (const c of V.chains) {
+    if (c.elevatedAttach) continue;   // not drawn
+    c.roads.forEach((r, ri) => {
+      const rows = c.rows[ri], h = r.width / 2 - INSET;
+      for (let i = 0; i < rows.length - 1; i++) {
+        const a = rows[i], b = rows[i + 1], l2 = (b.x - a.x) ** 2 + (b.z - a.z) ** 2;
+        const q = [[a, -h], [b, -h], [b, h], [a, h]].map(([w, t]) => [w.x + w.nx * t, w.z + w.nz * t]);
+        const xs = q.map(p => p[0]), zs = q.map(p => p[1]);
+        decks.push({ c, a, b, l2, q, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) });
+      }
+    });
+  }
+  /** intervals [u0,u1] of P->Q (x = [0], y = [1], z = [2]) on the deck of a chain other than `own`, lo <= P.y - deck.y <= hi */
+  const deckCuts = (P, Q, own, lo = -DY, hi = DY) => {
+    const cut = [];
+    for (const D of decks) {
+      if (D.c === own || D.l2 < 1e-6 || Math.max(P[0], Q[0]) < D.x0 || Math.min(P[0], Q[0]) > D.x1 || Math.max(P[2], Q[2]) < D.z0 || Math.min(P[2], Q[2]) > D.z1) continue;
+      let u0 = 0, u1 = 1;
+      const keep = (f0, f1) => {   // clip [u0,u1] to where the linear function f0 -> f1 is >= 0
+        if (f0 < 0 && f1 < 0) u1 = -1;
+        else if (f0 < 0) u0 = Math.max(u0, f0 / (f0 - f1));
+        else if (f1 < 0) u1 = Math.min(u1, f0 / (f0 - f1));
+      };
+      D.q.forEach((e, i) => {   // the four sides of the (convex, counter-clockwise in x/z) footprint
+        const g = D.q[(i + 1) % 4], ex = g[0] - e[0], ez = g[1] - e[1];
+        keep(ex * (P[2] - e[1]) - ez * (P[0] - e[0]), ex * (Q[2] - e[1]) - ez * (Q[0] - e[0]));
+      });
+      const { a, b, l2 } = D;
+      const dy = (p) => p[1] - a.y - (b.y - a.y) * ((p[0] - a.x) * (b.x - a.x) + (p[2] - a.z) * (b.z - a.z)) / l2;
+      const d0 = dy(P), d1 = dy(Q);
+      keep(hi - d0, hi - d1); keep(d0 - lo, d1 - lo);
+      if (u1 > u0) cut.push([u0, u1]);
+    }
+    return cut;
+  };
+  /** intervals of the segment P->Q inside a shop door lane */
+  const doorCuts = (P, Q) => {
     const cut = [];
     for (const R of laneRects) {
       let u0 = 0, u1 = 1, hit = true;
@@ -92,6 +131,10 @@ export function buildViaducts(ctx, style) {
       }
       if (hit) cut.push([u0, u1]);
     }
+    return cut;
+  };
+  /** sub-spans of [0, 1] left after removing the intervals `cut` */
+  const openSpans = (cut) => {
     if (!cut.length) return [[0, 1]];
     cut.sort((p, q) => p[0] - q[0]);
     const out = [];
@@ -101,13 +144,6 @@ export function buildViaducts(ctx, style) {
     return out.filter(([p, q]) => q - p > 0.01);
   };
   const lerp3 = (P, Q, u) => [P[0] + (Q[0] - P[0]) * u, P[1] + (Q[1] - P[1]) * u, P[2] + (Q[2] - P[2]) * u];
-  /** complement of openSpans in [0, 1]: the sub-spans that cross a shop door lane */
-  const closedSpans = (spans) => {
-    const out = []; let s = 0;
-    for (const [u0, u1] of spans) { if (u0 > s + 0.01) out.push([s, u0]); s = Math.max(s, u1); }
-    if (s < 1 - 0.01) out.push([s, 1]);
-    return out;
-  };
   const nightLit = new GeoBuf();   // B4 architectural night lighting (0 draw calls & 0 emissive in daytime, 1 draw call at night)
   const GOLD = [1.0, 0.84, 0.52], WASH = [0.88, 0.92, 1.0];
 
@@ -199,12 +235,11 @@ export function buildViaducts(ctx, style) {
         }
       }
 
-      // fascia / embankment walls / parapets, per side (walls and low parapets are cut at the shop door lanes, see openSpans)
+      // fascia / embankment walls / parapets, per side (cut where they cross another deck; walls and low parapets also at the shop door lanes)
       for (const sg of [-1, 1]) {
         const gk = sg > 0 ? 'gR' : 'gL';
         for (let i = 0; i < rows.length - 1; i++) {
           const a = rows[i], b = rows[i + 1];
-          if (a.inMainDeck && b.inMainDeck) continue;   // ramp nose embedded in main bridge deck
           const lowA = a.y - T - a[gk] < EMB, lowB = b.y - T - b[gk] < EMB;
           if (a.y < a[gk] + 0.25 && b.y < b[gk] + 0.25) continue;   // deck lies on the ground: nothing to hold up
           const botA = lowA ? a[gk] - 0.3 : a.y - T, botB = lowB ? b[gk] - 0.3 : b.y - T;
@@ -212,7 +247,8 @@ export function buildViaducts(ctx, style) {
           if (wall) buf.rgb(0.7, 0.7, 0.68); else if (steelFascia) buf.rgb(...col); else buf.rgb(0.62, 0.62, 0.6);
           const t = sg * W / 2, hint = [sg * a.nx, 0, sg * a.nz];
           const Pa = ptRow(a, t, 0), Pb = ptRow(b, t, 0), Ba = [Pa[0], botA, Pa[2]], Bb = [Pb[0], botB, Pb[2]];
-          const pieces = lowA || lowB ? openSpans(Pa, Pb) : [[0, 1]];
+          const cut = deckCuts(Pa, Pb, c);
+          const pieces = openSpans(lowA || lowB ? cut.concat(doorCuts(Pa, Pb)) : cut);
           for (const [u0, u1] of pieces) {
             buf.quad(lerp3(Pa, Pb, u0), lerp3(Pa, Pb, u1), lerp3(Ba, Bb, u1), lerp3(Ba, Bb, u0), hint);
             if (lowA || lowB) {
@@ -225,7 +261,6 @@ export function buildViaducts(ctx, style) {
         const tt = sg * (W / 2 - 0.2);
         for (let i = 0; i < rows.length - 1; i++) {
           const a = rows[i], b = rows[i + 1];
-          if (a.inMainDeck && b.inMainDeck) continue;   // ramp nose embedded in main bridge deck
           if (a.y - a[gk] < 0.6 && b.y - b[gk] < 0.6) continue;
           const at = (dy, u) => lerp3(ptRow(a, tt, dy), ptRow(b, tt, dy), u);
           const minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y);
@@ -233,7 +268,15 @@ export function buildViaducts(ctx, style) {
           // low decks (0.6..2.1 m) over shop door lanes replace the bare drop-off with a safe low kerb + steel guardrail whose
           // collider starts at max(1.85, minY) so ground shoppers pass cleanly while deck walkers cannot fall off.
           const overhead = minY >= 2.1;
-          const spans = overhead ? [[0, 1]] : openSpans(ptRow(a, tt, 0), ptRow(b, tt, 0));
+          const Ea = ptRow(a, tt, 0), Eb = ptRow(b, tt, 0), cut = deckCuts(Ea, Eb, c);
+          // just under another deck (ramp mouth): a full parapet would stick up through it, so keep only a low kerb
+          const tuck = deckCuts(Ea, Eb, c, -TUCK, -DY);
+          const spans = openSpans(cut.concat(tuck, overhead ? [] : doorCuts(Ea, Eb)));
+          for (const [u0, u1] of openSpans(cut.concat(openSpans(tuck.slice())))) {
+            B.conc.rgb(0.82, 0.82, 0.8); B.conc.obox(at(0.2, u0), at(0.2, u1), 0.4, 0.4, UP, true);
+            const P0 = at(0, u0), P1 = at(0, u1);
+            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(P0[1], P1[1]), Math.max(P0[1], P1[1]) + 0.55, 'rail');
+          }
           for (const [u0, u1] of spans) {
             if (big) {
               B.conc.rgb(0.82, 0.82, 0.8); B.conc.obox(at(0.2, u0), at(0.2, u1), 0.4, 0.4, UP, true);
@@ -243,10 +286,10 @@ export function buildViaducts(ctx, style) {
               B.conc.rgb(0.8, 0.8, 0.78); B.conc.obox(at(0.5, u0), at(0.5, u1), 0.4, 1.0, UP, true);
             }
             const P0 = at(0, u0), P1 = at(0, u1);
-            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, minY, maxY + 1.1, 'rail');
+            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(P0[1], P1[1]), Math.max(P0[1], P1[1]) + 1.1, 'rail');
           }
           if (!overhead) {
-            const cutSpans = closedSpans(spans);
+            const cutSpans = openSpans(cut.concat(tuck, spans));   // door lanes only, never a merge opening
             for (const [u0, u1] of cutSpans) {
               B.conc.rgb(0.84, 0.84, 0.82); B.conc.obox(at(0.125, u0), at(0.125, u1), 0.32, 0.25, UP, true);
               B.steel.rgb(0.87, 0.89, 0.9);
