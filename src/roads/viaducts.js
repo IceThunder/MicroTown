@@ -13,6 +13,7 @@
 import { GeoBuf, getShared } from './util.js';
 import { planViaducts, SLAB, EMB } from './viaductPlan.js';
 import { createRampGreen } from './rampGreen.js';
+import { createRampLines, runsOf } from './rampLines.js';
 
 const TILE = 1920;   // 2 x 2 tiles: few draw calls (5 materials per tile)
 const UP = [0, 1, 0], DOWN = [0, -1, 0];
@@ -152,6 +153,7 @@ export function buildViaducts(ctx, style) {
   const GOLD = [1.0, 0.84, 0.52], WASH = [0.88, 0.92, 1.0];
 
   // ---- deck chords ----
+  const lines = createRampLines(plan);
   const rgbOf = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
   const ptRow = (row, t, dy = 0) => [row.x + row.nx * t, row.y + dy, row.z + row.nz * t];
   for (const c of V.chains) {
@@ -189,15 +191,22 @@ export function buildViaducts(ctx, style) {
         B.pave.rgb(0.72, 0.72, 0.7); strip(B.pave, Math.min(sg * (cw / 2 + 0.3), sg * W / 2), Math.max(sg * (cw / 2 + 0.3), sg * W / 2), 0, UP);
       }
       // markings
-      const mark = (t, wid, rgb, dashed) => {
+      const isRamp = r.kind === 'ramp';
+      const mark = (t, wid, rgb, dashed, isEdge = false) => {      // ramp lines end at the main road; a main road's edge line is dashed across a ramp mouth
         B.dash.rgb(...rgb);
         for (let i = 0; i < rows.length - 1; i++) {
-          const a = rows[i], b = rows[i + 1], ua = dashed ? a.cum / 8 : 0.15, ub = dashed ? b.cum / 8 : 0.15;
-          B.dash.quad(ptRow(a, t - wid / 2, 0.04), ptRow(b, t - wid / 2, 0.04), ptRow(b, t + wid / 2, 0.04), ptRow(a, t + wid / 2, 0.04), UP, [[ua, 0], [ub, 0], [ub, 1], [ua, 1]]);
+          const a = rows[i], b = rows[i + 1], L0 = ptRow(a, t - wid / 2, 0.04), L1 = ptRow(b, t - wid / 2, 0.04), R0 = ptRow(a, t + wid / 2, 0.04), R1 = ptRow(b, t + wid / 2, 0.04);
+          const P = ptRow(a, t), Q = ptRow(b, t);
+          const test = (u) => { const p = lerp3(P, Q, u); return isRamp ? lines.hideRamp(r, ...p) : lines.mouth(...p); };
+          for (const [u0, u1, v] of isRamp || isEdge ? runsOf(Math.hypot(Q[0] - P[0], Q[2] - P[2]), test) : [[0, 1, false]]) {
+            if (v && isRamp) continue;
+            const per = v ? 3 : 8, on = dashed || v, ua = on ? (a.cum + (b.cum - a.cum) * u0) / per : 0.15, ub = on ? (a.cum + (b.cum - a.cum) * u1) / per : 0.15;
+            B.dash.quad(lerp3(L0, L1, u0), lerp3(L0, L1, u1), lerp3(R0, R1, u1), lerp3(R0, R1, u0), UP, [[ua, 0], [ub, 0], [ub, 1], [ua, 1]]);
+          }
         }
       };
       const edge = cw / 2 - 0.4, nl = Math.max(1, r.lanesF || 0, r.lanesB || 0), nTot = (r.lanesF || 0) + (r.lanesB || 0) || r.lanes || 2;
-      mark(edge, 0.15, WHITE, false); mark(-edge, 0.15, WHITE, false);
+      mark(edge, 0.15, WHITE, false, true); mark(-edge, 0.15, WHITE, false, true);
       if (r.oneway) { for (let k = 1; k < nTot; k++) mark(-cw / 2 + k * cw / nTot, 0.15, WHITE, true); }
       else if (med > 0) { const lw = (cw - med) / (2 * nl); for (let k = 1; k < nl; k++) { mark(med / 2 + k * lw, 0.15, WHITE, true); mark(-med / 2 - k * lw, 0.15, WHITE, true); } }
       else { mark(0.2, 0.14, YELLOW, false); mark(-0.2, 0.14, YELLOW, false); const lw = cw / (2 * nl); for (let k = 1; k < nl; k++) { mark(k * lw, 0.15, WHITE, true); mark(-k * lw, 0.15, WHITE, true); } }

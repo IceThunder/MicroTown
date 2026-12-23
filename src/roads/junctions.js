@@ -15,6 +15,7 @@
 //  Everything at the road / sidewalk levels, edges shared => no overlap, no z-fighting.
 // =====================================================================
 import { Curve, buildRuns, finalizeRun, emitRibbon, emitMarkings, WHITE, YELLOW, KERB, PAVE } from './ribbon.js';
+import { createRampLines } from './rampLines.js';
 import { segSegIntersect } from '../plan/roadChain.js';
 
 const UP = [0, 1, 0];
@@ -137,7 +138,7 @@ export function prepareRoadsV2(plan, lay, at, rightHand = true) {
     mouths.push({ run: brun, ls, P, e, re, hw, cwh, h15, h20, Smin, Smax, arm, y: nd.y ?? LV.road, nb });
   }
 
-  // ------------------------------------------------------------------ gore noses
+  // ------------------------------------------------------------------ speed-change lanes at ramp noses
   const rampPts = (nd, r) => {   // points along the ramp chain leaving / entering nd
     const pts = []; let cur = r, node = nd.id, dist = 0;
     for (let g = 0; g < 12 && cur; g++) {
@@ -167,24 +168,16 @@ export function prepareRoadsV2(plan, lay, at, rightHand = true) {
   }
 
   // ------------------------------------------------------------------ emit
+  // speed-change lane: the outermost lane divider becomes a thick short-dashed line along the last 45 m before an exit / after an entry
   function emitGore(g) {
-    const c = g.run.curve, spec = g.run.spec, edge = spec.carriageway / 2 - 0.45, W = 3.4, L = 45;
-    const dy = 0.04, S0 = g.Sn, S1 = g.Sn + g.dirS * L;
-    if (S1 < 3 || S1 > c.len - 3 || S0 < 3 || S0 > c.len - 3) return;
-    const mp = c.point(S0, 0), B = at(mp[0], mp[2]);
-    const lat0 = g.eps * edge, lat1 = g.eps * (edge - W);
-    const bar = (a, b, w, u) => {
-      const dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * w / 2, nz = dx / l * w / 2;
+    const c = g.run.curve, spec = g.run.spec, med = spec.median || 0, n = (g.run.roads[0].r.lanes ?? 2) / 2, L = 45, W = 0.4;
+    const lo = Math.min(g.Sn, g.Sn + g.dirS * L), hi = Math.max(g.Sn, g.Sn + g.dirS * L);
+    if (n < 2 || lo < 3 || hi > c.len - 3) return;
+    const lat = g.eps * (med / 2 + (n - 1) * (spec.carriageway - med) / 2 / n), ss = c.stations(lo, hi);
+    for (let i = 0; i < ss.length - 1; i++) {
+      const a = ss[i], b = ss[i + 1], mp = c.point((a + b) / 2, 0), B = at(mp[0], mp[2]);
       B.dash.rgb(...WHITE);
-      B.dash.quad([a[0] + nx, a[1], a[2] + nz], [b[0] + nx, b[1], b[2] + nz], [b[0] - nx, b[1], b[2] - nz], [a[0] - nx, a[1], a[2] - nz], UP, [[u, 0], [u, 0], [u, 1], [u, 1]]);
-    };
-    // inner edge of the wedge: apex on the edge line -> full width at the node; base line across
-    const apex = c.point(S1, lat0, dy), base0 = c.point(S0, lat0, dy), base1 = c.point(S0, lat1, dy);
-    bar(apex, base1, 0.2, 0.15); bar(base1, base0, 0.2, 0.15);
-    const n = 14;
-    for (let i = 1; i < n; i++) {
-      const f = i / n, S = S0 + (S1 - S0) * f, w = W * (1 - f);
-      bar(c.point(S, lat0, dy), c.point(S - g.dirS * Math.min(2.4, 2.4), lat0 - g.eps * w, dy), 0.35, 0.15);
+      B.dash.quad(c.point(a, lat - W / 2, 0.045), c.point(b, lat - W / 2, 0.045), c.point(b, lat + W / 2, 0.045), c.point(a, lat + W / 2, 0.045), UP, [[a / 4, 0], [b / 4, 0], [b / 4, 1], [a / 4, 1]]);
     }
   }
 
@@ -242,7 +235,7 @@ export function prepareRoadsV2(plan, lay, at, rightHand = true) {
     }
   }
 
-  const rhs = rightHand;
+  const rhs = rightHand, rampLines = createRampLines(plan);
   return {
     skipRoad(r) { return handled.has(r.id) || (r.structure || 'grade') !== 'grade'; },
     setback(r, end) {   // end: 'a' | 'b'
@@ -256,7 +249,7 @@ export function prepareRoadsV2(plan, lay, at, rightHand = true) {
         if (!run.curve) continue;
         const spec = { ...run.spec, lanes: run.roads[0].r.lanes, laneList: run.lanes };
         emitRibbon(run.curve, run.spec, { at, LV, gaps: run.gaps });
-        emitMarkings(run.curve, spec, { at, rightHand: rhs, cross0: run.cross0, cross1: run.cross1, gaps: run.gaps });
+        emitMarkings(run.curve, spec, { at, rightHand: rhs, cross0: run.cross0, cross1: run.cross1, gaps: run.gaps, mouth: rampLines.mouth });
       }
       for (const m of mouths) emitMouth(m);
       for (const g of gores) emitGore(g);
