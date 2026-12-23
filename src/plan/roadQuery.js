@@ -11,6 +11,10 @@
 //   - lat > 0 = right of a->b. s = metres along the segment from a.
 //   - Segments are bucketed in a 40 m grid.
 //
+//   - roadsV2 bends: two chords of one chain (or the only two roads of a node) meet at an angle, which leaves a wedge on the outer side
+//     that neither rectangle covers. surfacesAt / surfaceAt / groundY / gradeY / onCarriageway extend both chords to the bisector there,
+//     the same mitre the renderers draw (roads/ribbon.js, roads/viaductPlan.js). The segment-true tests below stay plain rectangles.
+//
 //  Two compatibility modes for the "paving" queries (surfaceAt / surfacesAt / groundY / onCarriageway / touchesCarriageway):
 //   - gridFallback (default ON while plan.roadsV2 is falsy): the legacy rule "every grid line is a road along its whole length"
 //     is applied on top of the real segments (player collision / district kit treated dropped river-side segments as road).
@@ -21,6 +25,10 @@
 
 const B = 40;                       // bucket size (m)
 const KEY = (i, j) => (i + 512) * 2048 + (j + 512);
+/** metres a mitred end moves out at lateral offset lat; + 1 mm so a point exactly on the bisector belongs to a chord */
+const reach = (lat, m) => (lat * m > 0 ? lat * m + 0.001 : 0);
+/** split queries: same-structure surfaces further apart than this (one player / car step) stay separate */
+const SPLIT_DY = 0.6;
 const RANK = { carriageway: 0, median: 0, sidewalk: 1 };
 
 /** legacy grid rule (cityPlan roadTypeForIndex). Kept here only for gridFallback; removed with the fallback at P7. */
@@ -64,15 +72,32 @@ export function createRoadQuery(plan, opts = {}) {
       ya: r.ya ?? yDef, yb: r.yb ?? yDef, profile: r.profile || null, structure,
       oneway: r.oneway ? 1 : 0, lanesF: r.lanesF ?? lanes / 2, lanesB: r.lanesB ?? lanes / 2,
       aligned: tx === 0 || tz === 0,
+      ma: 0, mb: 0,          // mitre at a / b: the end moves out by max(0, lat * m) metres (roadsV2 bends)
     };
     segs[r.id] = g;
     if (g.cw > maxCw) maxCw = g.cw;
-    // register in every bucket touched by the centre-line AABB padded by half width
-    const x0 = Math.min(ax, bx) - g.hw, x1 = Math.max(ax, bx) + g.hw, z0 = Math.min(az, bz) - g.hw, z1 = Math.max(az, bz) + g.hw;
+  }
+  if (plan.roadsV2) for (const g of segs) { g.ma = mitre(g, g.r.from, -1); g.mb = mitre(g, g.r.to, 1); }
+  for (const g of segs) {
+    // register in every bucket touched by the centre-line AABB padded by half width (a mitred corner is up to hypot(1, m) half widths away)
+    const { ax, az, bx, bz } = g, pad = g.hw * Math.hypot(1, Math.max(Math.abs(g.ma), Math.abs(g.mb)));
+    const x0 = Math.min(ax, bx) - pad, x1 = Math.max(ax, bx) + pad, z0 = Math.min(az, bz) - pad, z1 = Math.max(az, bz) + pad;
     for (let i = Math.floor(x0 / B); i <= Math.floor(x1 / B); i++)
       for (let j = Math.floor(z0 / B); j <= Math.floor(z1 / B); j++) {
         const k = KEY(i, j); let a = buckets.get(k); if (!a) buckets.set(k, a = []); a.push(g);
       }
+  }
+  /** signed tan(half bend angle) towards the road that continues g at a node (end -1 = a, 1 = b): lat * m > 0 on the outer side. 0 = plain end */
+  function mitre(g, nodeId, end) {
+    const ids = plan.intersections[nodeId].roads, ox = g.tx * end, oz = g.tz * end;   // heading out of g through the node
+    let m = 0, best = 0.45;                                                           // sharper than ~63 deg is a corner, not a bend
+    for (const id of ids) {
+      const h = segs[id];
+      if (h === g || !(ids.length === 2 || (g.r.chainId != null && h.r.chainId === g.r.chainId))) continue;
+      const k = h.r.from === nodeId ? 1 : -1, hx = h.tx * k, hz = h.tz * k, cos = ox * hx + oz * hz;
+      if (cos > best) { best = cos; m = -(g.nx * hx + g.nz * hz) / (1 + cos); }
+    }
+    return Math.abs(m) < 1e-6 ? 0 : m;
   }
   const deckSquares = gridFallback ? plan.intersections.filter(n => n.inWater) : [];   // legacy bridge deck squares (collision.js bridgeRects)
 
@@ -137,7 +162,7 @@ export function createRoadQuery(plan, opts = {}) {
       const lay = layerOf(structure, y, split);
       if (!out) out = [];
       for (const o of out) {
-        if (o._l !== lay) continue;
+        if (o._l !== lay || (split && Math.abs(o.y - y) > SPLIT_DY)) continue;   // split: two ramps crossing at different heights are both real
         if (RANK[type] < RANK[o.type] || (RANK[type] === RANK[o.type] && y < o.y)) { o.type = type; o.y = y; o.roadId = roadId; o.s = s; o.lat = lat; o.structure = structure; }
         return;
       }
@@ -146,11 +171,10 @@ export function createRoadQuery(plan, opts = {}) {
     const a = buckets.get(KEY(Math.floor(x / B), Math.floor(z / B)));
     if (a) for (const g of a) {
       const dx = x - g.ax, dz = z - g.az, s = dx * g.tx + dz * g.tz;
-      if (s < 0 || s > g.len) continue;
       const lat = dx * g.nx + dz * g.nz, al = Math.abs(lat);
-      if (al > g.hw) continue;
+      if (al > g.hw || s < -reach(lat, g.ma) || s > g.len + reach(lat, g.mb)) continue;
       const type = al <= g.cw ? (g.mw > 0 && al <= g.mw ? 'median' : 'carriageway') : 'sidewalk';
-      add(type, surfaceY(g, type, s), g.id, s, lat, g.structure);
+      add(type, surfaceY(g, type, s), g.id, Math.max(0, Math.min(g.len, s)), lat, g.structure);
     }
     if (gridFallback) {
       const h = gridHit(x, z);
@@ -190,8 +214,8 @@ export function createRoadQuery(plan, opts = {}) {
     cellsOf(x - m, x + m, z - m, z + m, (a) => {
       if (hit) return;
       for (const g of a) {
-        const dx = x - g.ax, dz = z - g.az, s = dx * g.tx + dz * g.tz;
-        if (s < -m || s > g.len + m || Math.abs(dx * g.nx + dz * g.nz) > g.cw + m) continue;
+        const dx = x - g.ax, dz = z - g.az, s = dx * g.tx + dz * g.tz, lat = dx * g.nx + dz * g.nz;
+        if (Math.abs(lat) > g.cw + m || s < -m - reach(lat, g.ma) || s > g.len + m + reach(lat, g.mb)) continue;
         if (lim !== Infinity && yAt(g, Math.max(0, Math.min(g.len, s))) > lim) continue;
         hit = true; return;
       }
