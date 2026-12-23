@@ -12,7 +12,7 @@
 // =====================================================================
 import { RoadNet, ROAD_SPECS_V2, DECK_HIGH, GRADE_LEN, hyp, polyCum, polyAt, polyProject, minRadius, polyLength,
   rectPolyDist, segSegIntersect, clipHalfPlane, polyArea, pointInConvex } from './roadChain.js';
-import { planInterchange, approachY } from './interchanges.js';
+import { planInterchange, approachY, NOSE_T } from './interchanges.js';
 
 export const BLVD = { D0: 80, DMIN: 68, HALF_ROW: 20, SETBACK: 2, CHORD: 30 };   // offset d = 46 water + 14 greenway + 20 half ROW
 const TAP_MIN_GAP = 60, TAP_RIRO = 120, UNDER_CLEAR = 5.7;
@@ -215,7 +215,7 @@ export function buildRoadsV2(ctx) {
         if (sinT < sin60 - 0.002) { okAll = false; break; }
         let pick = null;
         for (const type of ['A', 'B', 'M']) {
-          const pl = planInterchange({ X, u: uDir, bl: { poly: bk.poly, cum: bk.cum }, sg, type, lanes: 1, distToRiver, world: { half: HALF }, rects, lake: lakeInfo });
+          const pl = planIx({ X, u: uDir, bl: { poly: bk.poly, cum: bk.cum }, sg, type, lanes: 1, distToRiver, world: { half: HALF }, rects, lake: lakeInfo });
           const room = side === 0 ? X.t : cd.Ls - X.t;           // metres of line between X and the end node
           for (const rp of pl.all) if (rp.lam !== undefined && rp.lam > room - 6 && !rp.invalid.length) rp.invalid.push('offLine');
           for (const rp of pl.all) if (!rp.invalid.length && nearPlaced(rp, br.k, side)) rp.invalid.push('otherInterchange');
@@ -232,14 +232,36 @@ export function buildRoadsV2(ctx) {
     }
     return scored.sort((p, q) => q.score - p.score).slice(0, 5);
   };
+  // The same interchange is planned again and again by the searches below: cache the geometry, hand out copies (callers add flags / nodes).
+  const planCache = new Map();
+  const planIx = (o) => {
+    const key = [o.X.x, o.X.z, o.u.x, o.u.z, o.type, o.lanes, o.bl.poly === banks[0].poly ? 0 : 1].join();
+    let pl = planCache.get(key);
+    if (!pl) planCache.set(key, pl = planInterchange(o));
+    const all = pl.all.map(rp => ({ ...rp, from: { ...rp.from }, to: { ...rp.to }, invalid: rp.invalid.slice() }));
+    return pl.finish({ ...pl, X: o.X, u: o.u, ramps: all, all, conflicts: pl.conflicts.slice() });
+  };
+  const boxOf = (pts) => ({ x0: Math.min(...pts.map(p => p.x)) - 10, x1: Math.max(...pts.map(p => p.x)) + 10, z0: Math.min(...pts.map(p => p.z)) - 10, z1: Math.max(...pts.map(p => p.z)) + 10 });
   const placedRamps = [];        // {pts, ix} of chosen interchanges (pairwise conflicts)
   const interchanges = [];
   const ladder = (req, edge) => (edge ? ['C'] : req === 'B' ? ['B', 'M'] : ['A', 'B', 'M']);
   // ids follow (bridge, side); planning order puts the well-crossing (near 90 deg) interchanges first so the skew ones degrade
+  const apCache = new Map();
+  const approachSeg = (b) => {     // raised part of a bridging line
+    const key = `${b.A.x},${b.A.z},${b.B.x},${b.B.z}`;
+    let q = apCache.get(key);
+    if (!q) { const t = [crossing(b, 0).t, crossing(b, 1).t]; apCache.set(key, q = { A: b.P(Math.min(...t) - GRADE_LEN - 15), B: b.P(Math.max(...t) + GRADE_LEN + 15) }); }
+    return q;
+  };
   const nearPlaced = (rp, kSelf, side) => {
+    for (const b of bridgeInfos) {   // a loop never runs through the approach of another bridge (slip roads may pass under its deck)
+      if (b.k === kSelf || rp.name[0] !== 'L') continue;
+      const { A, B } = approachSeg(b), w = (b.hasRail ? 22 : 16) + 6;
+      if (rp.pts.some(q => distSegPoint(q, A, B) < w)) return true;
+    }
     for (const pl of placedRamps) {
       if (pl.br === kSelf && pl.side === side) continue;
-      for (const q of rp.pts) for (let m = 0; m < pl.pts.length - 1; m++) if (distSegPoint(q, pl.pts[m], pl.pts[m + 1]) < 10) return true;
+      for (const q of rp.pts) if (q.x > pl.box.x0 && q.x < pl.box.x1 && q.z > pl.box.z0 && q.z < pl.box.z1) for (let m = 0; m < pl.pts.length - 1; m++) if (distSegPoint(q, pl.pts[m], pl.pts[m + 1]) < 10) return true;
     }
     return false;
   };
@@ -262,21 +284,21 @@ export function buildRoadsV2(ctx) {
     const tried = [], plans = [];
     const request = edge ? 'C' : (br.reqType || 'A');
     for (const type of ladder(request, edge)) {
-      const plan = planInterchange({ X, u: uDir, bl: { poly: bk.poly, cum: bk.cum }, sg, type, lanes: wide ? 2 : 1, distToRiver, world: { half: HALF }, rects, lake: lakeInfo });
+      const plan = planIx({ X, u: uDir, bl: { poly: bk.poly, cum: bk.cum }, sg, type, lanes: wide ? 2 : 1, distToRiver, world: { half: HALF }, rects, lake: lakeInfo });
       for (const rp of plan.all) if (nearPlaced(rp, br.k, side)) { rp.invalid.push('otherInterchange'); plan.conflicts.push(`${rp.name}:otherInterchange`); }
       plan.finish(plan);
       tried.push({ type, ok: plan.ok, conflicts: [...plan.conflicts] });
       plans.push(plan);
       if (plan.ok) { chosen = plan; break; }
     }
-    if (!chosen) {
-      // nothing fits: keep the candidate with the most valid ramps, drop the rest (degraded interchange, reported)
-      const valid = (pl) => pl.all.filter(q => !q.invalid.length);
+    // nothing fits completely, or a richer type keeps more ramps even with gaps: keep the candidate with the most valid ramps, drop the rest (degraded interchange, reported)
+    const valid = (pl) => pl.all.filter(q => !q.invalid.length);
+    if (!chosen || plans.some(pl => valid(pl).length > chosen.all.length)) {
       const best = plans.reduce((m, pl) => (valid(pl).length > valid(m).length ? pl : m), plans[0]);
       chosen = { ...best, ramps: valid(best), forced: true };
     }
     interchanges[tk.id] = { id: tk.id, bridgeIdx: br.k, side, bank: bk.bank, bankIdx: bk.idx, X, uDir, plan: chosen, tried, request, wide };
-    for (const rp of chosen.ramps) placedRamps.push({ pts: rp.pts, br: br.k, side, name: rp.name });
+    for (const rp of chosen.ramps) placedRamps.push({ pts: rp.pts, box: boxOf(rp.pts), br: br.k, side, name: rp.name });
   };
   // ids follow (bridge, side); planning order puts the well-crossing (near 90 deg) interchanges first so the skew ones degrade.
   // The oblique A' bridges are searched and planned last, against the ramps already placed, so they never take ramps from a neighbour.
@@ -479,6 +501,55 @@ export function buildRoadsV2(ctx) {
     return out;
   };
   const attachNodes = new Map();
+  const lineT = (br, p) => { const O = br.P(0); return (p.x - O.x) * br.e.x + (p.z - O.z) * br.e.z; };
+  /**
+   * Heights of a land side ramp (issue #114): level with the deck while inside its footprint, at ground level while over the boulevard
+   * carriageway, one even grade in between. A loop crosses the diagonal ramp of its quadrant next to both ends (weave): there it takes the
+   * height of that ramp (`others`, already final), so the two are one surface. Inserts the two grade points into pts (or moves a point that is within 9 m).
+   */
+  const landHeights = (pts, br, bk, wide, others) => {
+    const half = wide ? 6 : 4, zBr = (wide ? 22 : 16) + half + 0.5, zBl = 15 + half + 1, O = br.P(0);
+    const latB = (p) => Math.abs((p.x - O.x) * br.e.z - (p.z - O.z) * br.e.x), latL = (p) => polyProject(bk.poly, bk.cum, p.x, p.z, 200)?.d ?? Infinity;
+    const cum = polyCum(pts), L = cum[cum.length - 1], fromBridge = latB(pts[0]) < latB(pts[pts.length - 1]) && latL(pts[0]) > 14.5;
+    const P = (m) => polyAt(pts, cum, fromBridge ? m : L - m);                      // m = metres from the bridge end
+    const oc = others.map(polyCum), wv = 2 * half + 0.5;
+    const weave = (p) => { let y = null, d = wv; others.forEach((o, i) => { const q = polyProject(o, oc[i], p.x, p.z, 60); if (q && q.d < d) { d = q.d; y = polyAt(o, oc[i], q.s).y; } }); return y; };
+    const deck = (p) => approachY_(br, lineT(br, p));
+    // target height every STEP m from the bridge end: fixed on the deck / over the carriageway, the partner's height in a weave, else open
+    const STEP = 0.5, N = Math.max(2, Math.round(L / STEP)), y = new Array(N + 1).fill(null), hard = new Uint8Array(N + 1), knots = [];
+    let kB = 0, kL = N;
+    const at = Array.from({ length: N + 1 }, (_, k) => P(L * k / N));
+    while (kB < N && latB(at[kB]) < zBr) { y[kB] = deck(at[kB]); hard[kB++] = 1; }
+    while (kL > kB && latL(at[kL]) < zBl) { y[kL] = LEVELS.road; hard[kL--] = 1; }
+    if (others.length) for (let k = kB; k <= kL; k++) if (k < N * 0.4 || k > N * 0.6) y[k] = weave(at[k]);
+    if (y[0] === null) y[0] = deck(at[0]);
+    if (y[N] === null) y[N] = LEVELS.road;
+    for (let k = 1, p0 = 0; k <= N; k++) {              // even grade across the open stretches
+      if (y[k] === null) continue;
+      if (k - p0 > 1) { knots.push(p0, k); for (let q = p0 + 1; q < k; q++) y[q] = y[p0] + (y[k] - y[p0]) * (q - p0) / (k - p0); }
+      p0 = k;
+    }
+    // grade limit (only the weaves can exceed it): stay reachable from the fixed ends, then cut the peaks
+    const g = 0.0445 * L / N, lo = y.map((v, k) => (hard[k] ? v : -Infinity));
+    for (let k = 1; k <= N; k++) lo[k] = Math.max(lo[k], lo[k - 1] - g);
+    for (let k = N - 1; k >= 0; k--) lo[k] = Math.max(lo[k], lo[k + 1] - g);
+    if (others.length) {
+      for (let k = 0; k <= N; k++) if (!hard[k]) y[k] = Math.max(y[k], lo[k]);
+      for (let k = 1; k <= N; k++) if (!hard[k]) y[k] = Math.min(y[k], y[k - 1] + g);
+      for (let k = N - 1; k >= 0; k--) if (!hard[k]) y[k] = Math.min(y[k], y[k + 1] + g);
+    }
+    const fixed = new Set();
+    for (const k of knots) {
+      const s = fromBridge ? L * k / N : L - L * k / N;
+      const near = cum.findIndex(c => Math.abs(c - s) < 9);           // no very short chords: move a close neighbour instead
+      if (near === 0 || near === pts.length - 1 || L - s < 9) continue;
+      if (near > 0) { if (!fixed.has(pts[near])) { pts[near] = { x: at[k].x, z: at[k].z, y: 0 }; cum[near] = s; fixed.add(pts[near]); } continue; }
+      const i = cum.findIndex(c => c > s);
+      const q = { x: at[k].x, z: at[k].z, y: 0 };
+      pts.splice(i, 0, q); cum.splice(i, 0, s); fixed.add(q);
+    }
+    pts.forEach((p, i) => { p.y = y[Math.round((fromBridge ? cum[i] : L - cum[i]) / L * N)]; });
+  };
   for (const ix of interchanges) {
     const br = bridgeInfos[ix.bridgeIdx];
     const bk = banks[ix.bankIdx];
@@ -496,39 +567,26 @@ export function buildRoadsV2(ctx) {
         return tp.node;
       };
       const from = nodeOf(rp.from), to = nodeOf(rp.to);
-      const chord = rp.R === 50 ? 26 : 30;
-      const pts = resample(rp.pts, chord);
+      const chord = rp.prof ? 22 : clamp(rp.R * 0.26, 13, 30);      // ~15 deg per chord
+      const pts = rp.prof ? resample(rp.pts, chord) : [{}, ...resample(rp.arc, chord), {}];
       pts[0] = { x: from.x, z: from.z, y: rp.y0 }; pts[pts.length - 1] = { x: to.x, z: to.z, y: rp.y1 };
-      // heights: linear in arclength, except where the ramp still lies over the main deck / its approach: there it merges at deck height (P4: no ramp surface below the deck)
+      // river-side slip road: flat at deck height until clear of the deck footprint, then down at <= 4.35 %, then flat on the taper.
+      // Land side ramps get their heights from landHeights() once the end points are final.
       const cum = polyCum(pts), L = cum[cum.length - 1] || 1;
-      const lin = (i) => rp.y0 + (rp.y1 - rp.y0) * cum[i] / L;
-      pts.forEach((p, i) => { p.y = lin(i); });
-      const bEnd = rp.from.on === 'bridge' ? 0 : rp.to.on === 'bridge' ? 1 : -1;
-      if (rp.prof) {          // river-side slip road: flat at deck height until clear of the deck footprint, then down at <= 4.35 %, then flat on the taper
-        const { mFlat, mDesc } = rp.prof, fl = L / rp.prof.total;
+      if (rp.prof) {
+        const { mFlat, mDesc } = rp.prof, fl = L / rp.prof.total, bEnd = rp.from.on === 'bridge' ? 0 : 1;
+        for (const m of [mFlat, mDesc]) {                       // exact grade points
+          const s = (bEnd === 0 ? m : rp.prof.total - m) * fl, near = cum.findIndex(c => Math.abs(c - s) < 9);
+          if (near > 0 && near < pts.length - 1) { pts[near] = polyAt(pts, cum, s); cum[near] = s; } else if (near < 0) { const i = cum.findIndex(c => c > s); pts.splice(i, 0, polyAt(pts, cum, s)); cum.splice(i, 0, s); }
+        }
         pts.forEach((q, i) => {
           const m = (bEnd === 0 ? cum[i] : L - cum[i]) / fl;
           q.y = m <= mFlat ? DECK_HIGH : m <= mDesc ? DECK_HIGH - (DECK_HIGH - 0.06) * (m - mFlat) / (mDesc - mFlat) : 0.06;
         });
-      } else if (bEnd >= 0) {
-        const O = br.P(0), zone = (ix.wide ? 22 : 16) + (ix.wide ? 6 : 4) + 1, n = pts.length;
-        const idx = (k) => (bEnd === 0 ? k : n - 1 - k);              // k-th point counted from the bridge end
-        const yB = bEnd === 0 ? rp.y0 : rp.y1, yG = bEnd === 0 ? rp.y1 : rp.y0;
-        let ke = 0, yE = yB;
-        for (let k = 0; k < n; k++) {
-          const q = pts[idx(k)], dx = q.x - O.x, dz = q.z - O.z;
-          const lat = Math.abs(dx * br.e.z - dz * br.e.x), t = dx * br.e.x + dz * br.e.z;
-          if (lat >= zone) break;
-          const yd = approachY_(br, t);
-          const sk = bEnd === 0 ? cum[idx(k)] : L - cum[idx(k)];
-          q.y = Math.min(yd, yG + 0.0435 * (L - sk)); ke = k; yE = q.y;   // flush with the deck inside its footprint, but never steeper than 4.35 % for the rest of the ramp
-        }
-        const sE = bEnd === 0 ? cum[idx(ke)] : L - cum[idx(ke)];
-        for (let k = ke + 1; k < n; k++) { const sk = bEnd === 0 ? cum[idx(k)] : L - cum[idx(k)]; pts[idx(k)].y = yE + (yG - yE) * (sk - sE) / ((L - sE) || 1); }
       }
       // P1c: the ramp ends at the OUTER lane edge of the main carriageway (right side of the travel direction, mirrored for left-hand traffic),
       // not on its centre line: the last ~28 m are replaced by a short one-way taper link that runs from / to the main-road node.
-      const lanes = ix.wide ? 2 : 1;
+      const lanes = ix.wide && !rp.prof ? 2 : 1;             // the river-side slip roads stay single-lane: there is no room between quay and boulevard for two
       const attach = (end) => {
         const a = end === 0 ? rp.from : rp.to, M = end === 0 ? from : to;
         const onBridge = a.on === 'bridge';
@@ -541,31 +599,17 @@ export function buildRoadsV2(ctx) {
           h = (m.x * tg.x + m.z * tg.z) >= 0 ? m : { x: -m.x, z: -m.z };
         }
         const half = onBridge ? (ix.wide ? 17 : 11) : 15, w = half - 1.5;
-        const T = onBridge && rp.prof ? 10 : 28;
+        const T = onBridge && rp.prof ? 10 : NOSE_T;
         const nx = -sg * h.z, nz = sg * h.x;
         const sgnT = end === 0 ? 1 : -1;
         const O = { x: M.x + h.x * T * sgnT + nx * w, z: M.z + h.z * T * sgnT + nz * w };
         // drop the ramp points inside the taper, keep the rest
         let keep = end === 0 ? 1 : n - 2;
-        while (T > 0 && keep > 0 && keep < n - 1 && (hyp(pts[keep].x - M.x, pts[keep].z - M.z) < T * 0.9 || hyp(pts[keep].x - O.x, pts[keep].z - O.z) < 14 || (!onBridge && !rp.prof && latOf(pts[keep].x, pts[keep].z) < 8))) keep += end === 0 ? 1 : -1;
-        const q = pts[keep], dq = hyp(q.x - M.x, q.z - M.z) || 1;
-        const yM = M.y !== undefined && onBridge ? pts[end === 0 ? 0 : n - 1].y : pts[end === 0 ? 0 : n - 1].y;
-        const linkLen = hyp(T, w), dO = hyp(q.x - O.x, q.z - O.z) || 1;
-        let yO = yM + (q.y - yM) * Math.min(1, T / dq);
-        yO = Math.max(yM - 0.04 * linkLen, Math.min(yM + 0.04 * linkLen, yO));
-        yO = Math.max(q.y - 0.042 * dO, Math.min(q.y + 0.042 * dO, yO));
+        const behind = (q) => ((q.x - O.x) * h.x + (q.z - O.z) * h.z) * sgnT < 10;      // the node may have been snapped a few metres along the road
+        while (keep > 0 && keep < n - 1 && (rp.prof ? hyp(pts[keep].x - M.x, pts[keep].z - M.z) < T * 0.9 || hyp(pts[keep].x - O.x, pts[keep].z - O.z) < 14 : behind(pts[keep]))) keep += end === 0 ? 1 : -1;
+        const yM = onBridge ? approachY_(br, a.t) : LEVELS.road;
+        const yO = onBridge ? approachY_(br, lineT(br, O)) : LEVELS.road;           // flush with the road it leaves / joins
         if (end === 0) pts.splice(0, keep, { x: O.x, z: O.z, y: yO }); else pts.splice(keep + 1, n - keep - 1, { x: O.x, z: O.z, y: yO });
-        {                                           // the taper link + the first chords must not be steeper than 4.3 % measured from the main-road node
-          let sAcc = linkLen;
-          const idx2 = (k) => (end === 0 ? k : pts.length - 1 - k);
-          for (let k = 0; k < pts.length - 1; k++) {
-            const pk = pts[idx2(k)];
-            if (k > 0) { const pr = pts[idx2(k - 1)]; sAcc += hyp(pk.x - pr.x, pk.z - pr.z); }
-            if (sAcc > 110) break;
-            pk.y = Math.max(yM - 0.043 * sAcc, Math.min(yM + 0.043 * sAcc, pk.y));
-          }
-          yO = pts[idx2(0)].y;
-        }
         const key = `${M.id}:${end}:${Math.round(h.x * 10)},${Math.round(h.z * 10)}`;
         let On = attachNodes.get(key);
         if (!On) {
@@ -579,6 +623,12 @@ export function buildRoadsV2(ctx) {
       };
       const fromO = attach(0), toO = attach(1);
       pts[0] = { x: fromO.x, z: fromO.z, y: fromO.y }; pts[pts.length - 1] = { x: toO.x, z: toO.z, y: toO.y };
+      if (!rp.prof) landHeights(pts, br, bk, ix.wide, rp.name[0] === 'L' ? ix.plan.ramps.filter(q => q.name[0] === 'D' && q.final).map(q => q.final) : []);
+      for (let k = 1; k < pts.length - 1;) {                       // merge very short chords (vehicles are ~5-12 m long)
+        const d0 = hyp(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z), d1 = hyp(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z);
+        if (d0 < 8 || (d1 < 8 && k === pts.length - 2)) pts.splice(k, 1); else k++;
+      }
+      rp.final = pts;
       const recs = net.chain(pts, fromO, toO, {
         type: 'ramp', kind: 'ramp', structure: 'ramp', oneway: 1, lanes, lanesF: lanes, lanesB: 0, speed: rp.R === 50 || rp.name[0] === 'R' ? 8 : 9,
         width: lanes === 2 ? 12 : 8, carriageway: lanes === 2 ? 12 : 8, sidewalk: 0, median: 0, interchangeId: ix.id, tag: rp.name,
@@ -782,7 +832,7 @@ export function buildRoadsV2(ctx) {
     rampLines.push({ ix: br.ix[0], rp: { pts }, chain: new Set(br.nodeList.map(q => q.node)) });
   }
   for (const { ix, rp, chain } of rampLines) {
-    const pts = rp.pts;
+    const pts = rp.final || rp.pts;
     for (const rec of liveGrid()) {
       const A = rec.from, B = rec.to;
       const bx0 = Math.min(A.x, B.x) - 8, bx1 = Math.max(A.x, B.x) + 8, bz0 = Math.min(A.z, B.z) - 8, bz1 = Math.max(A.z, B.z) + 8;
