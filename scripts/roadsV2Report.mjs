@@ -99,6 +99,21 @@ export function checkRoadQueryV2(plan, terrainHeight) {
     if (!rq.surfacesAt(x, z).some(q => q.structure === 'grade')) miss++;
   }
   if (miss) bad.push(`${miss} boulevard chords without a grade surface at their lane offset`);
+  // bends: the outer wedge between two chords of a chain is road surface up to the full width, at the height of the joint (#114)
+  let gaps = 0, where = '';
+  for (const n of plan.intersections) for (const i of n.roads) for (const j of n.roads) {
+    const p = plan.roads[i], q = plan.roads[j];
+    if (i >= j || p.chainId == null || p.chainId !== q.chainId) continue;
+    const kp = p.from === n.id ? 1 : -1, kq = q.from === n.id ? 1 : -1;
+    const ox = -(p.dir.x * kp + q.dir.x * kq), oz = -(p.dir.z * kp + q.dir.z * kq), l = Math.hypot(ox, oz);   // towards the outer side
+    if (l < 1e-3 || l > 1) continue;                       // straight on, or a corner of more than 60 deg
+    const h = Math.min(p.width, q.width) / 2, y = rq.frame(i, kp > 0 ? 0 : p.length).y;
+    for (const f of [0.25, 0.5, 0.75, 0.98]) {
+      const x = n.x + ox / l * h * f, z = n.z + oz / l * h * f;
+      if (!rq.surfacesAt(x, z, true).some(o => Math.abs(o.y - y) < 0.6)) { gaps++; where = where || `first near ${x.toFixed(1)}, ${z.toFixed(1)}`; }
+    }
+  }
+  if (gaps) bad.push(`${gaps} bend samples without a road surface (${where})`);
   // an interchange: the bridge crosses OVER the boulevard (two layers at the crossing, the lower one is the boulevard)
   const ix = plan.interchanges[2];
   if (ix) {
