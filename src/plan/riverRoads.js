@@ -780,7 +780,8 @@ let k1 = kL;                                     // highest point still beside t
         let nrm = { x: -e2.tz, z: e2.tx };
         const toRiver = (() => { const rn = riverNear(e2.x, e2.z); const rp = riverPoints[rn.i]; return (rp.x - e2.x) * nrm.x + (rp.z - e2.z) * nrm.z; })();
         if (toRiver < 0) nrm = { x: -nrm.x, z: -nrm.z };
-        const startT = s.tRoot - (s.tRoot - s.t0 > 0 ? 1 : -1) * 55;
+        const back = Math.min(55, Math.abs(s.tRoot - s.t0));           // never start behind the grid node: the road would fold back on itself
+        const startT = s.tRoot - (s.tRoot - s.t0 > 0 ? 1 : -1) * back;
         const P0 = s.P(startT);
         const ch = hyp(e2.x - P0.x, e2.z - P0.z);
         const pts = [];
@@ -885,6 +886,18 @@ let k1 = kL;                                     // highest point still beside t
     }
   }
   // also the deck over grid pieces on the bridging lines' approach chains (parallel streets crossing the approach between nodes cannot happen: grid)
+
+  // ----- no five-way junctions (issue #114): an oblique bridge lands on a crossing that already has four arms. The bridge takes the place of the
+  // arm next to it (smallest angle, then the lower class), so the junction stays a crossroads; the traffic of that arm uses the next streets.
+  for (const br of bridgeInfos) if (br.skew) for (const rec of [br.recs[0], br.recs[br.recs.length - 1]]) {
+    const nd = br.nodeList[rec === br.recs[0] ? 0 : br.nodeList.length - 1].node;
+    const arms = net.recs.filter(r => !r.dead && (r.from === nd || r.to === nd));
+    if (arms.length < 5) continue;
+    const head = (r) => { const o = r.from === nd ? r.to : r.from; return dirOf(nd, o); };
+    const h = head(rec), dot = (r) => { const q = head(r); return +(q.x * h.x + q.z * h.z).toFixed(3); };
+    const arm = arms.filter(r => gridRecs.includes(r)).sort((p, q) => dot(q) - dot(p) || rank[p.type] - rank[q.type])[0];
+    if (arm) markCut(arm, 'fiveway');
+  }
 
   // ----- dangling street stubs (issue #71 item 4): a grid street piece whose far end is a node with no other road is removed cleanly ------------
   {
