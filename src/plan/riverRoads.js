@@ -507,7 +507,7 @@ export function buildRoadsV2(ctx) {
    * carriageway, one even grade in between. A loop crosses the diagonal ramp of its quadrant next to both ends (weave): there it takes the
    * height of that ramp (`others`, already final), so the two are one surface. Inserts the two grade points into pts (or moves a point that is within 9 m).
    */
-  const landHeights = (pts, br, bk, wide, others) => {
+  const landHeights = (pts, br, bk, wide, others, loops = []) => {
     const half = wide ? 6 : 4, zBr = (wide ? 22 : 16) + half + 0.5, zBl = 15 + half + 1, O = br.P(0);
     const latB = (p) => Math.abs((p.x - O.x) * br.e.z - (p.z - O.z) * br.e.x), latL = (p) => polyProject(bk.poly, bk.cum, p.x, p.z, 200)?.d ?? Infinity;
     const cum = polyCum(pts), L = cum[cum.length - 1], fromBridge = latB(pts[0]) < latB(pts[pts.length - 1]) && latL(pts[0]) > 14.5;
@@ -521,6 +521,16 @@ export function buildRoadsV2(ctx) {
     const at = Array.from({ length: N + 1 }, (_, k) => P(L * k / N));
     while (kB < N && latB(at[kB]) < zBr) { y[kB] = deck(at[kB]); hard[kB++] = 1; }
     while (kL > kB && latL(at[kL]) < zBl) { y[kL] = LEVELS.road; hard[kL--] = 1; }
+    // a diagonal stays on the ground until it is clear of the loop that starts / ends beside it (else its embankment wall stands in the
+    // loop's lane), as far as the grade limit allows
+    if (loops.length && kL < N) {
+      const near = (p) => latL(p) < zBl + 24 && loops.some(l => { const q = polyProject(l, polyCum(l), p.x, p.z, 40); return q && q.d < 2 * half + 0.5; });
+      const drop = (kB ? y[kB - 1] : deck(at[0])) - LEVELS.road;
+let k1 = kL;                                     // highest point still beside the loop
+      for (let k = kL; k > kB; k--) if (near(at[k])) k1 = k;
+      k1 = Math.max(k1 - 1, kB + Math.ceil(drop / (0.0442 * L / N)));
+      while (kL > k1) { y[kL] = LEVELS.road; hard[kL--] = 1; }
+    }
     if (others.length) for (let k = kB; k <= kL; k++) if (k < N * 0.4 || k > N * 0.6) y[k] = weave(at[k]);
     if (y[0] === null) y[0] = deck(at[0]);
     if (y[N] === null) y[N] = LEVELS.road;
@@ -623,7 +633,8 @@ export function buildRoadsV2(ctx) {
       };
       const fromO = attach(0), toO = attach(1);
       pts[0] = { x: fromO.x, z: fromO.z, y: fromO.y }; pts[pts.length - 1] = { x: toO.x, z: toO.z, y: toO.y };
-      if (!rp.prof) landHeights(pts, br, bk, ix.wide, rp.name[0] === 'L' ? ix.plan.ramps.filter(q => q.name[0] === 'D' && q.final).map(q => q.final) : []);
+      if (!rp.prof) landHeights(pts, br, bk, ix.wide, rp.name[0] === 'L' ? ix.plan.ramps.filter(q => q.name[0] === 'D' && q.final).map(q => q.final) : [],
+        rp.name[0] === 'D' ? ix.plan.ramps.filter(q => q.name[0] === 'L' && q.arc?.length > 1).map(q => q.arc) : []);
       for (let k = 1; k < pts.length - 1;) {                       // merge very short chords (vehicles are ~5-12 m long)
         const d0 = hyp(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z), d1 = hyp(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z);
         if (d0 < 8 || (d1 < 8 && k === pts.length - 2)) pts.splice(k, 1); else k++;
