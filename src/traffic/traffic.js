@@ -57,6 +57,7 @@ import { getColliders } from '../core/colliders.js';
 import { getRegion } from '../core/region.js';
 import { getRoadQuery } from '../plan/roadQuery.js';
 import { createRouter } from './router.js';
+import { createTurnRules } from './turns.js';
 import { buildParking, roundPath, bayWaypoints, laneModel } from './parking.js';
 import { createTrips, SIM_PER_H, P_HOME, P_COMMUTE, P_SHOP, P_ERRAND, P_VISIT, P_LEAVE, P_THROUGH } from './trips.js';
 
@@ -575,21 +576,46 @@ export function buildTraffic(ctx) {
     return false;                           // every random pick is blocked: keep the last one and wait
   }
   const cw = new Float64Array(Math.max(8, ...ints.map(n => n.roads.length)));   // junction degree can exceed 4 (roadsV2 merges / boulevard T-junctions)
+  const TR = createTurnRules(plan, -SIDE);                                  // roadsV2: ramps belong to one carriageway, right-in right-out tees (turns.js)
   const rEnter = (rid, n) => rOne[rid] === 0 || rFrom[rid] === n;           // may a vehicle enter road rid at node n (one-way: only at its a end)
+  // roadsV2: legs that end where a vehicle class finds no road it may take (only a U-turn over the double line would be left), per permission
+  // set; found by working backwards until nothing changes. Random drivers do not turn into them.
+  const TRAPS = new Map();
+  function trapsOf(kd) {
+    const al = K_ALLOW[kd], key = al.map(v => (v > 0 ? 1 : 0)).join('');
+    let t = TRAPS.get(key);
+    if (t) return t;
+    TRAPS.set(key, t = new Uint8Array(NR * 2));
+    for (let more = true; more;) {
+      more = false;
+      for (let l = 0; l < NR * 2; l++) {
+        const r = l >> 1, d = (l & 1) === 0 ? 1 : -1;
+        if (t[l] || (d < 0 && rOne[r])) continue;
+        const node = d > 0 ? rTo[r] : rFrom[r], list = ints[node].roads;
+        if (list.length < 2) continue;                          // world edge: turning round is all there is
+        let out = false;
+        for (const q of list) if (q !== r && al[rTyp[q]] > 0 && rEnter(q, node) && TR.ok(node, r, q) && !t[q * 2 + (rFrom[q] === node ? 0 : 1)]) { out = true; break; }
+        if (!out) { t[l] = 1; more = true; }
+      }
+    }
+    return t;
+  }
   function pickNext(i) {
     if (MANAGED[vKind[i]] && vTgt[i] >= 0 && routeNext(i)) return;
     const r = vRoad[i], d = vDir[i], kd = vKind[i];
     const node = d > 0 ? rTo[r] : rFrom[r];
     const list = ints[node].roads;
     const al = K_ALLOW[kd];
+    const traps = TR.any ? trapsOf(kd) : null;
     const goal = vGoal[i] === 1;
     const d0 = goal ? Math.hypot(ints[node].x - vGX[i], ints[node].z - vGZ[i]) : 0;
     let wsum = 0;
     for (let q = 0; q < list.length; q++) {
       const rid = list[q];
       let w = 0;
-      if (rid !== r && rEnter(rid, node)) {
+      if (rid !== r && rEnter(rid, node) && TR.ok(node, r, rid)) {
         w = rWt[rid] * al[rTyp[rid]];
+        if (traps !== null && traps[rid * 2 + (rFrom[rid] === node ? 0 : 1)] === 1) w = 0;
         if (w > 0) {                                  // random walkers also prefer to go straight (fewer junction conflicts)
           const ndc = rFrom[rid] === node ? 1 : -1, tx1 = tdx(r, d), tz1 = tdz(r, d), tx2 = tdx(rid, ndc), tz2 = tdz(rid, ndc);
           if (rIsRamp[rid]) w *= 2.5;
@@ -615,9 +641,9 @@ export function buildTraffic(ctx) {
       }
       nr = last;
       nd = rFrom[nr] === node ? 1 : -1;
-    } else if (rOne[r]) {                   // one-way: cannot turn round, take any exit that may be entered (class permissions waived)
+    } else if (rOne[r] || (TR.any && list.length > 1)) {  // one-way road / roadsV2 junction: does not turn round, take any exit that may be entered (class permissions waived)
       let ex = -1;
-      for (let q = 0; q < list.length; q++) if (list[q] !== r && rEnter(list[q], node)) { ex = list[q]; break; }
+      for (let q = 0; q < list.length; q++) if (list[q] !== r && rEnter(list[q], node) && TR.ok(node, r, list[q])) { ex = list[q]; break; }
       if (ex >= 0) { nr = ex; nd = rFrom[ex] === node ? 1 : -1; } else { nr = r; nd = d; flow.noExit++; }
     }
     setNext(i, nr, nd, randLane(nr, nd, kd));
@@ -630,6 +656,7 @@ export function buildTraffic(ctx) {
     // roadsV2 chain / ramp nodes (shape, merge, diverge): going on in a straight line keeps the lane (random lanes would make every 30 m chord
     // node a lane-crossing weave); parking-driveway lanes and kerb-bound kinds are chosen by their callers
     if (c > 0.97 && NODE_KEEP[node] === 1 && !K_KERB[vKind[i]] && !(vSite[i] >= 0 && nr === sites[vSite[i]].r)) k = freeLane(nr, nd, Math.min(vLane[i], rNC[nr * 2 + (nd > 0 ? 0 : 1)] - 1));
+    if (rIsRamp[r] && !rIsRamp[nr] && !K_2W[vKind[i]]) k = freeLane(nr, nd, rNC[nr * 2 + (nd > 0 ? 0 : 1)] - 1);   // off a ramp: into the kerb lane, change lanes later
     vNRoad[i] = nr; vNDir[i] = nd; vNLane[i] = k;
     const leftTurn = SIDE * (tz1 * tx2 - tx1 * tz2) > 0; // true = kerb-side turn (tight); left of travel = (tz, -tx)
     // kerb-side turns (right in right-hand traffic, left in left-hand) are tight (slow), far-side turns wide; straight through an
@@ -651,7 +678,7 @@ export function buildTraffic(ctx) {
     let bestNr = -1, bestNd = 0, bestK = 0, bestRoom = -1;
     for (const rid of list) {
       if (rid === r) continue;
-      if (K_ALLOW[vKind[i]][rTyp[rid]] <= 0) continue;
+      if (K_ALLOW[vKind[i]][rTyp[rid]] <= 0 || !rEnter(rid, node) || !TR.ok(node, r, rid)) continue;
       const nd = rFrom[rid] === node ? 1 : -1;
       for (let k = 0; k < rNL[rid * 2 + (nd > 0 ? 0 : 1)]; k++) {
         if (!laneOK(rid, nd, k, vKind[i])) continue;
@@ -720,6 +747,7 @@ export function buildTraffic(ctx) {
     nodeCross[vSrcNode[i]]++;
     { const t = vNVT[i]; turnCnt[(MANAGED[vKind[i]] ? 0 : 4) + (t >= 12 ? 0 : (t === 8 || t === 5.5) ? 1 : t === 3.5 ? 3 : 2)]++; }
     tProg[i] = over;
+    if (r1 === r2 ? TR.ruled(vSrcNode[i]) : !TR.ok(vSrcNode[i], r1, r2)) flow.badTurn++;   // assertion counter: over the double line into / out of a ramp
     if (rOne[r2] && d2 < 0) flow.wrongWay++;                     // assertion counter: nobody may enter a one-way road against its direction
     vRoad[i] = r2; vDir[i] = d2; vLane[i] = k2;
     vInTurn[i] = 1; vGo[i] = 0; vWait[i] = 0; vTurnAge[i] = 0;
@@ -955,7 +983,7 @@ export function buildTraffic(ctx) {
   //  (short scripted drive between the lane and the bay, vAct 1) | ABS in transit while out of the bubble (vAct 0)
   //  | OUT outside the city (vAct 0).  Everything that is not in view is abstracted; in view nothing pops.
   // =====================================================================
-  const router = createRouter(plan);
+  const router = createRouter(plan, TR);
   const ALLOW_FN = KD.map((k, kd) => (rid) => K_ALLOW[kd][rTyp[rid]] > 0);
   const PKG = buildParking(plan, { side: SIDE });
   const trips = createTrips(rng);
@@ -1003,7 +1031,7 @@ export function buildTraffic(ctx) {
     gT += d;
   }
   // flows per game hour of day
-  const flow = { gIn: new Float32Array(24), gOut: new Float32Array(24), dep: new Float32Array(24), arr: new Float32Array(24), abs: 0, removed: 0, gaveUp: 0, fullHits: 0, missLane: 0, missPast: 0, noExit: 0, wrongWay: 0, staticLC: 0, remLog: [], depPurp: new Float32Array(8), dStartDep: 0, dStartMat: 0, dStartGate: 0, dEndPark: 0, dEndAbs: 0, dEndGate: 0, cum: { gIn: 0, gOut: 0, dep: 0, arr: 0 } };
+  const flow = { gIn: new Float32Array(24), gOut: new Float32Array(24), dep: new Float32Array(24), arr: new Float32Array(24), abs: 0, removed: 0, gaveUp: 0, fullHits: 0, missLane: 0, missPast: 0, noExit: 0, wrongWay: 0, badTurn: 0, staticLC: 0, remLog: [], depPurp: new Float32Array(8), dStartDep: 0, dStartMat: 0, dStartGate: 0, dEndPark: 0, dEndAbs: 0, dEndGate: 0, cum: { gIn: 0, gOut: 0, dep: 0, arr: 0 } };
   let flowHour = -1;
   function bump(arr, key) {
     const h = Math.floor(hourNow());
@@ -1108,7 +1136,7 @@ export function buildTraffic(ctx) {
   }
   // abstract car arrives where it is not seen: put it on a road a few hops upstream of the site, heading for it
   function materialiseNear(i, st) {
-    const tab = router.table(st.U);
+    const tab = router.table(st.U, st.r);
     for (let tr = 0; tr < 4; tr++) {
       let cur = st.U, prev = -1, road = -1;
       const hops = (st.vis ? 1 : 2) + ((rng() * 3) | 0);
@@ -1117,7 +1145,7 @@ export function buildTraffic(ctx) {
         for (const rid of ints[cur].roads) {
           if (rid === prev) continue;
           const m = rFrom[rid] === cur ? rTo[rid] : rFrom[rid];
-          if (tab[m] > tab[cur] && tab[m] < 1e8 && rEnter(rid, m)) { cnt++; if (rng() * cnt < 1) pick = rid; }   // (one-way: it must be drivable from the far end m towards cur)
+          if (tab[m] > tab[cur] && tab[m] < 1e8 && rEnter(rid, m) && TR.ok(cur, rid, prev < 0 ? st.r : prev)) { cnt++; if (rng() * cnt < 1) pick = rid; }   // (one-way: it must be drivable from the far end m towards cur)
         }
         if (pick < 0) break;
         cur = rFrom[pick] === cur ? rTo[pick] : rFrom[pick]; prev = pick; road = pick;
@@ -1486,8 +1514,8 @@ export function buildTraffic(ctx) {
     const node = d > 0 ? rTo[r] : rFrom[r];
     const st = vSite[i] >= 0 ? sites[vSite[i]] : null;
     let nr = -1;
-    if (st && node === st.U && r !== st.r) nr = st.r;                    // at the access road's start: take it (kerb lane)
-    else { tpR = r; tpD = d; tpNode = node; nr = router.next(node, r, router.table(vTgt[i]), rng, ALLOW_FN[kd], turnPen, TURN_JIT); }
+    if (st && node === st.U && r !== st.r && TR.ok(node, r, st.r)) nr = st.r;                    // at the access road's start: take it (kerb lane)
+    else { tpR = r; tpD = d; tpNode = node; nr = router.next(node, r, router.table(vTgt[i], st ? st.r : -1), rng, ALLOW_FN[kd], turnPen, TURN_JIT); }
     if (nr < 0) return false;
     const nd = rFrom[nr] === node ? 1 : -1;
     setNext(i, nr, nd, (st && nr === st.r && nd === st.d) ? st.lane : randLane(nr, nd, kd));
@@ -2752,7 +2780,7 @@ export function buildTraffic(ctx) {
     },
     /** read-only introspection (used by the headless test) */
     _debug: {
-      N, get MGset() { return mgSet; }, vMode, vAct, qX, qZ, vSite, vCur, sites, gates, PKG, router, flow, MG,
+      N, get MGset() { return mgSet; }, vMode, vAct, qX, qZ, vRoad, vDir, vLane, vInTurn, vSrcRoad, vKind, vV, qHx, qHz, KD, turnRules: TR, vSite, vCur, sites, gates, PKG, router, flow, MG,
       stuckList(minT = 60) {
         const o = [];
         for (let i = 0; i < N; i++) if (vAct[i] && vMode[i] === 0 && vV[i] < 0.2 && vStop[i] > minT) {

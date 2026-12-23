@@ -48,6 +48,24 @@ function emitCnMarkings({ axis, c, s0, s1, spec, B, hasRail, startCross, endCros
   if (endCross) stop(s1 - 0.9, s1 - 0.4, rightB);
 }
 
+/** the parts of the convex polygon q ([[x,z],..]) outside the strip of half width h that starts at nd ({x,z}) and runs along the unit vector d */
+function outsideStrip(q, { nd, d, h, len = 0 }) {
+  const n = [-d[1], d[0]];
+  const clip = (poly, a, c) => {            // keep a . (v - node) >= c
+    const f = (v) => a[0] * (v[0] - nd.x) + a[1] * (v[1] - nd.z) - c, out = [];
+    poly.forEach((v, i) => {
+      const w = poly[(i + 1) % poly.length], fv = f(v), fw = f(w);
+      if (fv >= 0) out.push(v);
+      if ((fv > 0 && fw < 0) || (fv < 0 && fw > 0)) { const t = fv / (fv - fw); out.push([v[0] + (w[0] - v[0]) * t, v[1] + (w[1] - v[1]) * t]); }
+    });
+    return out;
+  };
+  const m = [-n[0], -n[1]], mid = clip(clip(q, n, -h), m, -h);       // the part level with the strip: keep what lies behind its start (and beyond its end)
+  const back = clip(mid, [-d[0], -d[1]], 0), front = len ? clip(mid, d, len) : [];
+  const area = (p) => Math.abs(p.reduce((s, v, i) => { const w = p[(i + 1) % p.length]; return s + v[0] * w[1] - w[0] * v[1]; }, 0)) / 2;
+  return [clip(q, n, h), clip(q, m, h), back, front].filter(p => p.length > 2 && area(p) > 0.05);
+}
+
 const TILE = 960;
 
 export function buildRoads(ctx) {
@@ -83,6 +101,7 @@ export function buildRoads(ctx) {
   }
 
   // ---- intersections ----
+  const boulevard = v2 ? plan.roads.filter(r => r.kind === 'boulevard') : [];
   for (const L of lay.values()) {
     const ix = L.ix;
     if (ix.inWater || (plan.roadsV2 && ix.roads.length && ix.roads.every(id => plan.roads[id].structure !== 'grade')) || v2?.skipNode(ix)) continue;
@@ -94,9 +113,25 @@ export function buildRoads(ctx) {
       const k = 1 / 8;
       B.asph.quad([x0, ry, z1], [x1, ry, z1], [x1, ry, z0], [x0, ry, z0], up, [[x0 * k, z1 * k], [x1 * k, z1 * k], [x1 * k, z0 * k], [x0 * k, z0 * k]]);
     };
+    // roadsV2: an oblique bridge approach may enter across a corner or a closed side; its carriageway stays free of paving
+    // (and a crossing right beside the boulevard must not pave over its lanes)
+    const strips = !v2 ? [] : ix.roads.map(id => plan.roads[id]).filter(r => !r.axis && r.kind === 'approach')
+      .map(r => { const sg = r.from === ix.id ? 1 : -1; return { nd: ix, d: [sg * r.dir.x, sg * r.dir.z], h: r.carriageway / 2 }; });
+    if (v2) for (const r of boulevard) {
+      const u = (ix.x - r.a.x) * r.dir.x + (ix.z - r.a.z) * r.dir.z, w = (ix.z - r.a.z) * r.dir.x - (ix.x - r.a.x) * r.dir.z;
+      if (u < -40 || u > r.length + 40 || Math.abs(w) > r.width / 2 + 25) continue;
+      strips.push({ nd: { x: r.a.x - r.dir.x * 0.5, z: r.a.z - r.dir.z * 0.5 }, d: [r.dir.x, r.dir.z], h: r.width / 2 - 0.1, len: r.length + 1 });
+    }
     const walk = (x0, x1, z0, z1, kerb = false) => {
       B.pave.rgb(0.72, 0.72, 0.7);
-      B.pave.box(x0, x1, 0, sy, z0, z1);
+      if (!strips.length) { B.pave.box(x0, x1, 0, sy, z0, z1); return; }
+      let parts = [[[x0, z0], [x1, z0], [x1, z1], [x0, z1]]];
+      for (const st of strips) parts = parts.flatMap(q => outsideStrip(q, st));
+      for (const q of parts) {
+        for (let i = 1; i < q.length - 1; i++) { const t = [q[0], q[i], q[i + 1]].map(v => [v[0], sy, v[1]]); B.pave.quad(t[0], t[1], t[2], t[2], up); }
+        const mx = q.reduce((m, v) => m + v[0], 0) / q.length, mz = q.reduce((m, v) => m + v[1], 0) / q.length;
+        q.forEach((v, i) => { const w = q[(i + 1) % q.length]; B.pave.quad([v[0], 0, v[1]], [w[0], 0, w[1]], [w[0], sy, w[1]], [v[0], sy, v[1]], [(v[0] + w[0]) / 2 - mx, 0, (v[1] + w[1]) / 2 - mz]); });
+      }
     };
     const { arms, Wx, cwX, Wz, cwZ, swX, swZ } = L;
     const X = ix.x, Z = ix.z;
