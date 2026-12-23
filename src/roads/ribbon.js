@@ -14,6 +14,7 @@
 //    emitMarkings(curve, spec, o)   lane / median / edge lines for ANY ribbon (P2b viaducts.js may call this for deck markings)
 // =====================================================================
 
+import { runsOf } from './rampLines.js';
 export const WHITE = [0.93, 0.93, 0.9], YELLOW = [0.95, 0.72, 0.08], KERB = [0.92, 0.92, 0.9], PAVE = [0.72, 0.72, 0.7], MEDIAN = [0.55, 0.66, 0.46];
 const UP = [0, 1, 0];
 const EPS = 1e-6;
@@ -249,7 +250,7 @@ export function emitRibbon(curve, spec, o) {
  * Lane / median / edge lines of one ribbon. Works for any structure (P2b may call it for deck markings).
  *   curve : Curve of the ribbon centre line (pts carry the surface y)
  *   spec  : { type, carriageway, median, lanes (total, default 2), laneList?: [[lanesF, lanesB] per chord] }   lanes along the curve direction
- *   o     : { at(x,z) -> {dash}, rightHand = true, cross0, cross1 (stop lines / earlier end at crossings), gaps?: edge-line breaks [{side,S0,S1}], dy = 0.04, stopLines = true }
+ *   o     : { at(x,z) -> {dash}, rightHand = true, cross0, cross1 (stop lines / earlier end at crossings), gaps?: edge-line breaks [{side,S0,S1}], dy = 0.04, stopLines = true, mouth?: (x,y,z) => true where a ramp crosses the edge line (drawn as short dashes) }
  */
 export function emitMarkings(curve, spec, o) {
   const dy = o.dy ?? 0.04, cw = spec.carriageway, med = spec.median || 0, rightHand = o.rightHand !== false;
@@ -264,12 +265,21 @@ export function emitMarkings(curve, spec, o) {
   const line = (latFn, w, rgb, dashed, a0, a1, side, breakGaps) => {
     const extra = []; if (breakGaps) for (const g of gaps) if (g.side === side) extra.push(g.S0, g.S1);
     const ss = curve.stations(a0, a1, extra);
+    if (breakGaps && o.mouth) {      // edge line: extra stations at both ends of a ramp mouth
+      const add = [];
+      for (let i = 0; i < ss.length - 1; i++) {
+        const f = (u) => o.mouth(...curve.point(ss[i] + (ss[i + 1] - ss[i]) * u, latFn(ss[i])));
+        for (const q of runsOf(ss[i + 1] - ss[i], f).slice(1)) add.push(ss[i] + (ss[i + 1] - ss[i]) * q[0]);
+      }
+      if (add.length) { ss.push(...add); ss.sort((p, q) => p - q); }
+    }
     for (let i = 0; i < ss.length - 1; i++) {
       const a = ss[i], b = ss[i + 1], m = (a + b) / 2;
       if (breakGaps) { let cut = false; for (const g of gaps) if (g.side === side && m > g.S0 && m < g.S1) cut = true; if (cut) continue; }
       const la = latFn(a), lb = latFn(b), mp = curve.point(m, 0), B = o.at(mp[0], mp[2]);
       const p0 = curve.point(a, la - w / 2, dy), p1 = curve.point(b, lb - w / 2, dy), p2 = curve.point(b, lb + w / 2, dy), p3 = curve.point(a, la + w / 2, dy);
-      const ua = dashed ? a / 8 : 0.15, ub = dashed ? b / 8 : 0.15;
+      const open = breakGaps && o.mouth && o.mouth(...curve.point(m, latFn(m)));
+      const ua = open ? a / 3 : dashed ? a / 8 : 0.15, ub = open ? b / 3 : dashed ? b / 8 : 0.15;
       B.dash.rgb(...rgb);
       B.dash.quad(p0, p1, p2, p3, UP, [[ua, 0], [ub, 0], [ub, 1], [ua, 1]]);
     }
