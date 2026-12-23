@@ -7,8 +7,12 @@
 //  (backward Dijkstra with a binary heap, ~0.2 ms for the 1,089-node graph).  next(node, fromRoad, tab, rng) picks the road
 //  to take at `node` towards the target: argmin over roads that may be entered at `node` (not the one we came from, unless it is
 //  a dead end and two-way) of time(road) + tab[far end], with a little jitter so a flow spreads over near-equal routes.
+//  With turn rules (turns.js, roadsV2) the search runs over directed road legs instead of nodes, because what may follow depends on the leg one
+//  arrives on: tab.leg[road * 2 + (a->b ? 0 : 1)] = time from the END of that leg to the target; tab[node] = best over the legs leaving it.
+//  `via` = the road taken after the target node (a site's access road): only arrivals that may turn into it count.
 // =====================================================================
-export function createRouter(plan) {
+export function createRouter(plan, rules = null) {
+  const TR = rules && rules.any ? rules : null;
   const NI = plan.intersections.length, NR = plan.roads.length;
   const rFrom = new Int32Array(NR), rTo = new Int32Array(NR), rTime = new Float32Array(NR), rOne = new Uint8Array(NR);
   const ints = plan.intersections;
@@ -92,9 +96,52 @@ export function createRouter(plan) {
     }
     return dist;
   }
-  function table(target) {
-    let t = cache.get(target);
-    if (!t) { t = dijkstra(target); cache.set(target, t); }
+  // ---- search over directed legs (turn rules) ----
+  const legTail = (l) => ((l & 1) === 0 ? rFrom[l >> 1] : rTo[l >> 1]);
+  const legHeap = TR ? { d: new Float32Array(NR * 8 + 64), l: new Int32Array(NR * 8 + 64) } : null;
+  function dijkstraLegs(target, via) {
+    const T = new Float32Array(NR * 2).fill(1e9), dist = new Float32Array(NI).fill(1e9), hd = legHeap.d, hl = legHeap.l;
+    let hs = 0;
+    const push = (d, l) => {
+      let i = hs++;
+      while (i > 0) { const p = (i - 1) >> 1; if (hd[p] <= d) break; hd[i] = hd[p]; hl[i] = hl[p]; i = p; }
+      hd[i] = d; hl[i] = l;
+    };
+    const seed = (rid) => { const l = rid * 2 + (rTo[rid] === target ? 0 : 1); T[l] = 0; push(0, l); };
+    for (let p = inStart[target], e = inStart[target + 1]; p < e; p++) if (via < 0 || (inRid[p] !== via && TR.ok(target, inRid[p], via))) seed(inRid[p]);
+    if (hs === 0) for (let p = inStart[target], e = inStart[target + 1]; p < e; p++) seed(inRid[p]);
+    dist[target] = 0;
+    while (hs > 0) {
+      const d0 = hd[0], l = hl[0];
+      if (--hs > 0) {
+        const d = hd[hs], x = hl[hs];
+        let i = 0;
+        for (;;) {
+          let c = 2 * i + 1;
+          if (c >= hs) break;
+          if (c + 1 < hs && hd[c + 1] < hd[c]) c++;
+          if (hd[c] >= d) break;
+          hd[i] = hd[c]; hl[i] = hl[c]; i = c;
+        }
+        hd[i] = d; hl[i] = x;
+      }
+      if (d0 > T[l]) continue;
+      const rid = l >> 1, n = legTail(l), nd = d0 + rTime[rid];           // legs that may continue into l
+      if (nd < dist[n]) dist[n] = nd;
+      for (let p = inStart[n], e = inStart[n + 1]; p < e; p++) {
+        const q = inRid[p];
+        if (q === rid || !TR.ok(n, q, rid)) continue;
+        const m = q * 2 + (rTo[q] === n ? 0 : 1);
+        if (nd < T[m]) { T[m] = nd; push(nd, m); }
+      }
+    }
+    dist.leg = T;
+    return dist;
+  }
+  function table(target, via = -1) {
+    const key = TR ? target * (NR + 1) + via + 1 : target;
+    let t = cache.get(key);
+    if (!t) { t = TR ? dijkstraLegs(target, via) : dijkstra(target); cache.set(key, t); }
     return t;
   }
   /** road to take at `node` towards the table's target, -1 when nothing is better than turning round (never on a one-way road) */
@@ -104,9 +151,11 @@ export function createRouter(plan) {
       const rid = outRid[p];
       if (allow && !allow(rid)) continue;
       const m = rFrom[rid] === node ? rTo[rid] : rFrom[rid];
-      if (rid === fromRoad) { fallback = rid; continue; }
-      if (tab[m] >= 1e8) continue;                       // other component (water / isolated)
-      const c = (rTime[rid] + tab[m] + (pen ? pen(rid) : 0)) * (1 + jit * rng());
+      if (rid === fromRoad) { if (!TR || TR.ok(node, rid, rid)) fallback = rid; continue; }
+      if (TR && !TR.ok(node, fromRoad, rid)) continue;
+      const rest = TR ? tab.leg[rid * 2 + (m === rTo[rid] ? 0 : 1)] : tab[m];
+      if (rest >= 1e8) continue;                         // other component (water / isolated)
+      const c = (rTime[rid] + rest + (pen ? pen(rid) : 0)) * (1 + jit * rng());
       if (c < bc) { bc = c; best = rid; }
     }
     return best >= 0 ? best : fallback;
