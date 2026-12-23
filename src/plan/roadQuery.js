@@ -156,6 +156,7 @@ export function createRoadQuery(plan, opts = {}) {
   // ---------------- surfaces ----------------
   const layerOf = (structure, y, split) => (structure === 'grade' ? 0 : split ? structure + Math.round(y / 3) : 1 + Math.round(y / 3));
   /** every road surface at (x,z), one per vertical layer, highest first */
+  //  (split: of two overlapping ramps within one step of each other the upper one is what is drawn and stood on)
   function surfacesAt(x, z, split = false) {   // split: keep a ramp / slip road and the deck it merges into as separate surfaces (player walking)
     let out = null;
     const add = (type, y, roadId, s, lat, structure) => {
@@ -163,7 +164,7 @@ export function createRoadQuery(plan, opts = {}) {
       if (!out) out = [];
       for (const o of out) {
         if (o._l !== lay || (split && Math.abs(o.y - y) > SPLIT_DY)) continue;   // split: two ramps crossing at different heights are both real
-        if (RANK[type] < RANK[o.type] || (RANK[type] === RANK[o.type] && y < o.y)) { o.type = type; o.y = y; o.roadId = roadId; o.s = s; o.lat = lat; o.structure = structure; }
+        if (RANK[type] < RANK[o.type] || (RANK[type] === RANK[o.type] && (split ? y > o.y : y < o.y))) { o.type = type; o.y = y; o.roadId = roadId; o.s = s; o.lat = lat; o.structure = structure; }
         return;
       }
       out.push({ type, y, roadId, s, lat, structure, _l: lay });

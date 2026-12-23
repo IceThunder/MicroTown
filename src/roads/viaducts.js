@@ -12,6 +12,7 @@
 // =====================================================================
 import { GeoBuf, getShared } from './util.js';
 import { planViaducts, SLAB, EMB } from './viaductPlan.js';
+import { createRampGreen } from './rampGreen.js';
 
 const TILE = 1920;   // 2 x 2 tiles: few draw calls (5 materials per tile)
 const UP = [0, 1, 0], DOWN = [0, -1, 0];
@@ -38,6 +39,7 @@ export function buildViaducts(ctx, style) {
   const bridgeOf = new Map();
   for (const br of plan.bridges) for (const id of [...br.roadIds, ...(br.approachIds || [])]) bridgeOf.set(id, br);
   const stats = { colliders: 0 };
+  const green = createRampGreen(ctx);   // flower boxes, creeper, crash cushions (#114)
 
   // ---- colliders ----
   const addBox = (minX, maxX, minZ, maxZ, y0, y1, role) => { colls.push({ minX, maxX, minZ, maxZ, y0, y1, role, noVeh: true }); stats.colliders++; };
@@ -251,6 +253,7 @@ export function buildViaducts(ctx, style) {
           const pieces = openSpans(lowA || lowB ? cut.concat(doorCuts(Pa, Pb)) : cut);
           for (const [u0, u1] of pieces) {
             buf.quad(lerp3(Pa, Pb, u0), lerp3(Pa, Pb, u1), lerp3(Ba, Bb, u1), lerp3(Ba, Bb, u0), hint);
+            if (wall) green.wall(lerp3(Pa, Pb, u0), lerp3(Pa, Pb, u1), a[gk] + (b[gk] - a[gk]) * u0, a[gk] + (b[gk] - a[gk]) * u1, sg * a.nx, sg * a.nz);
             if (lowA || lowB) {
               const m = (a.y + b.y) / 2, P0 = lerp3(Pa, Pb, u0), P1 = lerp3(Pa, Pb, u1);
               addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.25, Math.min(botA, botB), m, 'wall');
@@ -278,6 +281,8 @@ export function buildViaducts(ctx, style) {
             addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(P0[1], P1[1]), Math.max(P0[1], P1[1]) + 0.55, 'rail');
           }
           for (const [u0, u1] of spans) {
+            if (r.kind === 'ramp') green.rail(r.chainId, sg, a.cum + (b.cum - a.cum) * u0, at(0, u0), at(0, u1));
+            if ((r.kind === 'ramp' || r.kind === 'approach') && minY - Math.max(a[gk], b[gk]) > 1.4) green.parapet(lerp3(ptRow(a, sg * W / 2), ptRow(b, sg * W / 2), u0), lerp3(ptRow(a, sg * W / 2), ptRow(b, sg * W / 2), u1), sg * a.nx, sg * a.nz);
             if (big) {
               B.conc.rgb(0.82, 0.82, 0.8); B.conc.obox(at(0.2, u0), at(0.2, u1), 0.4, 0.4, UP, true);
               B.steel.rgb(0.87, 0.89, 0.9);
@@ -389,6 +394,7 @@ export function buildViaducts(ctx, style) {
     applyNight(ctx);
     ctx.onTimeChange?.(applyNight);
   }
+  root.add(green.finish());
   root.userData.viaducts = { piers: V.piers.length, chains: V.chains.length, ...stats, report: V.report };
   ctx.addLayer('bridges', root);
   return root;
