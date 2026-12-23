@@ -352,6 +352,24 @@ export function buildRoadsV2(ctx) {
     } else skewReport.push({ k: br.k, ok: false });
   });
   finalPass(bestCombo.late, bestCombo.compact);
+  // River-side slip roads squeezed between quay and boulevard run right beside the lanes, so their last ~28 m must already be level (the
+  // others are down in time, see landHeights). Lengthen only those, only by what is missing and only where nothing is in the way.
+  // Done after the choice of the interchanges, so it never costs a neighbour a ramp (issue #114).
+  for (const ix of interchanges) for (const rp of ix.plan.ramps) {
+    if (!rp.extend) continue;
+    const bk = banks[ix.bankIdx], rc = polyCum(rp.pts), L = rc[rc.length - 1], fromB = rp.from.on === 'bridge';
+    const g = polyAt(rp.pts, rc, fromB ? L - 42 : 42), lat = polyProject(bk.poly, bk.cum, g.x, g.z).d;   // where the grade ends
+    const need = Math.ceil(30 * Math.min(1, 5.5 / Math.max(0.1, lat - 13.5)) - 12) - 2;
+    const pl = placedRamps.find(q => q.br === ix.bridgeIdx && q.side === ix.side && q.name === rp.name);
+    if (need > 3) for (const f of [1, 0.75, 0.5, 0.25]) {
+      const q = rp.extend(need * f);
+      if (!q || nearPlaced({ name: rp.name, pts: q.pts }, ix.bridgeIdx, ix.side)) continue;
+      rp.pts = q.pts; rp.prof = q.prof; rp.len = polyCum(q.pts).at(-1);
+      Object.assign(fromB ? rp.to : rp.from, q.end);
+      if (pl) { pl.pts = q.pts; pl.box = boxOf(q.pts); }
+      break;
+    }
+  }
   for (const ix of interchanges) bridgeInfos[ix.bridgeIdx].ix.push(ix);   // (array is indexed by id = 2 * bridge + side: ascending)
 
   // ----- bridging lines: grade points, consumed ranges -----
@@ -503,14 +521,14 @@ export function buildRoadsV2(ctx) {
   const attachNodes = new Map();
   const lineT = (br, p) => { const O = br.P(0); return (p.x - O.x) * br.e.x + (p.z - O.z) * br.e.z; };
   /**
-   * Heights of a land side ramp (issue #114): level with the deck while inside its footprint, at ground level while over the boulevard
+   * Heights of a ramp (issue #114): level with the deck while inside its footprint, at ground level while over the boulevard
    * carriageway, one even grade in between. A loop crosses the diagonal ramp of its quadrant next to both ends (weave): there it takes the
    * height of that ramp (`others`, already final), so the two are one surface. Inserts the two grade points into pts (or moves a point that is within 9 m).
    */
-  const landHeights = (pts, br, bk, wide, others, loops = []) => {
-    const half = wide ? 6 : 4, zBr = (wide ? 22 : 16) + half + 0.5, zBl = 15 + half + 1, O = br.P(0);
+  const landHeights = (pts, br, bk, wide, others, loops = [], slip = null) => {      // slip: river-side slip road, { fromBridge }
+    const half = wide && !slip ? 6 : 4, zBr = (wide ? 22 : 16) + half + 0.5, zBl = 15 + half + 1, O = br.P(0);
     const latB = (p) => Math.abs((p.x - O.x) * br.e.z - (p.z - O.z) * br.e.x), latL = (p) => polyProject(bk.poly, bk.cum, p.x, p.z, 200)?.d ?? Infinity;
-    const cum = polyCum(pts), L = cum[cum.length - 1], fromBridge = latB(pts[0]) < latB(pts[pts.length - 1]) && latL(pts[0]) > 14.5;
+    const cum = polyCum(pts), L = cum[cum.length - 1], fromBridge = slip ? slip.fromBridge : latB(pts[0]) < latB(pts[pts.length - 1]) && latL(pts[0]) > 14.5;
     const P = (m) => polyAt(pts, cum, fromBridge ? m : L - m);                      // m = metres from the bridge end
     const oc = others.map(polyCum), wv = 2 * half + 0.5;
     const weave = (p) => { let y = null, d = wv; others.forEach((o, i) => { const q = polyProject(o, oc[i], p.x, p.z, 60); if (q && q.d < d) { d = q.d; y = polyAt(o, oc[i], q.s).y; } }); return y; };
@@ -531,6 +549,7 @@ let k1 = kL;                                     // highest point still beside t
       k1 = Math.max(k1 - 1, kB + Math.ceil(drop / (0.0442 * L / N)));
       while (kL > k1) { y[kL] = LEVELS.road; hard[kL--] = 1; }
     }
+    if (slip) while (kL < N && (deck(at[Math.max(0, kB - 1)]) - LEVELS.road) > 0.0439 * (L / N) * (kL + 1 - Math.max(0, kB - 1))) { y[++kL] = null; hard[kL] = 0; }   // no room: touch down a little later rather than steeper
     if (others.length) for (let k = kB; k <= kL; k++) if (k < N * 0.4 || k > N * 0.6) y[k] = weave(at[k]);
     if (y[0] === null) y[0] = deck(at[0]);
     if (y[N] === null) y[N] = LEVELS.road;
@@ -580,8 +599,8 @@ let k1 = kL;                                     // highest point still beside t
       const chord = rp.prof ? 22 : clamp(rp.R * 0.26, 13, 30);      // ~15 deg per chord
       const pts = rp.prof ? resample(rp.pts, chord) : [{}, ...resample(rp.arc, chord), {}];
       pts[0] = { x: from.x, z: from.z, y: rp.y0 }; pts[pts.length - 1] = { x: to.x, z: to.z, y: rp.y1 };
-      // river-side slip road: flat at deck height until clear of the deck footprint, then down at <= 4.35 %, then flat on the taper.
-      // Land side ramps get their heights from landHeights() once the end points are final.
+      // river-side slip road: points at both ends of the designed grade. The final heights of all ramps come from landHeights() once the end
+      // points are final (attach() replaces the last ~28 m, so the heights set here would not be down at the boulevard lanes).
       const cum = polyCum(pts), L = cum[cum.length - 1] || 1;
       if (rp.prof) {
         const { mFlat, mDesc } = rp.prof, fl = L / rp.prof.total, bEnd = rp.from.on === 'bridge' ? 0 : 1;
@@ -633,7 +652,8 @@ let k1 = kL;                                     // highest point still beside t
       };
       const fromO = attach(0), toO = attach(1);
       pts[0] = { x: fromO.x, z: fromO.z, y: fromO.y }; pts[pts.length - 1] = { x: toO.x, z: toO.z, y: toO.y };
-      if (!rp.prof) landHeights(pts, br, bk, ix.wide, rp.name[0] === 'L' ? ix.plan.ramps.filter(q => q.name[0] === 'D' && q.final).map(q => q.final) : [],
+      if (rp.prof) landHeights(pts, br, bk, ix.wide, [], [], { fromBridge: rp.from.on === 'bridge' });
+      else landHeights(pts, br, bk, ix.wide, rp.name[0] === 'L' ? ix.plan.ramps.filter(q => q.name[0] === 'D' && q.final).map(q => q.final) : [],
         rp.name[0] === 'D' ? ix.plan.ramps.filter(q => q.name[0] === 'L' && q.arc?.length > 1).map(q => q.arc) : []);
       for (let k = 1; k < pts.length - 1;) {                       // merge very short chords (vehicles are ~5-12 m long)
         const d0 = hyp(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z), d1 = hyp(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z);

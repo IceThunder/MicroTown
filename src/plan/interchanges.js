@@ -175,28 +175,40 @@ export function planInterchange(o) {
     const sinB = Math.max(0.35, sinT);
     const mFlat = RAMP_FLAT_LAT / sinB;                    // metres of ramp still inside the deck footprint: held at deck height
     const mDesc = mFlat + (DECK_HIGH - G0) / RAMP_GRADE;
-    const total = mDesc + RAMP_TAPER;
-    const pts = [{ x: Pb.x, z: Pb.z }];
     const step = 6;
     const dPb = distToRiver(Pb.x, Pb.z);
-    for (let m = step; m <= total + 1e-6; m += step) {
-      const mm = Math.min(m, total);
-      const q = polyAt(bl.poly, bl.cum, sP + dirS * mm);
-      let n = { x: -q.tz, z: q.tx };
-      if (n.x * nb.x + n.z * nb.z < 0) n = { x: -n.x, z: -n.z };       // landward normal
-      // offset of the strip line towards the river: STRIP, or closer to the quay where the boulevard comes near, so the ramp stays off its lanes
-      const dq = distToRiver(q.x, q.z), rv = Math.max(48.8, Math.min(dPb, dq - 19.6));
-      const w = Math.max(0, dq - dPb + (dPb - rv) * Math.min(1, mm / 36));
-      const k = lerpClamp(1, 0, (mm - mDesc) / RAMP_TAPER);
-      const e = k * k * (3 - 2 * k);                                     // smoothstep taper to the centre line
-      pts.push({ x: q.x - n.x * w * e, z: q.z - n.z * w * e });
-      if (mm >= total) break;
-    }
-    const prof = { mFlat, mDesc, total };
-    const bodyR = stripRadius(pts);                         // before the reversal: the taper is at the end
-    const short = polyLength(pts) < total * 0.9;
-    if (forward) { const e = blAttach(pts[pts.length - 1]); pts[pts.length - 1] = { x: e.x, z: e.z }; addRamp(name, pts, { on: 'bridge', lam: lamB }, e, DECK_HIGH, G0, { lam: lamB, prof, grade: short ? 1 : RAMP_GRADE, R: bodyR }); }
-    else { pts.reverse(); const s0 = blAttach(pts[0]); pts[0] = { x: s0.x, z: s0.z }; addRamp(name, pts, s0, { on: 'bridge', lam: lamB }, G0, DECK_HIGH, { lam: lamB, prof, grade: short ? 1 : RAMP_GRADE, R: bodyR }); }
+    /** the ramp with `run` metres of level ground between the grade and the taper. The interchange is chosen with run = 0; riverRoads.js then
+     *  lengthens the chosen ramps where there is room (extend), so that they are down before they reach the boulevard lanes (issue #114). */
+    const build = (run) => {
+      const total = mDesc + run + RAMP_TAPER;
+      const pts = [{ x: Pb.x, z: Pb.z }];
+      for (let m = step; m <= total + 1e-6; m += step) {
+        const mm = Math.min(m, total);
+        const q = polyAt(bl.poly, bl.cum, sP + dirS * mm);
+        let n = { x: -q.tz, z: q.tx };
+        if (n.x * nb.x + n.z * nb.z < 0) n = { x: -n.x, z: -n.z };       // landward normal
+        // offset of the strip line towards the river: STRIP, or closer to the quay where the boulevard comes near, so the ramp stays off its lanes
+        const dq = distToRiver(q.x, q.z), rv = Math.max(48.8, Math.min(dPb, dq - 19.6));
+        const w = Math.max(0, dq - dPb + (dPb - rv) * Math.min(1, mm / 36));
+        const k = lerpClamp(1, 0, (mm - mDesc - run) / RAMP_TAPER);
+        const e = k * k * (3 - 2 * k);                                     // smoothstep taper to the centre line
+        pts.push({ x: q.x - n.x * w * e, z: q.z - n.z * w * e });
+        if (mm >= total) break;
+      }
+      const prof = { mFlat, mDesc, total };
+      const bodyR = stripRadius(pts);                         // before the reversal: the taper is at the end
+      const grade = polyLength(pts) < total * 0.9 ? 1 : RAMP_GRADE;
+      if (!forward) pts.reverse();
+      const k = forward ? pts.length - 1 : 0, e = blAttach(pts[k]);
+      pts[k] = { x: e.x, z: e.z };
+      return { pts, e, prof, bodyR, grade };
+    };
+    const b0 = build(0), br = { on: 'bridge', lam: lamB }, extra = { lam: lamB, prof: b0.prof, grade: b0.grade, R: b0.bodyR };
+    extra.extend = (run) => {                               // -> { pts, prof, end } or null where it does not fit
+      const b = build(run);
+      return conflictsOf({ name, pts: b.pts, grade: b.grade }).length ? null : { pts: b.pts.map(p => ({ ...p, y: 0 })), prof: b.prof, end: b.e };
+    };
+    if (forward) addRamp(name, b0.pts, br, b0.e, DECK_HIGH, G0, extra); else addRamp(name, b0.pts, b0.e, br, G0, DECK_HIGH, extra);
   };
 
   const wantLoops = type === 'A' || type === 'C';
