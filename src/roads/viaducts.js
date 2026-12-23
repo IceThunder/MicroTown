@@ -43,16 +43,18 @@ export function buildViaducts(ctx, style) {
 
   // ---- colliders ----
   const addBox = (minX, maxX, minZ, maxZ, y0, y1, role) => { colls.push({ minX, maxX, minZ, maxZ, y0, y1, role, noVeh: true }); stats.colliders++; };
-  /** a thin wall from p0 to p1 ([x,z]) as short AABBs so an oblique wall does not become one huge box */
+  /** a thin wall from p0 to p1 ([x,z]) as short AABBs: a piece sticks out at most ~0.35 m beside an oblique wall (it was 1.2 m, which
+   *  caught walkers a metre away from the railing). y1 = top, or [top at p0, top at p1] to follow the grade. */
   const addWall = (p0, p1, half, y0, y1, role) => {
     const dx = p1[0] - p0[0], dz = p1[1] - p0[1], L = Math.hypot(dx, dz);
     if (L < 0.05) return;
     const minor = Math.min(Math.abs(dx), Math.abs(dz)) / L;
-    const piece = minor < 0.02 ? 14 : Math.max(2, Math.min(14, 1.2 / minor));
+    const piece = minor < 0.02 ? 14 : Math.max(0.7, Math.min(14, 0.5 / minor));
     const n = Math.max(1, Math.ceil(L / piece));
+    const top = (k) => (Array.isArray(y1) ? y1[0] + (y1[1] - y1[0]) * (k + 0.5) / n : y1);
     for (let k = 0; k < n; k++) {
       const ax = p0[0] + dx * k / n, az = p0[1] + dz * k / n, bx = p0[0] + dx * (k + 1) / n, bz = p0[1] + dz * (k + 1) / n;
-      addBox(Math.min(ax, bx) - half, Math.max(ax, bx) + half, Math.min(az, bz) - half, Math.max(az, bz) + half, y0, y1, role);
+      addBox(Math.min(ax, bx) - half, Math.max(ax, bx) + half, Math.min(az, bz) - half, Math.max(az, bz) + half, y0, top(k), role);
     }
   };
 
@@ -255,8 +257,8 @@ export function buildViaducts(ctx, style) {
             buf.quad(lerp3(Pa, Pb, u0), lerp3(Pa, Pb, u1), lerp3(Ba, Bb, u1), lerp3(Ba, Bb, u0), hint);
             if (wall) green.wall(lerp3(Pa, Pb, u0), lerp3(Pa, Pb, u1), a[gk] + (b[gk] - a[gk]) * u0, a[gk] + (b[gk] - a[gk]) * u1, sg * a.nx, sg * a.nz);
             if (lowA || lowB) {
-              const m = (a.y + b.y) / 2, P0 = lerp3(Pa, Pb, u0), P1 = lerp3(Pa, Pb, u1);
-              addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.25, Math.min(botA, botB), m, 'wall');
+              const P0 = lerp3(Pa, Pb, u0), P1 = lerp3(Pa, Pb, u1);
+              addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.25, Math.min(botA, botB), [P0[1], P1[1]], 'wall');
             }
           }
         }
@@ -278,11 +280,14 @@ export function buildViaducts(ctx, style) {
           for (const [u0, u1] of openSpans(cut.concat(openSpans(tuck.slice())))) {
             B.conc.rgb(0.82, 0.82, 0.8); B.conc.obox(at(0.2, u0), at(0.2, u1), 0.4, 0.4, UP, true);
             const P0 = at(0, u0), P1 = at(0, u1);
-            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(P0[1], P1[1]), Math.max(P0[1], P1[1]) + 0.55, 'rail');
+            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(P0[1], P1[1]), [P0[1] + 0.4, P1[1] + 0.4], 'rail');
           }
           for (const [u0, u1] of spans) {
             if (r.kind === 'ramp') green.rail(r.chainId, sg, a.cum + (b.cum - a.cum) * u0, at(0, u0), at(0, u1));
-            if ((r.kind === 'ramp' || r.kind === 'approach') && minY - Math.max(a[gk], b[gk]) > 1.4) green.parapet(lerp3(ptRow(a, sg * W / 2), ptRow(b, sg * W / 2), u0), lerp3(ptRow(a, sg * W / 2), ptRow(b, sg * W / 2), u1), sg * a.nx, sg * a.nz);
+            if ((r.kind === 'ramp' || r.kind === 'approach') && minY - Math.max(a[gk], b[gk]) > 1.4) {   // flower boxes, not where they would hang over another deck
+              const G0 = lerp3(ptRow(a, sg * W / 2), ptRow(b, sg * W / 2), u0), G1 = lerp3(ptRow(a, sg * W / 2), ptRow(b, sg * W / 2), u1), ox = sg * a.nx * 0.7, oz = sg * a.nz * 0.7;
+              for (const [g0, g1] of openSpans(deckCuts([G0[0] + ox, G0[1], G0[2] + oz], [G1[0] + ox, G1[1], G1[2] + oz], c, -2, 2))) green.parapet(lerp3(G0, G1, g0), lerp3(G0, G1, g1), sg * a.nx, sg * a.nz);
+            }
             if (big) {
               B.conc.rgb(0.82, 0.82, 0.8); B.conc.obox(at(0.2, u0), at(0.2, u1), 0.4, 0.4, UP, true);
               B.steel.rgb(0.87, 0.89, 0.9);
@@ -291,7 +296,7 @@ export function buildViaducts(ctx, style) {
               B.conc.rgb(0.8, 0.8, 0.78); B.conc.obox(at(0.5, u0), at(0.5, u1), 0.4, 1.0, UP, true);
             }
             const P0 = at(0, u0), P1 = at(0, u1);
-            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(P0[1], P1[1]), Math.max(P0[1], P1[1]) + 1.1, 'rail');
+            addWall([P0[0], P0[2]], [P1[0], P1[2]], 0.2, Math.min(P0[1], P1[1]), [P0[1] + 1.1, P1[1] + 1.1], 'rail');
           }
           if (!overhead) {
             const cutSpans = openSpans(cut.concat(tuck, spans));   // door lanes only, never a merge opening

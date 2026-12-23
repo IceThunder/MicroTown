@@ -56,12 +56,12 @@ export function createWorldQuery(ctx) {
     if (col.hasHoles) { const h = col.inHole(x, z); if (h) return h.y ?? -40; }   // hollow-building terrain hole: only standable colliders count
     return rq.groundY(x, z, hintOf(yHint), ML);   // paved level (road / sidewalk / ground) incl. bridge decks, terrain below -0.05 wins
   }
-  /** highest building top that can be stood on at (x,z) given feet height */
+  /** highest building top that can be stood on at (x,z) given feet height (roadsV2: never the top of a deck railing) */
   function supportY(x, z, feetY, step) {
     ensure();
     const a = col.cell(Math.floor(x / GCELL), Math.floor(z / GCELL));
     let best = -Infinity;
-    if (a) for (const b of a) if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && b.y1 <= feetY + step && b.y1 > best && !(ctx.interiorOnly && b.role !== 'interior')) best = b.y1;
+    if (a) for (const b of a) if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && b.y1 <= feetY + step && b.y1 > best && !(ML && b.role === 'rail') && !(ctx.interiorOnly && b.role !== 'interior')) best = b.y1;
     return best;
   }
   /** does a circle (x,z,r) with feet at feetY / height h hit a box? returns the box or null */
