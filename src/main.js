@@ -38,6 +38,7 @@ import { buildDoorInteraction } from './interaction/doorInteraction.js';
 import { buildDoorIcons } from './ui/doorIcons.js';
 import { buildTeleportList } from './ui/teleportList.js';
 import { buildCityMap } from './ui/cityMap.js';
+import { createAssets, buildAssets } from './assets/index.js';
 import { buildDistrictDetails } from './districts/index.js';
 import { buildOpenInteriors } from './interior/open/manager.js';
 import { createInteractables } from './interior/interact/interactables.js';
@@ -201,11 +202,15 @@ const pipeline = [
   ['terrain', buildTerrain], ['water', buildWater], ['parks', buildParks],
   ['roads', buildRoads], ['bridges', buildBridges], ['railway', buildRailway],
   ['buildings', buildBuildings], ['compounds', buildCompounds], ['landmarks', buildLandmarks], ['entrances', buildEntrances], ['facilities', buildFacilities],
-  ['streetProps', buildStreetProps], ['frontage', buildFrontage], ['signage', buildSignage], ['traffic', buildTraffic],
+  ['streetProps', buildStreetProps], ['frontage', buildFrontage], ['signage', buildSignage],
+  ['assetColliders', (c) => c.assets.flushColliders()],   // trunks / furniture registered so far: traffic, hollow and districts must see them
+  ['traffic', buildTraffic],
   ['hollow', buildHollowSamples],
   ['districts', buildDistrictDetails],   // per-district refinement (src/districts/<key>.js, DISTRICTS.md); after hollow: avoids walk-in buildings
+  ['assets', buildAssets],   // draws everything registered through ctx.assets.add (src/assets/README.md)
   ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['transitRide', buildTransitRide], ['driving', buildDriving], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
 ];
+ctx.assets = createAssets(ctx);
 const buildReport = [];
 async function build() {
   for (const [name, fn] of pipeline) {

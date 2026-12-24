@@ -113,6 +113,14 @@ export function buildStreetProps(ctx) {
   const grade = (r) => !r.structure || r.structure === 'grade';
   const arterialish = (r) => !r.isBridge && grade(r) && (r.type === 'arterial' || r.type === 'avenue');
 
+  // Street trees (src/assets): one species per road so every street reads as a planted row; `row` = road id / local group
+  const ROWS = [['broadA', 0x6f9f45], ['broadA', 0x5c8f3e], ['birch', 0xb9b03e], ['broadB', 0x639444], ['maple', 0x7ba044], ['broadA', 0x86a648], ['birch', 0x8fae49]];
+  const streetTree = (row, x, y, z) => {
+    const h1 = hash2(Math.round(x), Math.round(z), SEED), h2 = hash2(Math.round(z) + 9, Math.round(x) - 3, SEED + 1);
+    const [kind, tint] = ROWS[Math.floor(hash2(row, 77, SEED) * ROWS.length) % ROWS.length];
+    ctx.assets.add(kind, x, y, z, { ry: h1 * Math.PI * 2, h: 5.9 + 1.5 * h2, tint });
+  };
+
   // ------------------------------------------------------------------
   // Keep-out zones: (a) station stair trenches (+1 m margin), (b) the 3 m x 8 m walk-in lane in front of every hollow shop door.
   // Door positions are the runtime plan.doors that buildings.js moved to the facade centre (streetProps runs after buildings).
@@ -378,15 +386,7 @@ export function buildStreetProps(ctx) {
       for (const s of stations(r, 15, phaseOf(r, 15, 41 + side))) {
         const p = free(r, s, o, side, 0.7, clearA(r), r.length - clearB(r), 3);
         if (!p || !ok(p.x, p.z) || inStop(p.x, p.z)) continue;
-        const h1 = hash2(Math.round(p.x), Math.round(p.z), SEED);
-        const h2 = hash2(Math.round(p.z) + 9, Math.round(p.x) - 3, SEED + 1);
-        const h3 = hash2(Math.round(p.x) + 5, Math.round(p.z) + 2, SEED + 2);
-        const a = h1 * Math.PI * 2;
-        const sc = 0.85 + 0.35 * h2;
-        const m = mat(frameX(V(Math.cos(a), 0, Math.sin(a))), V(p.x, SW_Y, p.z), sc, sc, sc);
-        place('trunk', p.x, p.z, m, COL.trunk);
-        // ginkgo (yellow-green) to zelkova (deep green) mix
-        place('crown', p.x, p.z, m, new THREE.Color().setHSL(0.17 + 0.12 * h2, 0.42 + 0.2 * h3, 0.28 + 0.12 * h1));
+        streetTree(r.id, p.x, SW_Y, p.z);
       }
     }
   }
@@ -482,13 +482,7 @@ export function buildStreetProps(ctx) {
     const armOf = (n, r) => (r.from === n.id ? { x: r.dir.x, z: r.dir.z } : { x: -r.dir.x, z: -r.dir.z });
     // light-pool variant that follows the deck height
     const poolAt = (x, y, z, D, k) => place('pool', x, z, mat(IDENTITY_FRAME, V(x, y + 0.07, z), D, 1, D), new THREE.Color(k, k, k));
-    const treeAt = (x, y, z) => {
-      const h1 = hash2(Math.round(x), Math.round(z), SEED), h2 = hash2(Math.round(z) + 9, Math.round(x) - 3, SEED + 1), h3 = hash2(Math.round(x) + 5, Math.round(z) + 2, SEED + 2);
-      const a = h1 * Math.PI * 2, sc = 0.85 + 0.35 * h2;
-      const m = mat(frameX(V(Math.cos(a), 0, Math.sin(a))), V(x, y, z), sc, sc, sc);
-      place('trunk', x, z, m, COL.trunk);
-      place('crown', x, z, m, new THREE.Color().setHSL(0.17 + 0.12 * h2, 0.42 + 0.2 * h3, 0.28 + 0.12 * h1));
-    };
+    const treeAt = (x, y, z) => streetTree(Math.round(x / 240) * 31 + Math.round(z / 240), x, y, z);
 
     // W-beam along a curve: one 2 m beam + post per piece (a long oblique beam would become one huge derived collider box)
     const railRun = (poseOf, S0, S1, y0) => {
@@ -701,9 +695,6 @@ export function buildStreetProps(ctx) {
   const utilArmGeo = box(1.3, 0.08, 0.08, 0.65, 7.85, 0);
   const utilHeadGeo = box(0.5, 0.12, 0.26, 1.3, 7.78, 0);
 
-  const trunkGeo = cyl(0.12, 0.2, 3.4, 6, 0, 1.7, 0);
-  const crownGeo = new THREE.IcosahedronGeometry(2.1, 0).scale(1, 0.85, 1).translate(0, 4.6, 0);
-
   const vendBodyGeo = box(0.9, 1.85, 0.75, 0, 0.925, 0);
   const vendPanelGeo = box(0.66, 1.0, 0.02, 0, 1.2, 0.385);
 
@@ -725,7 +716,7 @@ export function buildStreetProps(ctx) {
   const CANON = {};
   for (const [k, g] of Object.entries({
     lpole: lightPoleGeo, lhead: lightHeadGeo, sigBody: sigBodyGeo, utilPole: utilGeo, utilArm: utilArmGeo,
-    utilHead: utilHeadGeo, trunk: trunkGeo, crown: crownGeo, vendBody: vendBodyGeo, vendPanel: vendPanelGeo,
+    utilHead: utilHeadGeo, vendBody: vendBodyGeo, vendPanel: vendPanelGeo,
     shelter: shelterFrameGeo, shelterR: shelterFrameGeoR, shelterGlass: shelterGlassGeo, stopSign: stopSignGeo, stopSignR: stopSignGeoR,
     railBeam: railBeamGeo, railPost: railPostGeo, dpost: deckPostGeo, dhead: deckHeadGeo,
   })) {
@@ -739,7 +730,6 @@ export function buildStreetProps(ctx) {
   //  separate emissive / transparent / per-instance-colour materials only where needed.
   // ==================================================================
   const staticMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  const treeMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   // lamp heads + vending panels (vertex colour = diffuse; emissive = night glow)
   const glowMat = new THREE.MeshStandardMaterial({ emissive: 0xffd890, emissiveIntensity: 0.05,
     vertexColors: true });
@@ -834,8 +824,6 @@ export function buildStreetProps(ctx) {
   mergedEmit(['lpole', 'utilPole', 'utilArm', 'sigBody', 'vendBody', 'shelter', 'shelterR', 'shelterGlass', 'stopSign', 'stopSignR',
     'railBeam', 'railPost', 'dpost'],
     staticMat, 1000);
-  // Trees: cast shadows
-  mergedEmit(['trunk', 'crown'], treeMat, 1500, { shadow: true });
   // Emissive lamp heads + vending panels
   mergedEmit(['lhead', 'utilHead', 'vendPanel', 'dhead'], glowMat, 1000);
 
