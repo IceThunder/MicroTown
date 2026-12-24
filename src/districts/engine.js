@@ -41,6 +41,8 @@ export function createEngine(kit, { triBudget = 120000, doorClear = 3.2, atlasCo
       box(lx, y0, lz, sx, h, sz, col, em = false, dry = 0) { const [wx, wz] = w(lx, lz); (em ? E : B).add(BOX, wx, y + y0 + h / 2, wz, col, 0, ry + dry, 0, sx, h, sz); },
       cyl(lx, y0, lz, r, h, col, em = false, seg = 8) { const [wx, wz] = w(lx, lz); (em ? E : B).add(seg === 5 ? CYL5 : CYL8, wx, y + y0 + h / 2, wz, col, 0, 0, 0, r, h, r); },
       ball(lx, cy, lz, r, col, sy = 1, fine = false, em = false) { const [wx, wz] = w(lx, lz); (em ? E : B).add(fine ? ICO1 : ICO0, wx, y + cy, wz, col, 0, 0.5, 0, r, r * sy, r); },
+      /** shared CC0 model (ctx.assets, src/assets/README.md) at a local offset; ry is added to the frame rotation */
+      asset(kind, lx, ly, lz, opts = {}) { const [wx, wz] = w(lx, lz); ctx.assets.add(kind, wx, y + ly, wz, { solid: false, ...opts, ry: ry + (opts.ry || 0) }); },
       /** four-sided pyramid roof (sx x sz footprint) */
       roof(lx, y0, lz, sx, h, sz, col, dry = 0) { const [wx, wz] = w(lx, lz); B.add(CONE, wx, y + y0 + h / 2, wz, col, 0, ry + dry + Math.PI / 4, 0, sx * 0.7071, h, sz * 0.7071); },
       /** text quad facing local +Z (cell index in the atlas) */

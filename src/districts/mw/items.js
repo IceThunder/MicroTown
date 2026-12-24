@@ -133,10 +133,8 @@ export function buildItems(THREE) {
     p.sph(0.06, -0.2, 0.58, 0.5, 0xe8872a, 1, 0); p.sph(0.06, 0.2, 0.58, 0.5, 0xe8872a, 1, 0);
   }, { cols: [[-0.55, 0.55, -0.43, 0.55, 1.2]], glow: [[0, 0.75, 0.2], [0, 0.62, 0.52]], r: 0.55, len: 1.1 });
 
-  def('lamp', [-0.15, 0.15, -0.15, 0.6], (p) => {
-    p.cyl(0.14, 0.17, 0.3, 0, 0, 0, 0x2f3d35, 6); p.cyl(0.05, 0.07, 3.6, 0, 0.3, 0, 0x3a4a3f, 6);
-    p.box(0.05, 0.05, 0.55, 0, 3.78, 0.28, 0x3a4a3f); p.sph(0.2, 0, 3.6, 0.5, 0xf0e6c8, 1.1, 1); p.cyl(0.05, 0.24, 0.12, 0, 3.75, 0.5, 0x3a4a3f, 6);
-  }, { cols: [[-0.15, 0.15, -0.15, 0.15, 3.9]], glow: [[0, 3.6, 0.5]], r: 0.2, len: 0.4, gs: 1.6 });
+  // old street lamp (3.9 m): no geometry any more, mw.js places the shared CC0 'lampPark' model (geo null) and no emissive head
+  K.lamp = { geo: null, fp: [-0.15, 0.15, -0.15, 0.6], glow: [], cols: [[-0.15, 0.15, -0.15, 0.15, 3.9]], r: 0.2, len: 0.4, tri: 0 };
 
   def('board', [-0.75, 0.75, -0.15, 0.2], (p) => {
     for (const x of [-0.55, 0.55]) p.box(0.07, 1.9, 0.07, x, 0, 0, 0x6d747a);

@@ -58,7 +58,7 @@ export async function refine(kit) {
     const lt = lineAt(vert ? 'z' : 'x', L), art = lt.type === 'arterial', crossAxis = vert ? 'x' : 'z';
     for (const s of [-1, 1]) {
       if ((L === 480 && s === 1) || (L === -480 && s === -1)) continue;        // outside the district
-      const F = new Frame(B, E, vert, L, s, SIDEWALK_Y);
+      const F = new Frame(B, E, vert, L, s, SIDEWALK_Y, ctx.assets);
       const off = art ? 11.9 : 7.85;  // furniture centre line distance from road centre
       for (let k = 0; k < 8; k++) {
         const c0 = -480 + 120 * k, c1 = c0 + 120;
@@ -108,7 +108,7 @@ export async function refine(kit) {
   const chosen = [];
   for (const sp of spots) { if (chosen.length >= 14) break; if (chosen.every(c => Math.hypot(c.x - sp.x, c.z - sp.z) > 70)) chosen.push(sp); }
   chosen.forEach((sp, i) => {
-    const F = new Frame(B, E, true, sp.x, 1, PAD_Y); // origin at spot: u = z offset, v = x offset (vert: x = o + v, z = u)
+    const F = new Frame(B, E, true, sp.x, 1, PAD_Y, ctx.assets); // origin at spot: u = z offset, v = x offset (vert: x = o + v, z = u)
     const pz = sp.z;
     // paving: round granite disc with a lighter ring and gold centre inset
     const [cx, cz] = [sp.x, pz];
@@ -136,7 +136,7 @@ export async function refine(kit) {
     if (!kch.every(c => Math.hypot(c.x - k.x, c.z - k.z) > 90) || !chosen.every(c => Math.hypot(c.x - k.x, c.z - k.z) > 20)) continue;
     const b = k.b, dl = [k.x - b.minX, b.maxX - k.x, k.z - b.minZ, b.maxZ - k.z], m = Math.min(...dl), side = dl.indexOf(m);
     // frame: v outward from road -> buildings; (vert road at x = edge) west edge: s=+1; east edge: s=-1 ...
-    const F = side < 2 ? new Frame(B, E, true, side === 0 ? b.minX : b.maxX, side === 0 ? 1 : -1, PAD_Y) : new Frame(B, E, false, side === 2 ? b.minZ : b.maxZ, side === 2 ? 1 : -1, PAD_Y);
+    const F = side < 2 ? new Frame(B, E, true, side === 0 ? b.minX : b.maxX, side === 0 ? 1 : -1, PAD_Y, ctx.assets) : new Frame(B, E, false, side === 2 ? b.minZ : b.maxZ, side === 2 ? 1 : -1, PAD_Y, ctx.assets);
     const u = side < 2 ? k.z : k.x, v = side < 2 ? k.x - (side === 0 ? b.minX : b.maxX) : k.z - (side === 2 ? b.minZ : b.maxZ), vv = Math.abs(v);
     const s = solid(F, u, vv, 2.7, 2.4, 3, true); if (!s) continue;
     kiosk(F, u, vv, kch.length % 2, scr); commit(s, PAD_Y); kch.push(k); stats.kiosks++;

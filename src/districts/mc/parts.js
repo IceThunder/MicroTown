@@ -4,16 +4,22 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { S } from '../../core/i18n.js';
 import { Builder as BaseBuilder } from '../builder.js';
+import { hash2 } from '../../core/rng.js';
 
 export class Builder extends BaseBuilder { constructor() { super('XYZ', true); } }
 
 const BOX = new THREE.BoxGeometry(1, 1, 1), CYL8 = new THREE.CylinderGeometry(1, 1, 1, 8), CYL12 = new THREE.CylinderGeometry(1, 1, 1, 12);
 const ICO0 = new THREE.IcosahedronGeometry(1, 0), ICO1 = new THREE.IcosahedronGeometry(1, 1), TOR = new THREE.TorusGeometry(1, 0.06, 6, 20), TORT = new THREE.TorusGeometry(1, 0.012, 4, 40);
 
-/** Placement frame: world(u,v) -> [x,z]; boxes are given in local extents. */
+/** Placement frame: world(u,v) -> [x,z]; boxes are given in local extents. assets = ctx.assets (shared CC0 models). */
 export class Frame {
-  constructor(B, E, vert, o, s, y) { this.B = B; this.E = E; this.vert = vert; this.o = o; this.s = s; this.y = y; }
+  constructor(B, E, vert, o, s, y, assets) { this.B = B; this.E = E; this.vert = vert; this.o = o; this.s = s; this.y = y; this.assets = assets; }
   w(u, v) { return this.vert ? [this.o + this.s * v, u] : [u, this.o + this.s * v]; }
+  /** shared model at (u,v); face = +1 turns the model's front (+Z) towards +v (outward), -1 towards the road. Opts as ctx.assets.add */
+  asset(kind, u, v, ly, opts = {}, face = 1) {
+    const [x, z] = this.w(u, v), fx = this.vert ? face * this.s : 0, fz = this.vert ? 0 : face * this.s;
+    this.assets.add(kind, x, this.y + ly, z, { solid: false, ry: Math.atan2(fx, fz), ...opts });
+  }
   /** colour box: centre (u,v), base y0 (relative to frame y), local sizes */
   box(u, v, y0, lu, h, lv, col, E = false, ry = 0) {
     const [x, z] = this.w(u, v), sw = this.vert ? lv : lu, sd = this.vert ? lu : lv;
@@ -46,13 +52,13 @@ export function planter(F, u, v, lu = 2, lv = 0.8) {
   const n = Math.max(2, Math.round(lu / 0.9));
   for (let i = 0; i < n; i++) F.ball(u - (lu - 0.9) / 2 + i * (lu - 0.9) / (n - 1), v, 0.95, 0.38, i % 2 ? C.green : C.green2, false, 0.9);
 }
-export function treePit(F, u, v, s = 1) {
-  F.box(u, v, 0.01, 1.2, 0.04, 1.2, C.granite); F.cyl(u, v, 0, 0.1 * s, 2.6, C.trunk);
-  F.ball(u, v, 3.3 * s, 1.35 * s, C.green, true, 0.85); F.ball(u + 0.5, v, 2.7 * s, 0.8 * s, C.green2);
+export function treePit(F, u, v, s = 1) {   // granite grate stays; the tree is a shared CC0 model
+  F.box(u, v, 0.01, 1.2, 0.04, 1.2, C.granite);
+  const [x, z] = F.w(u, v);
+  F.asset('broadA', u, v, 0, { h: 6 * s, tint: 0x6f9f45, ry: hash2(Math.round(x), Math.round(z), 611) * Math.PI * 2 });
 }
-export function bench(F, u, v, lu = 1.7) { // back towards +v (the buildings)
-  F.box(u, v, 0.42, lu, 0.06, 0.5, C.wood); F.box(u, v + 0.22, 0.6, lu, 0.4, 0.05, C.wood);
-  F.box(u, v, 0.38, lu - 0.1, 0.03, 0.4, C.ledW, true); F.box(u - lu / 2 + 0.12, v, 0, 0.06, 0.42, 0.45, C.dark); F.box(u + lu / 2 - 0.12, v, 0, 0.06, 0.42, 0.45, C.dark);
+export function bench(F, u, v, lu = 1.7) { // shared CC0 bench; its back is towards +v (the buildings), the seat faces the road
+  F.asset('bench', u, v, 0, { s: 1.2 }, -1);
 }
 function bike(F, u, v, col) { // parallel to the kerb, axis along u
   F.wheel(u - 0.55, v, 0.33, 0.33, 0.05, C.dark); F.wheel(u + 0.55, v, 0.33, 0.33, 0.05, C.dark);

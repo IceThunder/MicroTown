@@ -6,6 +6,7 @@
 // One merged vertex-coloured mesh (+ sign atlas) and one instanced glow mesh => 2 draw calls.
 import * as THREE from 'three';
 import { riverSide } from '../plan/cityPlan.js';
+import { hash2 } from '../core/rng.js';
 import { Acc, makeSignAtlas, cellUV, MARK_COUNT, WHITE_UV } from './sc/geo.js';
 
 const TRI_BUDGET = 120000, AVENUE_MARGIN = 38, ARTERIAL_MARGIN = 26;
@@ -18,7 +19,6 @@ export async function refine(kit) {
   const { ctx, plan, d, rng } = kit, rect = d.rect;
   const T0 = performance.now(), ph = {}, lap = (n) => { ph[n] = +(performance.now() - T0).toFixed(1); };
   const A = new Acc(THREE), glow = [];
-  const ico = new THREE.IcosahedronGeometry(1, 1);
   const HW = plan.river.halfWidth;
   const stats = { strip: 0, markers: 0, decks: 0, benches: 0, lamps: 0, hedges: 0, plazas: 0 };
 
@@ -92,9 +92,7 @@ export async function refine(kit) {
       const [x, z] = P(f, 55.6);
       if (ok(x, z, 1.0)) {
         const [tx, tz] = tangent(f);
-        A.obox(x, z, tx, tz, 0.85, 0.24, 0.0, 0.1, C.post); A.obox(x, z, tx, tz, 0.9, 0.24, 0.42, 0.47, C.bench);
-        A.obox(x + f.nx * 0.22, z + f.nz * 0.22, tx, tz, 0.9, 0.03, 0.47, 0.9, C.bench);
-        for (const o of [-0.7, 0.7]) A.obox(x + tx * o, z + tz * o, tx, tz, 0.04, 0.2, 0.1, 0.42, C.post);
+        ctx.assets.add('bench', x, 0, z, { ry: Math.atan2(-f.nx, -f.nz), s: 1.2, solid: false });   // shared CC0 bench: back towards +n, seat faces -n
         solid(bb(x, z, 0.95), 0.9); stats.benches++;
         const [x2, z2] = P(f, 55.6, 1.9);
         if (ok(x2, z2, 0.3)) { A.obox(x2, z2, tx, tz, 0.22, 0.22, 0.0, 0.85, C.bin); A.obox(x2, z2, tx, tz, 0.25, 0.25, 0.85, 0.9, C.post); solid(bb(x2, z2, 0.28), 0.9); }
@@ -167,25 +165,27 @@ export async function refine(kit) {
     for (const [sxn, szn] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {              // corner planters with trees
       const x = cx + sxn * (hx - 1.0), z = cz + szn * (hz - 1.0);
       A.box(x - 0.6, x + 0.6, Y, Y + 0.5, z - 0.6, z + 0.6, C.brick);
-      A.box(x - 0.1, x + 0.1, Y + 0.5, Y + 2.2, z - 0.1, z + 0.1, C.trunk); A.mesh(ico, x, Y + 3.0, z, 1.25, 1.05, 1.25, (sxn + szn) === 0 ? C.sakura : C.green[(sxn > 0 ? 1 : 0) + (szn > 0 ? 1 : 0)]);
+      const sak = (sxn + szn) === 0, ry = hash2(Math.round(x), Math.round(z), 271) * Math.PI * 2;
+      if (sak) ctx.assets.add('broadB', x, Y + 0.5, z, { h: 5, tint: 0xf3b3c8, ry, solid: false });
+      else ctx.assets.add('broadA', x, Y + 0.5, z, { h: 5, tint: C.green[(sxn > 0 ? 1 : 0) + (szn > 0 ? 1 : 0)], ry, solid: false });
       solid(bb(x, z, 0.62), Y + 2.4);
     }
     // two benches along the long axis, facing the middle
     for (const s of [-1, 1]) {
       const bxm = long ? cx + s * hx * 0.45 : cx, bzm = long ? cz : cz + s * hz * 0.45, bl = 0.9, bw = 0.25;
       const hxm = long ? bl : bw, hzm = long ? bw : bl;
-      A.box(bxm - hxm, bxm + hxm, Y, Y + 0.4, bzm - hzm, bzm + hzm, C.post); A.box(bxm - hxm - 0.02, bxm + hxm + 0.02, Y + 0.4, Y + 0.46, bzm - hzm - 0.02, bzm + hzm + 0.02, C.bench);
+      ctx.assets.add('bench', bxm, Y, bzm, { ry: Math.atan2(long ? -s : 0, long ? 0 : -s), s: 1.2, solid: false });   // faces the plaza centre
       solid({ minX: bxm - hxm, maxX: bxm + hxm, minZ: bzm - hzm, maxZ: bzm + hzm }, Y + 0.7);
     }
     // central stone planter with flowers
     A.box(cx - 0.9, cx + 0.9, Y, Y + 0.5, cz - 0.9, cz + 0.9, C.stoneB); A.box(cx - 0.75, cx + 0.75, Y + 0.5, Y + 0.56, cz - 0.75, cz + 0.75, 0x6b4a32);
-    for (let k = 0; k < 5; k++) A.mesh(ico, cx - 0.5 + (k % 3) * 0.5, Y + 0.7, cz - 0.4 + Math.floor(k / 3) * 0.7, 0.22, 0.18, 0.22, [0xd9648a, 0xf0c640, 0xf4f4ee][k % 3]);
+    for (let k = 0; k < 5; k++) ctx.assets.add(['flowerA', 'flowerB', 'flowerC'][k % 3], cx - 0.5 + (k % 3) * 0.5, Y + 0.56, cz - 0.4 + Math.floor(k / 3) * 0.7, { h: 0.45, solid: false });
     solid(bb(cx, cz, 0.95), Y + 0.7);
     // lamps at the two road-side corners + sign facing the road
     const sw = nx === 0 ? [1, 0] : [0, 1], halfEdge = (nx === 0 ? hx : hz) - 0.6;
     for (const s of [-1, 1]) {
       const x = cx + nx * (hx - 0.4) + sw[0] * s * halfEdge, z = cz + nz * (hz - 0.4) + sw[1] * s * halfEdge;
-      A.box(x - 0.05, x + 0.05, Y, Y + 3.6, z - 0.05, z + 0.05, C.post); A.box(x - 0.15, x + 0.15, Y + 3.6, Y + 3.7, z - 0.15, z + 0.15, C.post); glow.push({ x, y: Y + 3.55, z, s: 1.6 });
+      ctx.assets.add('lampPark', x, Y, z, { h: 3.7, solid: false });
       solid(bb(x, z, 0.1), Y + 3.7);
     }
     const sxp = cx + nx * (hx - 0.3), szp = cz + nz * (hz - 0.3);

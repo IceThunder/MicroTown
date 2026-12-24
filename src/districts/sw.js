@@ -5,6 +5,7 @@
 // Placement always goes through kit.placeable + door lanes + own overlap grid; solid things register colliders.
 import * as THREE from 'three';
 import { Acc, makeSignAtlas, SIGN_UV } from './sw/geo.js';
+import { hash2 } from '../core/rng.js';
 
 const TRI_BUDGET = 120000;
 const C = {
@@ -45,17 +46,19 @@ export async function refine(kit) {
   const bb = (x, z, r) => ({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r });
 
   // ---- trees (ornamental garden trees and ginkgos) ----
+  // shared CC0 models (ctx.assets): ginkgo -> birch, pink garden trees -> broadB (sakura), other garden trees -> broadA
   function tree(x, z, y, kind, s = 1, col) {
+    const ry = hash2(Math.round(x), Math.round(z), 88) * Math.PI * 2;
     if (kind === 'ginkgo') {
       const c = col ?? C.ginkgo[Math.floor(rng() * 4)];
-      A.box(x - 0.17 * s, x + 0.17 * s, y, y + 3.6 * s, z - 0.17 * s, z + 0.17 * s, C.trunk);
-      A.mesh(ico, x, y + 5.0 * s, z, 1.9 * s, 2.4 * s, 1.9 * s, c); A.mesh(ico, x, y + 7.0 * s, z, 1.3 * s, 1.6 * s, 1.3 * s, c);
+      ctx.assets.add('birch', x, y, z, { h: 6.5 * s, tint: c, ry, solid: false });
     } else {
       const c = col ?? C.tree[Math.floor(rng() * 4)];
-      A.box(x - 0.14 * s, x + 0.14 * s, y, y + 2.0 * s, z - 0.14 * s, z + 0.14 * s, C.trunk);
-      A.mesh(ico, x, y + 2.9 * s, z, 1.6 * s, 1.35 * s, 1.6 * s, c);
+      if (c === C.tree[2]) ctx.assets.add('broadB', x, y, z, { h: 4.5 * s, tint: 0xf3b3c8, ry, solid: false });
+      else ctx.assets.add('broadA', x, y, z, { h: 4.5 * s, tint: c, ry, solid: false });
     }
   }
+  const parkLamp = (x, z, y, h) => ctx.assets.add('lampPark', x, y, z, { h, solid: false });   // 3.5-4.2 m garden lamps (emissive head dropped)
   const lampPost = (x, z, y, h = 3.4) => { A.box(x - 0.05, x + 0.05, y, y + h, z - 0.05, z + 0.05, C.post); A.box(x - 0.16, x + 0.16, y + h, y + h + 0.1, z - 0.16, z + 0.16, C.post); glow.push({ x, y: y + h - 0.05, z, s: 1.5 }); };
 
   // ================= 1. ginkgo avenue in front of 西林寺 =================
@@ -88,7 +91,7 @@ export async function refine(kit) {
         }
         if (Math.round((t - centre) / 6.5) % 2 === 0) {                           // warm lantern posts on the temple side
           const [x, z] = W(L + (sgn > 0 ? -1 : 1) * (hw - 0.5), t + 3.25);
-          if (!inCross(t + 3.25) && !mineHit(bb(x, z, 0.3), 0.3) && kit.placeable(x, z, 0.3)) { lampPost(x, z, 0.18); solid(bb(x, z, 0.12), 3.5); }
+          if (!inCross(t + 3.25) && !mineHit(bb(x, z, 0.3), 0.3) && kit.placeable(x, z, 0.3)) { parkLamp(x, z, 0.18, 3.5); solid(bb(x, z, 0.12), 3.5); }
         }
       }
       avenue = n;
@@ -148,9 +151,9 @@ export async function refine(kit) {
     lb(cx, cz, q, 3.68, 3.72, Y + 0.78, Y + 0.95, 0.35, 1.95, C.dark);
     for (const x of [2.6, 4.8]) for (const z of [0.5, 1.8]) lb(cx, cz, q, x - 0.04, x + 0.04, Y, Y + 0.72, z - 0.04, z + 0.04, C.post);
     // benches + sign + lamp
-    for (const x of [-3.2, 0.4]) { lb(cx, cz, q, x - 0.7, x + 0.7, Y + 0.38, Y + 0.44, 2.6, 3.0, C.wood); lb(cx, cz, q, x - 0.7, x + 0.7, Y, Y + 0.38, 2.65, 2.7, C.post); lb(cx, cz, q, x - 0.7, x + 0.7, Y, Y + 0.38, 2.9, 2.95, C.post); }
+    for (const x of [-3.2, 0.4]) { const [bx, bz] = rot(cx, cz, q, x, 2.8); ctx.assets.add('bench', bx, Y, bz, { ry: q ? -Math.PI / 2 : Math.PI, s: 1.2, solid: false }); }   // faces the court
     sign(cx, cz, q, -0.8, 3.1, 'fitness', 1);
-    const [lx, lz] = rot(cx, cz, q, 5.5, -3.0); lampPost(lx, lz, Y, 4.2);
+    const [lx, lz] = rot(cx, cz, q, 5.5, -3.0); parkLamp(lx, lz, Y, 4.2);
     for (const [x0, x1, z0, z1, h] of [[-5.0, -3.4, -1.5, -1.2, 2.3], [-2.4, -1.4, -1.6, -0.8, 1.0], [-0.4, 0.6, -1.5, -1.0, 1.2], [2.4, 5.0, 0.4, 1.9, 0.95], [-4.1, 1.1, 2.55, 3.05, 0.5]]) solid(lbox(cx, cz, q, x0, x1, z0, z1), Y + h);
     solid(bb(lx, lz, 0.15), Y + 4.2);
     solid(lbox(cx, cz, q, -0.9, 0.9, 3.0, 3.2), Y + 1.7);   // sign posts footprint
@@ -169,7 +172,7 @@ export async function refine(kit) {
       solid(lbox(cx, cz, q, x0, x1, -1.6, 1.6), Y + 2.0);
     }
     for (const s of [-1, 1]) { const [lx, lz] = rot(cx, cz, q, s * (HL - 1.0), HW + 0.6); lampPost(lx, lz, Y - 0.1, 6.5); glow[glow.length - 1].s = 2.4; solid(bb(lx, lz, 0.15), 6.5); }
-    for (const x of [-6, 6]) { lb(cx, cz, q, x - 0.7, x + 0.7, Y + 0.38, Y + 0.44, HW + 0.1, HW + 0.5, C.wood); lb(cx, cz, q, x - 0.7, x + 0.7, Y, Y + 0.38, HW + 0.15, HW + 0.2, C.post); lb(cx, cz, q, x - 0.7, x + 0.7, Y, Y + 0.38, HW + 0.4, HW + 0.45, C.post); solid(lbox(cx, cz, q, x - 0.75, x + 0.75, HW + 0.1, HW + 0.5), Y + 0.6); }
+    for (const x of [-6, 6]) { const [bx, bz] = rot(cx, cz, q, x, HW + 0.3); ctx.assets.add('bench', bx, Y, bz, { ry: q ? -Math.PI / 2 : Math.PI, s: 1.2, solid: false }); solid(lbox(cx, cz, q, x - 0.75, x + 0.75, HW + 0.1, HW + 0.5), Y + 0.6); }
     sign(cx, cz, q, 0, -HW - 0.4, 'pitch', -1); solid(lbox(cx, cz, q, -0.9, 0.9, -HW - 0.5, -HW - 0.3), Y + 1.7);
   }
   const swBlocks = plan.blocks.filter(b => b.districtId === d.id && (b.zone === 'resLow' || b.zone === 'resHigh' || b.zone === 'civic') && !b.landmark);
@@ -252,7 +255,7 @@ export async function refine(kit) {
       const [cx, cz] = F.w((u0 + u1) / 2, (2.0 + v1) / 2);
       if (!kit.placeable(cx, cz, 0.6) || mineHit(b, 0.1)) continue;
       fbox(F, Math.min(u0, u1), Math.max(u0, u1), 2.0, v1, 0.1, 0.4, C.brick);
-      for (let k = 0; k < 4; k++) { const uu = Math.min(u0, u1) + 0.35 + k * 0.4, [fx, fz] = F.w(uu, (2.0 + v1) / 2); A.mesh(ico, fx, 0.5, fz, 0.2, 0.16, 0.2, C.garden[(k + houses) & 3]); }
+      for (let k = 0; k < 4; k++) { const uu = Math.min(u0, u1) + 0.35 + k * 0.4, [fx, fz] = F.w(uu, (2.0 + v1) / 2); ctx.assets.add(['flowerA', 'flowerB', 'flowerC'][(k + houses) % 3], fx, 0.4, fz, { h: 0.45, solid: false }); }
       mineAdd(b); kit.collider({ ...b, y0: 0, y1: 0.45 });
     }
     if (depth > 4 && rng() < 0.75) {
