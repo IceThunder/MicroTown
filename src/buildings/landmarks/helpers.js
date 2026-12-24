@@ -48,6 +48,8 @@ export function flagPole(k, x, z, h = 14, hex = 0xf0f0f0, flag = 0xffffff, red =
   if (red) k.box(x + 1.1, PAD + h - 1.85, z, 0.7, 0.7, 0.07, 0xc4161c);
 }
 export function lamp(k, x, z, h = 6) { k.cyl(x, PAD, z, 0.08, h, 0x555a60, 5); k.box(x, PAD + h, z, 0.9, 0.12, 0.3, 0x555a60); }
+/** low garden / plaza lamp (shared model, glows at night); tall functional poles stay `lamp` */
+export function gardenLamp(k, x, z, h = 4) { k.prop('lampPark', x, z, { y: PAD, h }); }
 export function nameParts(name) { const i = name.indexOf(' '); return i < 0 ? [name, ''] : [name.slice(0, i), name.slice(i + 1)]; }
 export const AC = (k, x, y, z, s = 1) => { k.box(x, y, z, 1.6 * s, 1.0 * s, 1.0 * s, 0xb4b8bc); k.cyl(x + 0.4 * s, y + s, z, 0.35 * s, 0.1, 0x6a6e72, 8); };
 

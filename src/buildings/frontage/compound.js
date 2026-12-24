@@ -44,10 +44,10 @@ export function planCompoundSurroundings(plan, cp, occ = () => false) {
   const path = (u0, u1, v0, v1) => { ops.flat(RR(u0, u1, v0, v1), Y.lawn + 0.012, PATH); cull(u0, u1, v0, v1, 4.6, 0.3); };
   const hedge = (u0, u1, v0, v1) => ops.box(RR(u0, u1, v0, v1), 0.19, 0.75, 0x3f7a3a, true);
   const tree = (u, v, s = 1) => { const [x, z] = F.toW(mu(u), v); const rr = { x0: x - 0.9, x1: x + 0.9, z0: z - 0.9, z1: z + 0.9 }; if (occ(rr)) return;
-    ops.cyl(x, z, 0.16, 0.19, 3.1, 0x6b4b32, 5, true); ops.tree(x, z, s, hash(x * 7, z * 13)); };
+    ops.tree(x, z, s, hash(x * 7, z * 13)); };
   const bench = (u, v, dir) => {                           // long axis along v, back on the side of `dir` (+1 / -1 in u)
-    ops.box(RR(u - 0.25, u + 0.25, v - 0.85, v + 0.85), 0.19, 0.4, 0x8b5a2b, true);
-    ops.box(RR(u + dir * 0.22 - 0.05, u + dir * 0.22 + 0.05, v - 0.85, v + 0.85), 0.55, 0.45, 0x6e4724);
+    const [x, z] = F.toW(mu(u), v), [bx, bz] = F.toW(mu(u + dir), v);
+    ops.asset('bench', x, z, { y: 0.19, ry: Math.atan2(x - bx, z - bz), s: 1.4 }, RR(u - 0.35, u + 0.35, v - 0.85, v + 0.85));
   };
 
   // ---------- 0. what the compound renderer drew that collides with the new layout: hide it ----------

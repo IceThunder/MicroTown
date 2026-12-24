@@ -38,11 +38,10 @@ export function buildCompounds(ctx) {
   const root = new THREE.Group(); root.name = 'compounds';
   const cols = (ctx.colliders ??= []);
   const stats = { tris: 0, meshes: 0, towers: 0 };
-  const ico = new THREE.IcosahedronGeometry(1, 1);
-  const dummy = new THREE.Object3D(), colr = new THREE.Color();
   let LKS = null;   // office / compound basement links (src/hollow/city/undergroundLayout.js): a podium lobby is cut out of the compound's podium
   try { LKS = metroStreetLayout(plan).linkByLot; } catch (e) { console.warn('[compounds] basement links', e); }
-  const GREENS = [0x4f8a3f, 0x5b9a47, 0x3f7a3a, 0x6aa04c, 0x4b8445, 0xb9a23a];
+  // trees: [kind, leaf tint], picked by the tree's own random number
+  const TREES = [['broadA', 0x6f9f45], ['broadB', 0x639444], ['maple', 0x7ba044], ['broadA', 0x5c8f3e], ['broadA', 0x86a648], ['birch', 0xb9a23a]];
 
   for (const cp of list) buildOne(cp);
 
@@ -54,6 +53,10 @@ export function buildCompounds(ctx) {
   });
   console.info(`[compounds] ${list.length} compounds, ${stats.towers} towers, ${stats.meshes} meshes, ${stats.tris} tris, ${(performance.now() - t0).toFixed(0)} ms`);
 
+  function addTree(x, y, z, h, r) {
+    const [kind, tint] = TREES[Math.floor(r * 5.99)];
+    ctx.assets.add(kind, x, y, z, { ry: r * 6, h, tint });
+  }
   function addBox(minX, maxX, minZ, maxZ, y1, y0 = 0) { cols.push({ minX, maxX, minZ, maxZ, y0, y1 }); }
   /** collider for a (possibly yawed) box centred cx,cz of size w,d */
   function colBox(cx, cz, w, d, ry, y1) {
@@ -150,7 +153,6 @@ export function buildCompounds(ctx) {
     const blocked = (x, z, m = 0) => { for (const o of obst) if (x > o[0] - m && x < o[1] + m && z > o[2] - m && z < o[3] + m) return true; return false; };
 
     // ----- towers
-    const trees = [];
     for (const t of towers) {
       stats.towers++;
       const fl = Math.max(6, t.floors | 0), H = LOBBY + (fl - 1) * FH, hwx = t.w / 2, hwz = t.d / 2;
@@ -225,7 +227,7 @@ export function buildCompounds(ctx) {
       for (let i = 0; i < Math.min(8, Math.floor(pod.w * pod.d / 400)); i++) {
         const tx = pod.x + (R() - 0.5) * (pod.w - 8), tz = pod.z + (R() - 0.5) * (pod.d - 8);
         if (towers.some((t) => Math.abs(tx - t.x) < t.w / 2 + 2 && Math.abs(tz - t.z) < t.d / 2 + 2)) continue;
-        D.cyl(tx, RY, tz, 0.12, 1.6, 0x6b4b32, 5); trees.push([tx, RY + 2.4, tz, 1.3 + R() * 0.5, R()]);
+        const hr = 2.5 + R() * 0.5; addTree(tx, RY, tz, hr, R());
       }
       // shopfront band on the street-facing edge
       const alongX = se >= 2, len = alongX ? pod.w : pod.d, sgn = se === 0 || se === 2 ? -1 : 1;
@@ -326,16 +328,10 @@ export function buildCompounds(ctx) {
       M.disc(fx, 0.15, fz, 8.5, 0xcfc9bb, 28); D.cyl(fx, 0.15, fz, 5.2, 0.55, 0xb7b1a2, 20); D.disc(fx, 0.62, fz, 4.7, 0x4f8fa8, 20);
       D.cyl(fx, 0.15, fz, 0.8, 1.6, 0xb7b1a2, 8); D.cyl(fx, 1.7, fz, 0.1, 1.8, 0xd7eef5, 6, 0.04, 0.3);
       addBox(fx - 5.2, fx + 5.2, fz - 5.2, fz + 5.2, 0.7);
-      for (let a = 0; a < 4; a++) { const an = a * Math.PI / 2 + 0.4; bench(fx + Math.sin(an) * 7.2, fz + Math.cos(an) * 7.2, an + Math.PI / 2); }
+      for (let a = 0; a < 4; a++) { const an = a * Math.PI / 2 + 0.4; bench(fx + Math.sin(an) * 7.2, fz + Math.cos(an) * 7.2, an + Math.PI); }
     }
-    function bench(bx, bz, ry) {
-      D.box(bx, 0.2, bz, 1.7, 0.08, 0.5, 0x8b5a2b, ry); D.box(bx, 0.55, bz, 1.7, 0.4, 0.07, 0x8b5a2b, ry, 0);
-      const c = Math.cos(ry), s = Math.sin(ry);
-      D.box(bx + 0.7 * c, 0.1, bz - 0.7 * s, 0.1, 0.4, 0.4, 0x4a4a4a, ry); D.box(bx - 0.7 * c, 0.1, bz + 0.7 * s, 0.1, 0.4, 0.4, 0x4a4a4a, ry);
-    }
-    function lamp(lx, lz) {
-      D.cyl(lx, 0.14, lz, 0.07, 3.4, 0x40454a, 6); D.box(lx, 3.45, lz, 0.5, 0.18, 0.5, 0xf6efd8, 0, 0, 1);
-    }
+    function bench(bx, bz, ry) { ctx.assets.add('bench', bx, 0.14, bz, { ry, s: 1.4 }); }   // ry: the way it faces
+    function lamp(lx, lz) { ctx.assets.add('lampPark', lx, 0.14, lz, { h: 3.7, ry: gry }); }
     function makePlayground(px, pz) {
       obst.push([px - 9, px + 9, pz - 8, pz + 8]);
       M.flat(px, 0.15, pz, 16, 13, 0xb9604a); M.flat(px + 3, 0.155, pz - 2, 7, 6, 0x3f7fb0);
@@ -366,7 +362,7 @@ export function buildCompounds(ctx) {
     }
     // lamps + benches along the spine
     for (let s = 8; s < spine; s += 14) { for (const sd of [-1, 1]) { const [lx, lz] = L(sd * (RW / 2 + 1.2), s); lamp(lx, lz); } }
-    for (let s = 14; s < spine; s += 26) { const [bx, bz] = L(RW / 2 + 2.2, s); bench(bx, bz, gry + Math.PI / 2); }
+    for (let s = 14; s < spine; s += 26) { const [bx, bz] = L(RW / 2 + 2.2, s); bench(bx, bz, Math.atan2(-rv[0], -rv[1])); }
     // trees
     for (const g of gs) {
       const n = Math.min(26, Math.floor(g.w * g.d / 120));
@@ -374,9 +370,8 @@ export function buildCompounds(ctx) {
         const tx = g.x + (R() - 0.5) * (g.w - 2), tz = g.z + (R() - 0.5) * (g.d - 2);
         if (blocked(tx, tz, 1) || !inBlk(tx, tz, 1)) continue;
         const h = 2.4 + R() * 1.4;
-        D.cyl(tx, 0.14, tz, 0.16, h, 0x6b4b32, 5);
-        addBox(tx - 0.25, tx + 0.25, tz - 0.25, tz + 0.25, 3);
-        trees.push([tx, 0.14 + h + 1.2, tz, 1.7 + R() * 1.4, R()]);
+        const size = R(), kr = R();
+        addTree(tx, 0.14, tz, 5.5 + (h - 2.4) / 1.4 * 1.3 + size * 0.7, kr);   // 5.5 - 7.5 m; the trunk collider comes with the model
       }
     }
     // lamps around greens
@@ -390,15 +385,6 @@ export function buildCompounds(ctx) {
       grp.add(m); stats.tris += acc.tris; stats.meshes++;
     };
     mk(M, mats.solid, grpMain, true); mk(F, mats.facade, grpMain, true); mk(D, mats.solid, grpDet, false);
-    if (trees.length) {
-      const im = new THREE.InstancedMesh(ico, mats.tree, trees.length);
-      trees.forEach((t, i) => {
-        dummy.position.set(t[0], t[1], t[2]); dummy.scale.set(t[3], t[3] * (0.9 + 0.3 * t[4]), t[3]); dummy.rotation.y = t[4] * 6; dummy.updateMatrix();
-        im.setMatrixAt(i, dummy.matrix); colr.setHex(GREENS[Math.floor(t[4] * 5.99)]); colr.offsetHSL(0, 0, (t[4] - 0.5) * 0.05); im.setColorAt(i, colr);
-      });
-      im.castShadow = true; im.receiveShadow = false; im.frustumCulled = false;
-      grpDet.add(im); stats.tris += trees.length * 80; stats.meshes++;
-    }
     root.add(grpMain); root.add(grpDet);
     ctx.lod.register(grpDet, { far: 1200 });
   }

@@ -1,11 +1,10 @@
 // Landmark buildings (civic, transport, education, commerce, religion, sports).
 // Geometry is written into per-chunk merged buckets by material (see landmarks/kit.js);
-// cars / trees / vehicles are InstancedMeshes. Per chunk: masses always visible,
-// small detail / vehicles / trees use ctx.lod, neon / LED / light pools respond to night.
+// cars / vehicles are InstancedMeshes, trees / benches / garden lamps come from ctx.assets. Per chunk: masses always visible,
+// small detail / vehicles use ctx.lod, neon / LED / light pools respond to night.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LANDMARK_USES } from '../plan/cityPlan.js';
-import { mulberry32 } from '../core/rng.js';
+import { mulberry32, hash2 } from '../core/rng.js';
 import { Kit } from './landmarks/kit.js';
 import { makeMaterials, makeInstGeos, buildSignAtlas } from './landmarks/assets.js';
 import { makeGlowMaterial, makeNeonMaterial, setNeon, makeLedMaterial } from './landmarks/fx.js';
@@ -30,7 +29,36 @@ const BUILDERS = {
   transitStation: TR.transitStation, parkHouse: Recreation.parkHouse, communityHall: Civic.communityHall,
 };
 const FRONT_ROT = { south: 0, east: Math.PI / 2, north: Math.PI, west: -Math.PI / 2 };
-const LOD_SMALL = 1000, LOD_VEHICLE = 1200, LOD_TREE = 1200, LOD_POOL = 1500;
+const LOD_SMALL = 1000, LOD_VEHICLE = 1200, LOD_POOL = 1500;
+
+// [kind, leaf tint] for trees without a colour of their own
+const GREEN_TREES = [['broadA', 0x6f9f45], ['broadA', 0x5c8f3e], ['broadB', 0x639444], ['maple', 0x7ba044], ['broadA', 0x86a648]];
+const CROWN = { broadA: 0.38, broadB: 0.49, maple: 0.5, birch: 0.29, pineA: 0.33, pineB: 0.37 };   // crown half width / height
+
+/** one tree requested by a landmark -> shared model. Colour: yellow = ginkgo, pink = cherry, dark = temple conifers.
+ *  walls = world boxes of the landmark's buildings: no trunk inside one, and near one the tree gets narrower / lower. */
+function assetTree(assets, t, walls) {
+  let dist = Infinity;
+  for (const b of walls) dist = Math.min(dist, Math.hypot(Math.max(b.minX - t.x, 0, t.x - b.maxX), Math.max(b.minZ - t.z, 0, t.z - b.maxZ)));
+  if (dist < 0.3) return 0;
+  const n = hash2(Math.round(t.x * 2), Math.round(t.z * 2));
+  let kind, tint = t.hex;
+  if (tint == null) [kind, tint] = GREEN_TREES[Math.floor(n * GREEN_TREES.length)];
+  else {
+    const r = tint >> 16, g = (tint >> 8) & 255, b = tint & 255;
+    if (r > 0xb0 && g > 0x90 && b < 0x80) kind = 'birch';
+    else if (r > 0xc0 && b > 0x80 && g < r) kind = 'broadB';
+    else if (g < 0x70) kind = n < 0.5 ? 'pineA' : 'pineB';
+    else kind = GREEN_TREES[Math.floor(n * GREEN_TREES.length)][0];
+  }
+  let h = Math.min(7.5, Math.max(4, t.h));
+  if (CROWN[kind] * h > dist + 0.5) {
+    if (kind !== 'pineA' && kind !== 'pineB') kind = 'birch';
+    h = Math.min(h, Math.max(4, (dist + 0.5) / CROWN[kind]));
+  }
+  assets.add(kind, t.x, t.y, t.z, { ry: t.ry, h, tint });
+  return 1;
+}
 
 export function getLandmarkList(plan) {
   return plan.landmarks.map(l => ({ id: l.id, type: l.type, name: l.name, names: l.names, x: l.x, z: l.z }));
@@ -75,6 +103,7 @@ export function buildLandmarks(ctx) {
   const { plan } = ctx;
   const kit = new Kit(mulberry32(777));
   const root = new THREE.Group();
+  let treeCount = 0, propCount = 0;
   const HP = hollowPublicLots(plan);   // hollow public buildings (schools, libraries ...): the main mass is drawn as a far proxy only (see below)
 
   for (const lot of plan.lots) {
@@ -102,6 +131,16 @@ export function buildLandmarks(ctx) {
     kit.setFrame(lot.x, lot.z, rot);
     kit.rec = lot.use === 'parkingLot' ? null : [];
     try { fn(kit, L); } catch (e) { console.error('[landmarks]', lot.use, lot.id, e); }
+    // trees / furniture go out now that the buildings are known (a hollow building records no boxes: use its footprint)
+    const walls = (kit.rec || []).filter(b => b.y1 > 3.5);
+    if (L.hollow) {
+      const { zc, cfg } = L.hollow, p = kit.W(-cfg.W / 2, zc - cfg.D / 2), q = kit.W(cfg.W / 2, zc + cfg.D / 2);
+      walls.push({ minX: Math.min(p[0], q[0]), maxX: Math.max(p[0], q[0]), minZ: Math.min(p[1], q[1]), maxZ: Math.max(p[1], q[1]) });
+    }
+    for (const t of kit.trees) treeCount += assetTree(ctx.assets, t, walls);
+    for (const p of kit.props) ctx.assets.add(p.kind, p.x, p.y, p.z, { ry: p.ry, h: p.h, s: p.s });
+    propCount += kit.props.length;
+    kit.trees.length = kit.props.length = 0;
     if (kit.rec) {
       if (lot.use === 'stadium') kit.rec = kit.rec.filter(b => b.y1 - b.y0 > 6 || b.maxX - b.minX > 30).concat(stadiumStands(kit));
       const boxes = mergeBoxes(kit.rec);
@@ -161,18 +200,8 @@ export function buildLandmarks(ctx) {
     });
   }
 
-  // instanced vehicles & trees, one mesh per chunk and type so LOD can cull them
+  // instanced vehicles, one mesh per chunk and type so LOD can cull them
   const geos = makeInstGeos();
-  // assets.js builds the tree from the 'solid' bucket only, but kit.cyl sends the trunk (r < 0.6) to 'small',
-  // so trunks were missing and the crowns floated. Re-add a base-anchored trunk to the instanced tree geometry.
-  {
-    const trunk = new THREE.CylinderGeometry(0.22, 0.22, 2.8, 6).toNonIndexed().translate(0, 1.4, 0);
-    const tc = new THREE.Color(0x7a5a3a);
-    const cols = new Float32Array(trunk.attributes.position.count * 3);
-    for (let i = 0; i < cols.length; i += 3) { cols[i] = tc.r; cols[i + 1] = tc.g; cols[i + 2] = tc.b; }
-    trunk.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    geos.tree = mergeGeometries([geos.tree, trunk]);
-  }
   const col = new THREE.Color();
   const landmarkParkedCars = [];
   for (const key of Object.keys(kit.inst)) {
@@ -202,7 +231,7 @@ export function buildLandmarks(ctx) {
       im.castShadow = true; im.receiveShadow = true;
       im.computeBoundingSphere();
       root.add(im);
-      ctx.lod.register(im, { far: key === 'tree' ? LOD_TREE : LOD_VEHICLE });
+      ctx.lod.register(im, { far: LOD_VEHICLE });
     }
   }
   ctx.landmarkParkedCars = landmarkParkedCars;
@@ -234,5 +263,5 @@ export function buildLandmarks(ctx) {
     glow.opacity = 0.95 * nf;
   });
   console.info('[landmarks] built', plan.landmarks.length, 'landmarks; signs:', kit.signList.length,
-    'cars', kit.inst.car.length, 'trees', kit.inst.tree.length, 'pools', kit.pools.length);
+    'cars', kit.inst.car.length, 'trees', treeCount, 'props', propCount, 'pools', kit.pools.length);
 }
