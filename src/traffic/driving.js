@@ -95,6 +95,7 @@ export function buildDriving(ctx) {
   let carColor = [0.9, 0.91, 0.93];
   let carLotName = '';
   let claimed = null;          // { siteId, bayIdx, carIdx, ... } from ctx.traffic.claimParkedCar
+  let reservedBay = null;      // { siteId, bayIdx } from ctx.traffic.reserveBay
   let claimedLandmark = null;  // entry from ctx.landmarkParkedCars hidden while player drives it
   const _zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
   let lightsOn = false;
@@ -370,40 +371,32 @@ export function buildDriving(ctx) {
     let best = null, bestD2 = Infinity;
     for (let i = 0; i < sites.length; i++) {
       const st = sites[i];
-      if (!st.vis || !st.bays || st.nBays <= 0) continue;
+      if (!st.vis || !st.bays || !st.bayCar || st.freeN <= 0 || st.occ + st.ent >= st.cap) continue;   // (same test as reserveBay)
       const dx = st.x - x, dz = st.z - z;
       const d2 = dx * dx + dz * dz;
       if (d2 >= bestD2) continue;
-      // Prefer an unoccupied bay; otherwise use the lot's aisle/first bay
       let chosenB = -1;
       for (let b = 0; b < st.nBays; b++) {
-        if (st.bayCar[b] < 0) { chosenB = b; break; }
+        if (st.bayCar[b] === -1) { chosenB = b; break; }
       }
-      if (chosenB >= 0) {
-        bestD2 = d2;
-        const bo = chosenB * 8;
-        best = {
-          site: st,
-          x: st.bays[bo],
-          z: st.bays[bo + 1],
-          hx: st.bays[bo + 2],
-          hz: st.bays[bo + 3],
-          name: st.name || S('路边停车场', 'Roadside Parking', '沿道駐車場'),
-        };
-      } else if (!best) {
-        bestD2 = d2;
-        const bo = 0;
-        best = {
-          site: st,
-          x: st.bays[bo],
-          z: st.bays[bo + 1],
-          hx: st.bays[bo + 2],
-          hz: st.bays[bo + 3],
-          name: st.name || S('路边停车场', 'Roadside Parking', '沿道駐車場'),
-        };
-      }
+      if (chosenB < 0) continue;
+      bestD2 = d2;
+      const bo = chosenB * 8;
+      best = {
+        site: st,
+        x: st.bays[bo],
+        z: st.bays[bo + 1],
+        hx: st.bays[bo + 2],
+        hz: st.bays[bo + 3],
+        name: st.name || S('路边停车场', 'Roadside Parking', '沿道駐車場'),
+      };
     }
     return best;
+  }
+
+  function releaseReservedBay() {
+    if (reservedBay) ctx.traffic?.releaseBay?.(reservedBay);
+    reservedBay = null;
   }
 
   function releaseClaimedCar() {
@@ -411,6 +404,7 @@ export function buildDriving(ctx) {
       ctx.traffic.releaseParkedCar(claimed);
     }
     claimed = null;
+    releaseReservedBay();
     if (claimedLandmark) {
       claimedLandmark.im.setMatrixAt(claimedLandmark.index, claimedLandmark.m);
       claimedLandmark.im.instanceMatrix.needsUpdate = true;
@@ -425,6 +419,7 @@ export function buildDriving(ctx) {
     speed = 0;
     steer = 0;
 
+    releaseReservedBay();
     // If player was still sitting inside and forced-towed, relocate cleanly with car
     const spot = findNearestSafeParkingSpot(carX, carZ);
     if (!isDriving && claimed) {
@@ -433,23 +428,32 @@ export function buildDriving(ctx) {
       carActive = false;
       car.root.visible = false;
       syncObstacle();
-    } else if (spot) {
-      carX = spot.x;
-      carZ = spot.z;
-      carY = sampleGroundY(carX, carZ, 0.25);
-      carHeading = Math.atan2(spot.hx, spot.hz);
-      carLotName = spot.name;
-      updateCarTransform(0, 0);
-      syncObstacle();
-      if (isDriving) {
-        ctx.player.position.set(carX, carY, carZ);
-        snapCam = true;
-      }
     } else {
-      releaseClaimedCar();
-      carActive = false;
-      car.root.visible = false;
-      syncObstacle();
+      const res = spot ? ctx.traffic?.reserveBay?.(spot.site.id) : null;
+      if (res) {
+        reservedBay = res;
+        const st = spot.site;
+        const bo = res.bayIdx * 8;
+        carX = st.bays[bo];
+        carZ = st.bays[bo + 1];
+        carY = sampleGroundY(carX, carZ, 0.25);
+        carHeading = Math.atan2(st.bays[bo + 2], st.bays[bo + 3]);
+        carLotName = spot.name;
+        updateCarTransform(0, 0);
+        syncObstacle();
+        if (isDriving) {
+          ctx.player.position.set(carX, carY, carZ);
+          snapCam = true;
+        }
+      } else if (isDriving) {
+        idleOnRoadT = 0;
+        return;
+      } else {
+        releaseClaimedCar();
+        carActive = false;
+        car.root.visible = false;
+        syncObstacle();
+      }
     }
 
     audio.playPoliceChirp();
@@ -739,6 +743,15 @@ export function buildDriving(ctx) {
           speed = Math.abs(speed) > 2.5 ? -speed * 0.18 : 0;
           break;
         }
+      }
+    }
+
+    if (reservedBay) {
+      const st = ctx.traffic?.parking?.sites?.[reservedBay.siteId];
+      if (st?.bays) {
+        const bo = reservedBay.bayIdx * 8;
+        const dx = carX - st.bays[bo], dz = carZ - st.bays[bo + 1];
+        if (dx * dx + dz * dz > 9) releaseReservedBay();
       }
     }
 
