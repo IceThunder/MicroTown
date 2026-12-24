@@ -2,6 +2,7 @@
 // styrofoam-box gardens, drying racks, clothes lines across the lanes, Earth-God shrine niches, old lamps, notice boards.
 // Everything goes through kit.placeable + door / crosswalk clearance + own overlap grid; solid things register colliders.
 import { makeAtlas, buildItems } from './mw/items.js';
+import { buildBlocks } from './mw/blocks.js';
 
 const DOOR_CLEAR = 3.2;      // m of free space in front of any door
 const TRI_BUDGET = 125000, HOT_P = 0.13, HOT = 0.75, COLD = 0.035;   // hot 'life street' segments are dense, the rest is sparse
@@ -194,4 +195,5 @@ export async function refine(kit) {
   const stats = { ph, counts, tris: triTotal, glow: glow.length, meshes };
   stats.sample = { shrine: inst.shrine[0], laundry: inst.laundry[0], stall: inst.stall[0] };
   lap('end'); ctx.mwStats = stats;
+  buildBlocks(kit);          // issue #128 M2: the lotless blocks become allotments / old-town greens / sports corners / orchards
 }
