@@ -16,7 +16,7 @@ const [NAT, PH, OUT] = process.argv.slice(2);
 // ---- leaf atlas: 4 x 2 cells of 512; cell 7 is solid white (bark, metal, wood)
 const CELL = 512, CELLS = ['Leaves_BW', 'PineTree_Leaves', 'MapleTree_Leaves_BW', 'PalmTree_Leaves', 'Flowers', 'Grass', 'Leaves_BW', null];
 const cellOf = { NormalTree_Leaves: 0, Bush_Leaves: 0, BirchTree_Leaves: 0, PineTree_Leaves: 1, MapleTree_Leaves: 2, PalmTree_Leaves: 3, Flowers: 4, Grass: 5 };
-const TINTED = new Set(['NormalTree_Leaves', 'Bush_Leaves', 'BirchTree_Leaves', 'MapleTree_Leaves']);
+const TINTED = new Set(['NormalTree_Leaves', 'Bush_Leaves', 'BirchTree_Leaves', 'MapleTree_Leaves', 'Grass']);
 const uvIn = (c, u, v) => { const P = 3 / CELL, f = (t) => P + Math.min(1, Math.max(0, t)) * (1 - 2 * P); return [((c % 4) + f(u)) / 4, ((c >> 2) + f(1 - v)) / 2]; };
 
 const srgb2lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);

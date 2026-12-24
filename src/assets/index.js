@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { getColliders } from '../core/colliders.js';
+import { buildGroundCover } from './groundcover.js';
 import { KINDS, IMPOSTORS } from './kinds.js';
 import glbUrl from './city-assets.glb?url';
 import atlasUrl from './leaf-atlas.webp?url';
@@ -186,9 +187,10 @@ export async function buildAssets(ctx) {
   }
   ctx.onUpdate(() => { if (last.distanceToSquared(camera.position) > STEP * STEP) refill(); });
   A.refill = refill;
+  let cover = null; try { cover = buildGroundCover(ctx, root, geos, mat); } catch (e) { console.error('[assets] ground cover', e); }
   ctx.addLayer('assets', root);
   refill();
   lap('far');
   let msg = ''; for (let i = 1; i < T.length; i += 2) msg += ` ${T[i]} ${(T[i + 1] - T[i - 1]).toFixed(0)}ms`;
-  ctx.assetReport = { objects: live.length, byKind, timing: msg.trim() };
+  ctx.assetReport = { objects: live.length, byKind, timing: msg.trim(), cover };
 }
