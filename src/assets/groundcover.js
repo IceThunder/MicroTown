@@ -63,7 +63,7 @@ export function buildGroundCover(ctx, root, geos, mat) {
     const m = im[k]; if (m.count >= MAX[k]) return;
     const e = m.instanceMatrix.array, o = m.count * 16, c = Math.cos(ry) * s, n = Math.sin(ry) * s;
     e[o] = c; e[o + 1] = 0; e[o + 2] = -n; e[o + 3] = 0; e[o + 4] = 0; e[o + 5] = s; e[o + 6] = 0; e[o + 7] = 0; e[o + 8] = n; e[o + 9] = 0; e[o + 10] = c; e[o + 11] = 0; e[o + 12] = x; e[o + 13] = y; e[o + 14] = z; e[o + 15] = 1;
-    const a = m.instanceColor.array, q = m.count * 3; a[q] = sh; a[q + 1] = sh; a[q + 2] = sh * 0.9; m.count++;
+    const a = m.instanceColor.array, q = m.count * 3; a[q] = k ? 1 : sh * 0.95; a[q + 1] = k ? 1 : sh * 1.25; a[q + 2] = k ? 1 : sh * 0.8; m.count++;
   };
   let lx = 1e9, lz = 1e9, lastOn = false;
   function refill() {
@@ -78,7 +78,7 @@ export function buildGroundCover(ctx, root, geos, mat) {
       const v = hash2(i, j, 504), s = Math.min(1, 0.35 + fade * 1.6);
       if (t === FLOWER) { put(1 + Math.floor(v * 3) % 3, x, gy, z, v * 6.283, s * (0.8 + 0.4 * h), 1); continue; }
       if (t === GRASS && v > 0.985) put(1 + Math.floor(h * 97) % 3, x, gy, z, v * 60, s * 0.6, 1);
-      put(0, x, gy - 0.02, z, v * 6.283, s * (t === SHRUB ? 1.1 : 0.45 + 0.4 * v), 1.25 + 0.5 * hash2(i, j, 505));
+      put(0, x, gy - 0.02, z, v * 6.283, s * (t === SHRUB ? 1.4 : 0.75 + 0.5 * v), 1.7 + 0.6 * hash2(i, j, 505));
     }
     for (const m of im) { m.visible = m.count > 0; m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; }
   }

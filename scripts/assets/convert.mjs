@@ -113,7 +113,7 @@ async function nature(name, file, cls, h, { barkTris = 260, leafTris = 1e9, wide
   for (const [m, s0] of Object.entries(src)) {
     if (bark[m]) {
       const s = simplify(s0, barkTris), f = await sampler(path.join(NAT, 'Textures', bark[m] + '.png'));
-      parts.push({ s, tint: 0, cell: null, col: (i) => { const c = f(s.uv[i * 2], -s.uv[i * 2 + 1]), g = (c[0] + c[1] + c[2]) / 3; return c.map(v => (g + (v - g) * 0.45) * 0.85); } });   // muted bark
+      parts.push({ s, tint: 0, cell: null, col: (i) => { const c = f(s.uv[i * 2], -s.uv[i * 2 + 1]), g = (c[0] + c[1] + c[2]) / 3; return c.map((v, k) => (g + (v - g) * 0.3) * [1.25, 1.12, 0.95][k]); } });   // muted bark
     } else {
       // leaf cards: thin out evenly by whole quads (2 triangles) and enlarge the ones that stay, so the crown keeps its cover
       const q = s0.p.length / 18, keep = Math.min(1, leafTris / (q * 2)), s = { p: [], n: [], uv: [] }, grow = Math.min(1.7, Math.sqrt(1 / keep));
@@ -168,7 +168,7 @@ async function furniture(name, id, tris, { h = null, only = null, gain = 1, ...e
   }
   emit(name, 'prop', parts, h, extra);
 }
-await furniture('bench', 'painted_wooden_bench', 630);
+await furniture('bench', 'painted_wooden_bench', 630, { gain: 2.2 });
 await furniture('lampPark', 'street_lamp_01', 900, { h: 3.4, gain: 1.4 });
 await furniture('lampTwin', 'street_lamp_02', 900, { h: 3.8, gain: 1.4 });
 await furniture('trashCan', 'metal_trash_can', 500, { only: /^metal_trash_can(_lid|_handle_left|_handle_right)?$/ });
