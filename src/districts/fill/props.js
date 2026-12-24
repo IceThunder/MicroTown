@@ -1,33 +1,30 @@
 // Prop builders for the block-interior fill. Every builder draws into the tile accumulator `a` (geo.js Acc) and registers
 // solid colliders through `col(minX, maxX, minZ, maxZ, y0, y1)`. y = ground level of the lot. Rotation is by swapping axes (`ew`).
-import { TREE_COL } from './themes.js';
-
 const CAR = [0xd9dcdf, 0x2f3338, 0xb8bcc2, 0x9a2d2d, 0x2e4d7a, 0xe8e6df, 0x58606a, 0xc9a24a, 0x3b6e57];
 const CONT = [0xc0392b, 0x2f6fb0, 0xd9822b, 0x3d8a4f, 0x8a8f95, 0xe8e6df, 0x7a4a8a, 0xb5322b, 0x2a7d8c];
 const UMB = [0xe8505b, 0xf2b134, 0x3a9ad9, 0x5cbf6a, 0xf08a4b, 0xb36bd1];
 const CLOTH = [0xf2f2ee, 0x7fb4e0, 0xf0a0b0, 0xf2d067, 0x9fd4a0, 0xd8d8dc, 0xe07a5a];
 const DARK = 0x3a3d42;
 
+let ASSETS = null;
+export function useAssets(a) { ASSETS = a; }
+
+const TREE_KIND = ['broadA', 'broadB', 'broadB', 'birch', null, 'broadA', 'maple', 'broadA'];
+const TREE_TINT = [0x6f9f45, 0x568a3c, 0xf3b3c8, 0xd8b63c, 0xffffff, 0x9cbb55, 0xc0503a, 0x7fb04c];
+
 export function tree(a, col, x, z, y, sp, s, r) {
-  const hex = TREE_COL[sp];
-  if (sp === 4) {
-    a.cyl(x, y, z, 0.13 * s, 1.0 * s, 4, 0x5a4636, null, 0, false); a.cone(x, y + 0.8 * s, z, 1.35 * s, 4.6 * s, 7, hex);
-  } else {
-    const th = (1.9 + r * 0.6) * s;
-    a.cyl(x, y, z, 0.14 * s, th + 0.5 * s, 4, 0x6b5440, null, 0, false);
-    const rx = (1.55 + r * 0.5) * s;
-    a.ico(x, y + th + rx * 0.35, z, rx, rx * (sp === 3 ? 1.25 : 0.95), hex);
-  }
+  const kind = sp === 4 ? (r < 0.5 ? 'pineA' : 'pineB') : TREE_KIND[sp];
+  const h = (sp === 4 ? 5.6 : 5.0 + r * 0.9) * s;
+  ASSETS.add(kind, x, y, z, { ry: r * 6.283, h, tint: TREE_TINT[sp], solid: false });
   col(x - 0.22, x + 0.22, z - 0.22, z + 0.22, y, y + 3.2);
 }
 export function lamp(a, col, x, z, y) {
-  a.cyl(x, y, z, 0.055, 3.0, 4, DARK, null, 0, false); a.lamp(x, y + 3.0, z, 0.42, 0xffe2a8);
+  ASSETS.add('lampPark', x, y, z, { ry: 0, solid: false });
   col(x - 0.15, x + 0.15, z - 0.15, z + 0.15, y, y + 3.3);
 }
 export function bench(a, col, x, z, y, ew) {
   const w = ew ? 0.5 : 1.7, d = ew ? 1.7 : 0.5;
-  a.box(x, y, z, w, 0.42, d, 0x6b5a48, 0, 0xa08462);
-  a.box(x + (ew ? 0.22 : 0), y + 0.42, z + (ew ? 0 : 0.22), ew ? 0.08 : 1.7, 0.45, ew ? 1.7 : 0.08, 0x6b5a48);
+  ASSETS.add('bench', x, y, z, { ry: ew ? -Math.PI / 2 : Math.PI, s: 1.2, solid: false });
   col(x - w / 2 - 0.1, x + w / 2 + 0.1, z - d / 2 - 0.1, z + d / 2 + 0.1, y, y + 0.9);
 }
 export function planter(a, col, x, z, y, ew, len = 2.2) {

@@ -12,6 +12,7 @@ import { Acc, makeFillMaterial, rgb } from './geo.js';
 import { themeOf, coverColors } from './themes.js';
 import { fillLot, LEVEL } from './recipes.js';
 import { fillPublicLot } from './landmarks.js';
+import { useAssets } from './props.js';
 
 const PAD_ZONES = new Set(['cbd', 'commercial', 'resHigh', 'resLow', 'industrial', 'civic']);
 const _X = new Float64Array(3), _Y = new Float64Array(3), _Z = new Float64Array(3);
@@ -20,6 +21,7 @@ const SOLID_TILE = 960, COVER_TILE = 1920, MAX_TRIS = 1000000;
 export async function buildFill(ctx) {
   const t0 = performance.now(), { plan } = ctx, HALF = plan.HALF;
   if (typeof location !== 'undefined' && /[?&]nofill\b/.test(location.search)) return null;
+  useAssets(ctx.assets);
   const world = createFillWorld(ctx), nopublic = typeof location !== 'undefined' && /[?&]nopublic\b/.test(location.search);   // ?nopublic: before/after screenshots
   const nT = Math.ceil(HALF * 2 / SOLID_TILE), tiles = new Array(nT * nT).fill(null);
   const boxes = [];
