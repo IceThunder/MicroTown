@@ -53,6 +53,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32 } from '../core/rng.js';
 import { obbGap, staticGap } from './footprint.js';
+import { loadVehicleModels, VEHICLE_MODELS } from './vehicleModels.js';
 import { getColliders } from '../core/colliders.js';
 import { getRegion } from '../core/region.js';
 import { getRoadQuery } from '../plan/roadQuery.js';
@@ -89,7 +90,7 @@ const KD = [
   ['bus',      M_BUS,    1,    1,    1,    1.00, 0.85, 110, [0, 1, 1],       1, 0, G_PEOPLE,  ROOF_NONE,   0,    0, [0, 0]],
   ['truck',    M_TRUCK,  1,    1,    1,    0.85, 0.85, 130, [0, 1, 1],       1, 0, G_SERVICE, ROOF_NONE,   0,    0, [0, 0]],
   ['taxi',     M_SEDAN,  1,    1,    1,    0.70, 0.98, 250, [0.4, 1, 1],     0, 0, G_PEOPLE,  ROOF_TAXI,   1.62, 6, [7, 7]],   // pick-up / drop-off kerb stops
-  ['ride',     M_SEDAN,  1,    1,    1,    0.70, 0.98, 250, [0.6, 1, 1],     0, 0, G_PEOPLE,  ROOF_RIDE,   1.50, 6, [8, 8]],
+  ['ride',     M_SEDAN,  1,    1,    1,    0.70, 0.98, 250, [0.6, 1, 1],     0, 0, G_PEOPLE,  ROOF_RIDE,   1.58, 6, [8, 8]],
   ['delivery', M_VAN,    1,    1.12, 1.1,  0.95, 0.90, 180, [1, 1, 0.4],     0, 0, G_PEOPLE,  ROOF_BEACON, 2.18, 3, [14, 10]],
   ['logistic', M_TRUCK,  1.02, 1.12, 1.75, 0.85, 0.8, 100, [0, 0, 1],       1, 0, G_SERVICE, ROOF_NONE,   0,    4, [14, 10]],
   ['freight',  M_TRUCK,  0.82, 0.85, 0.72, 0.80, 0.80, 120, [0.5, 1, 1],     1, 0, G_SERVICE, ROOF_NONE,   0,    3, [10, 8]],
@@ -102,6 +103,10 @@ const KD = [
 ];
 const K_MODEL = KD.map(k => k[1]);
 const K_SX = KD.map(k => k[2]), K_SY = KD.map(k => k[3]), K_SZ = KD.map(k => k[4]);
+// kinds drawn with a detailed model (vehicleModels.js, at the real size, no extra scaling); all others keep the box bodies below
+const K_DETAIL = { sedan: 'sedan', taxi: 'sedan', ride: 'sedan', bus: 'bus', courier: 'courier' };
+const DETAIL = Object.keys(VEHICLE_MODELS), K_VIS = KD.map(k => DETAIL.indexOf(K_DETAIL[k[0]]));
+const HI_R = 28, HI_MAX = 16, MID_VR = 120, MID_CAP = 260;   // m / count: full models (all kinds together), then ~2400-triangle ones, then ~250-triangle ones
 const DIM = KD.map((k, i) => ({ L: BASE[k[1]][0] * k[4], W: BASE[k[1]][1] * k[2], lightY: k[5], spd: k[6] }));
 const FLEET_SCALE = 1.3;   // 6000 -> ~9000 vehicles: the extra fleet is what fills the density bubble around the viewer
 // Parking-managed private cars (goal mode 1: kei / sedan / suv): parked in sites, driven by trips (see the block further down)
@@ -302,7 +307,9 @@ function beamTexture() {
 }
 
 // ---------------------------------------------------------------------
-export function buildTraffic(ctx) {
+export async function buildTraffic(ctx) {
+  // ?boxcars: test-only, draws the old box bodies
+  const detail = QP.has('boxcars') ? null : await loadVehicleModels(Math.min(4, ctx.renderer?.capabilities?.getMaxAnisotropy?.() ?? 1));
   const plan = ctx.plan;
   const roads = plan.roads, ints = plan.intersections;
   const NR = roads.length, NI = ints.length;
@@ -1490,8 +1497,8 @@ export function buildTraffic(ctx) {
       for (let b = 0; b < st.nBays; b++) {
         const c = bc[b];
         if (c < 0 || c === claimedCarIdx) continue;
-        const kd = vKind[c], md = K_MODEL[kd];
-        if (visCnt[md] >= capOf[md]) continue;
+        const kd = vKind[c], ex = B[b * 8] - cxx, ey = 0.21 - camPos.y, ez = B[b * 8 + 1] - czz, md = targetOf(kd, ex * ex + ey * ey + ez * ez);
+        if (md < 0) continue;
         const slot = visCnt[md]++, a = mats[md], o = slot * 16, sx = K_SX[kd], sy = K_SY[kd], sz = K_SZ[kd];
         const hx = B[b * 8 + 2], hz = B[b * 8 + 3];
         a[o] = hz * sx; a[o + 1] = 0; a[o + 2] = -hx * sx; a[o + 3] = 0;
@@ -1543,7 +1550,7 @@ export function buildTraffic(ctx) {
     initManaged();
   }
   // ---------------- Meshes ----------------
-  // Draw calls: 8 body models + 1 head + 1 tail + 1 beam + 1 roof-light InstancedMesh = 12 (plus their shadow passes).
+  // Draw calls: up to 8 box bodies + 3 per detailed model (only the levels in use) + 1 head + 1 tail + 1 beam + 1 roof-light InstancedMesh = 12 (plus their shadow passes).
   const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.12 });
   const headMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: THREE.DoubleSide });
   const tailMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: THREE.DoubleSide });
@@ -1557,20 +1564,40 @@ export function buildTraffic(ctx) {
   const group = new THREE.Group();
   const white = new THREE.Color(1, 1, 1);
   const modelCount = new Int32Array(MODEL_COUNT);
-  for (let k = 0; k < KIND_COUNT; k++) modelCount[K_MODEL[k]] += kindCount[k];
+  const visCount = new Int32Array(DETAIL.length);
+  for (let k = 0; k < KIND_COUNT; k++) if (detail && K_VIS[k] >= 0) visCount[K_VIS[k]] += kindCount[k]; else modelCount[K_MODEL[k]] += kindCount[k];
   const bodies = [], mats = [], bodyCol = [], capOf = [];
-  for (let m = 0; m < MODEL_COUNT; m++) {
-    const body = new THREE.InstancedMesh(bodyGeo(m), bodyMat, Math.max(1, modelCount[m] + ((m === M_KEI || m === M_SEDAN) ? PARK_EXTRA : 0)));
-    capOf[m] = body.instanceMatrix.count;
+  // one entry per draw target: 0..MODEL_COUNT-1 = box bodies, then hi / mid / far of every detailed model
+  const addBody = (geo, mat, cap, cast) => {
+    const body = new THREE.InstancedMesh(geo, mat, Math.max(1, cap));
+    capOf.push(body.instanceMatrix.count);
     body.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    body.castShadow = m !== M_BIKE && m !== M_COURIER;
+    body.castShadow = cast;
     body.receiveShadow = true;
     body.setColorAt(0, white);
     body.instanceColor.setUsage(THREE.DynamicDrawUsage);
     body.frustumCulled = false;
-    body.count = 0;
+    body.count = 0; body.visible = false;
     bodies.push(body); mats.push(body.instanceMatrix.array); bodyCol.push(body.instanceColor.array);
     group.add(body);
+  };
+  for (let m = 0; m < MODEL_COUNT; m++) addBody(bodyGeo(m), bodyMat, modelCount[m] + ((m === M_KEI || m === M_SEDAN) ? PARK_EXTRA : 0), m !== M_BIKE && m !== M_COURIER);
+  if (detail) DETAIL.forEach((n, v) => {
+    const D = detail[n], all = visCount[v] + (n === 'sedan' ? PARK_EXTRA : 0);
+    addBody(D.hi.geo, D.hi.mat, Math.min(all, HI_MAX), true);
+    addBody(D.mid.geo, D.mid.mat, Math.min(all, MID_CAP), true);
+    addBody(D.far.geo, D.far.mat, all, n !== 'courier');
+  });
+  const LAMP = KD.map((k, i) => (detail && K_VIS[i] >= 0 ? VEHICLE_MODELS[DETAIL[K_VIS[i]]].lamp : null));
+  // full models go to the vehicles within hiR of the camera; the radius shrinks while more than HI_MAX of them are that close
+  let hiR = HI_R, hiN = 0, hiWant = 0;
+  /** draw target of kind kd at squared camera distance d2, or -1 when every pool is full */
+  function targetOf(kd, d2) {
+    if (!detail || K_VIS[kd] < 0) { const m = K_MODEL[kd]; return visCnt[m] < capOf[m] ? m : -1; }
+    const t = MODEL_COUNT + K_VIS[kd] * 3, sc = ctx.lod ? ctx.lod.scale : 1;
+    if (d2 < hiR * hiR) { hiWant++; if (hiN < HI_MAX && visCnt[t] < capOf[t]) { hiN++; return t; } }
+    if (d2 < MID_VR * MID_VR * sc * sc && visCnt[t + 1] < capOf[t + 1]) return t + 1;
+    return visCnt[t + 2] < capOf[t + 2] ? t + 2 : -1;
   }
   const mkShared = (geo, mat, colour) => {
     const m = new THREE.InstancedMesh(geo, mat, N);
@@ -1653,8 +1680,8 @@ export function buildTraffic(ctx) {
   // ---------------- Per-frame update ----------------
   const A_LIM = 2.5, B_LIM = -9;
   const camPos = ctx.camera ? ctx.camera.position : { x: 0, y: 0, z: 0 };
-  const visCnt = new Int32Array(MODEL_COUNT);
-  let initial = true, wDemand = 0.5, slowF = 1, wPeak = 0, wNight = 0, dens = 1, actTimer = 0, nLight = 0, nBeam = 0, nRoof = 0;
+  const visCnt = new Int32Array(bodies.length);
+  let initial = true, wDemand = 0.5, slowF = 1, wPeak = 0, wNight = 0, dens = 1, actTimer = 0, nHead = 0, nTail = 0, nBeam = 0, nRoof = 0;
   let pendCount = 0, updMs = 0;
   let nightF = 0, tailBase = 0.5, tailBrake = 2.5;
 
@@ -2355,7 +2382,7 @@ export function buildTraffic(ctx) {
     const recR2 = Math.max(far2, (bubbleR + 150) * (bubbleR + 150));
     const physAbs2 = (physR() + 150) * (physR() + 150);
     const far2w = (FAR_2W * (ctx.lod ? ctx.lod.scale : 1)) ** 2;
-    nLight = nBeam = nRoof = 0;
+    nHead = nTail = nBeam = nRoof = 0; hiN = hiWant = 0;
     const nightOn = nightF > 0.05, beaconOn = nightF > 0.3;
     for (let i = 0; i < N; i++) {
       if (!vAct[i]) continue;
@@ -2586,7 +2613,8 @@ export function buildTraffic(ctx) {
       const kd = vKind[i];
       const dd2 = ddx * ddx + ddy * ddy + ddz * ddz;
       if (K_2W[kd] === 1 && dd2 > far2w) continue;     // two-wheelers are not drawn beyond 900 m
-      const md = K_MODEL[kd], sx = K_SX[kd], sy = K_SY[kd], sz = K_SZ[kd];
+      const md = targetOf(kd, dd2), sx = K_SX[kd], sy = K_SY[kd], sz = K_SZ[kd];
+      if (md < 0) continue;
       const slot = visCnt[md]++;
       const a = mats[md], o = slot * 16;
       a[o] = pC * sx; a[o + 1] = 0; a[o + 2] = -pS * sx; a[o + 3] = 0;
@@ -2596,18 +2624,23 @@ export function buildTraffic(ctx) {
       const c3 = slot * 3, bc = bodyCol[md], pc = vCol;
       bc[c3] = pc[i * 3]; bc[c3 + 1] = pc[i * 3 + 1]; bc[c3 + 2] = pc[i * 3 + 2];
       // head / tail lights (unit quads, x scaled by the vehicle width, moved to the bumpers)
-      const dm = DIM[kd], hl = dm.L * 0.5 + 0.015, W = dm.W, ly = pY + dm.lightY;
-      const l = nLight++, lo = l * 16;
-      headA[lo] = pC * W; headA[lo + 1] = 0; headA[lo + 2] = -pS * W; headA[lo + 3] = 0;
-      headA[lo + 4] = 0; headA[lo + 5] = 1; headA[lo + 6] = 0; headA[lo + 7] = 0;
-      headA[lo + 8] = pS; headA[lo + 9] = 0; headA[lo + 10] = pC; headA[lo + 11] = 0;
-      headA[lo + 12] = pX + pS * hl; headA[lo + 13] = ly; headA[lo + 14] = pZ + pC * hl; headA[lo + 15] = 1;
-      tailA[lo] = pC * W; tailA[lo + 1] = 0; tailA[lo + 2] = -pS * W; tailA[lo + 3] = 0;
-      tailA[lo + 4] = 0; tailA[lo + 5] = 1; tailA[lo + 6] = 0; tailA[lo + 7] = 0;
-      tailA[lo + 8] = pS; tailA[lo + 9] = 0; tailA[lo + 10] = pC; tailA[lo + 11] = 0;
-      tailA[lo + 12] = pX - pS * hl; tailA[lo + 13] = ly; tailA[lo + 14] = pZ - pC * hl; tailA[lo + 15] = 1;
-      const ti = vBrk[i] ? tailBrake : tailBase, l3 = l * 3;
-      tailCol[l3] = ti; tailCol[l3 + 1] = ti; tailCol[l3 + 2] = ti;
+      const dm = DIM[kd], hl = dm.L * 0.5 + 0.015, LP = LAMP[kd];
+      if (LP === null || nightF > 0.05) {              // detailed models show their own lamps by day
+        const lo = nHead++ * 16, W = LP ? dm.W * LP.w : dm.W, z = LP ? LP.z : hl;
+        headA[lo] = pC * W; headA[lo + 1] = 0; headA[lo + 2] = -pS * W; headA[lo + 3] = 0;
+        headA[lo + 4] = 0; headA[lo + 5] = 1; headA[lo + 6] = 0; headA[lo + 7] = 0;
+        headA[lo + 8] = pS; headA[lo + 9] = 0; headA[lo + 10] = pC; headA[lo + 11] = 0;
+        headA[lo + 12] = pX + pS * z; headA[lo + 13] = pY + (LP ? LP.y : dm.lightY); headA[lo + 14] = pZ + pC * z; headA[lo + 15] = 1;
+      }
+      if (LP === null || nightF > 0.05 || vBrk[i]) {
+        const l = nTail++, lo = l * 16, W = LP ? dm.W * LP.tw : dm.W, z = LP ? LP.tz : hl;
+        tailA[lo] = pC * W; tailA[lo + 1] = 0; tailA[lo + 2] = -pS * W; tailA[lo + 3] = 0;
+        tailA[lo + 4] = 0; tailA[lo + 5] = 1; tailA[lo + 6] = 0; tailA[lo + 7] = 0;
+        tailA[lo + 8] = pS; tailA[lo + 9] = 0; tailA[lo + 10] = pC; tailA[lo + 11] = 0;
+        tailA[lo + 12] = pX - pS * z; tailA[lo + 13] = pY + (LP ? LP.ty : dm.lightY); tailA[lo + 14] = pZ - pC * z; tailA[lo + 15] = 1;
+        const ti = LP && nightF <= 0.05 ? 0.9 : vBrk[i] ? tailBrake : tailBase, l3 = l * 3;
+        tailCol[l3] = ti; tailCol[l3 + 1] = ti; tailCol[l3 + 2] = ti;
+      }
       if (nightOn && K_2W[kd] === 0) {                 // headlight pool in front of the car (additive)
         const bo = nBeam++ * 16, bw = 1;
         beamA[bo] = pC * bw; beamA[bo + 1] = 0; beamA[bo + 2] = -pS * bw; beamA[bo + 3] = 0;
@@ -2635,12 +2668,12 @@ export function buildTraffic(ctx) {
       }
     }
     renderParked(cx, cz);
-    for (let m = 0; m < MODEL_COUNT; m++) {
-      bodies[m].count = visCnt[m];
-      bodies[m].instanceMatrix.needsUpdate = true;
-      bodies[m].instanceColor.needsUpdate = true;
+    if (hiWant > HI_MAX) hiR = Math.max(6, hiR * 0.94); else if (hiWant < HI_MAX * 0.7) hiR = Math.min(HI_R, hiR * 1.02);
+    for (let m = 0; m < bodies.length; m++) {
+      const B = bodies[m]; B.count = visCnt[m]; B.visible = visCnt[m] > 0;
+      if (B.visible) B.instanceMatrix.needsUpdate = B.instanceColor.needsUpdate = true;
     }
-    headM.count = tailM.count = nLight; beamM.count = nBeam; roofM.count = nRoof;
+    headM.count = nHead; tailM.count = nTail; beamM.count = nBeam; roofM.count = nRoof;
     headM.instanceMatrix.needsUpdate = tailM.instanceMatrix.needsUpdate = true;
     tailM.instanceColor.needsUpdate = true;
     beamM.instanceMatrix.needsUpdate = true;
@@ -2651,7 +2684,7 @@ export function buildTraffic(ctx) {
 
   // ---------------- Lights & public API ----------------
   ctx.onTimeChange(c => {
-    nightF = c.nightFactor;
+    nightF = c.nightFactor; detail?.setNight(nightF);
     headMat.color.setScalar(0.2 + 3.5 * nightF);   // >1 at night so bloom picks them up
     tailBase = 0.5 + 2.0 * nightF;
     tailBrake = 2.5 + 6.0 * nightF;

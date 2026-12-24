@@ -1,0 +1,70 @@
+// Detailed vehicle bodies (CC0 models converted by scripts/assets/vehicles.mjs): geometry, materials and lamp positions.
+// Three levels per model: hi (own textures, only a few metres around the camera), mid and far (one shared atlas).
+// Paint: alpha 0.5 in the colour textures = "paint", multiplied by the instance colour; alpha 1 keeps the texture colour.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { getRegion } from '../core/region.js';
+import glbUrl from '../assets/vehicles/vehicles.glb?url';
+import farUrl from '../assets/vehicles/far.webp?url';
+
+const TEX = import.meta.glob('../assets/vehicles/*.webp', { eager: true, query: '?url', import: 'default' });
+// lamp: where the light quads sit: head / tail lamp height (y, ty) and distance from the centre (z, tz) in m; w, tw = spread and width of the pair relative to the body width
+export const VEHICLE_MODELS = {
+  sedan: { rough: 0.32, metal: 0.25, lamp: { y: 0.69, z: 2.25, w: 0.97, ty: 0.93, tz: 2.23, tw: 0.98 } },
+  bus: { rough: 0.45, metal: 0.05, lamp: { y: 0.72, z: 5.05, w: 1.15, ty: 1.0, tz: 5.26, tw: 1.05 }, mirror: true },   // door side follows the driving side
+  courier: { rough: 0.5, metal: 0.05, lamp: { y: 1.06, z: 0.5, w: 0.22, ty: 0.74, tz: 0.81, tw: 0.25 } },
+};
+
+/** soft sky / horizon / ground picture reflected by paint and glass (no scene environment map exists) */
+function skyTexture() {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 64; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 64);
+  for (const [s, k] of [[0, '#7fa9d6'], [0.38, '#c9dcec'], [0.48, '#f4f3ec'], [0.5, '#8d8c88'], [0.56, '#5a5a5a'], [1, '#3c3c3d']]) g.addColorStop(s, k);
+  x.fillStyle = g; x.fillRect(0, 0, 128, 64); x.fillStyle = '#6f7780';
+  for (let i = 0; i < 16; i++) { const h = 3 + (i * 7 % 5) * 2; x.fillRect(i * 8, 32 - h, 5 + i % 3, h); }           // skyline
+  const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function paintable(mat) {
+  mat.onBeforeCompile = (sh) => {
+    // the instance colour must only reach the painted parts, so three's own multiplication is replaced
+    sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', `
+      float paint = smoothstep(0.0, 0.2, 1.0 - diffuseColor.a);        // steep: filtered edges count as paint, no pale outline
+      #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+        diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb, paint);
+      #endif
+      diffuseColor.a = 1.0;`);
+  };
+  mat.customProgramCacheKey = () => 'vehiclePaint';
+  return mat;
+}
+/** -> { sedan: { hi: {geo, mat}, mid, far, lamp }, ... , setNight(f) }, or null when the files cannot be loaded (the caller keeps its box bodies) */
+export async function loadVehicleModels(maxAniso = 4) {
+  try {
+    const tl = new THREE.TextureLoader(), tex = async (u, srgb) => { const t = await tl.loadAsync(u); t.flipY = false; t.anisotropy = maxAniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+    const names = Object.keys(VEHICLE_MODELS), url = (n) => TEX[`../assets/vehicles/${n}.webp`];
+    const [gltf, far, ...maps] = await Promise.all([new GLTFLoader().loadAsync(glbUrl), tex(farUrl, true), ...names.flatMap(n => [tex(url(n), true), tex(url(n + '_n'), false)])]);
+    const geos = {}; gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse(o => { if (o.isMesh) geos[o.name] = dequantize(o.geometry, o.scale.x); });
+    const env = skyTexture(), all = [], out = {};
+    const farMat = paintable(new THREE.MeshStandardMaterial({ map: far, roughness: 0.4, metalness: 0.1, envMap: env })); all.push(farMat);
+    names.forEach((n, i) => {
+      const K = VEHICLE_MODELS[n], mat = paintable(new THREE.MeshStandardMaterial({ map: maps[i * 2], normalMap: maps[i * 2 + 1], roughness: K.rough, metalness: K.metal, envMap: env })); all.push(mat);
+      const g = ['hi', 'mid', 'far'].map(l => geos[`${n}_${l}`]);
+      if (K.mirror && getRegion().drivingSide === 'right') g.forEach(mirrorX);
+      out[n] = { hi: { geo: g[0], mat }, mid: { geo: g[1], mat: farMat }, far: { geo: g[2], mat: farMat }, lamp: K.lamp };
+    });
+    out.setNight = (f) => { for (const m of all) m.envMapIntensity = 0.75 - 0.65 * f; };
+    out.setNight(0);
+    return out;
+  } catch (e) { console.error('[vehicles] detailed models unavailable, using box bodies', e); return null; }
+}
+/** quantised attributes -> plain metres, so instance matrices need no extra scale */
+function dequantize(g, s) {
+  const p = g.attributes.position, a = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) { a[i * 3] = p.getX(i) * s; a[i * 3 + 1] = p.getY(i) * s; a[i * 3 + 2] = p.getZ(i) * s; }
+  g.setAttribute('position', new THREE.BufferAttribute(a, 3)); g.boundingBox = g.boundingSphere = null; return g;
+}
+function mirrorX(g) {
+  const p = g.attributes.position, n = g.attributes.normal, I = g.index.array;
+  for (let i = 0; i < p.count; i++) { p.setX(i, -p.getX(i)); n.setX(i, -n.getX(i)); }
+  for (let i = 0; i < I.length; i += 3) { const t = I[i]; I[i] = I[i + 1]; I[i + 1] = t; }
+}

@@ -39,3 +39,12 @@ ctx.assets.add(kind, x, y, z, { ry, h | s, tint, solid });
 - 远处的街具和花草不画。
 
 加新模型：改 `scripts/assets/convert.mjs`，重新生成，登记到 [CREDITS.md](CREDITS.md)。
+
+## 车辆模型（`vehicles/`）
+
+不走 `ctx.assets`，由 `src/traffic/vehicleModels.js` 加载、`src/traffic/traffic.js` 绘制。
+
+- 三级精度：`_hi`（原模型约 2 万面，镜头 28 m 内，全城最多 16 辆）、`_mid`（约 2400 面，120 m 内）、`_far`（约 250 面，和旧方块车相当）。后两级共用一张 `far.webp`。
+- 贴图 alpha = 车漆遮罩：128 处乘实例颜色，255 处保持原色。
+- 加一款车：在 `scripts/assets/vehicles.mjs` 的 `MODELS` 写尺寸、车轮位置和 `paint` 规则并重新生成；在 `vehicleModels.js` 的 `VEHICLE_MODELS` 写车灯位置；在 `traffic.js` 的 `K_DETAIL` 指定哪些车种使用。车长要等于 `BASE` 里的碰撞长度。
+- 加载失败时自动退回方块车；`?boxcars` 强制用方块车，便于对比。
