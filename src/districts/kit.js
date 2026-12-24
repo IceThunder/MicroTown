@@ -17,6 +17,7 @@ export function createDistrictKit(ctx, d) {
   const keepOut = (() => { try { return (metroEntranceRects(plan) || []).map(normRect); } catch { return []; } })();
   const inRect = (x, z, r, q) => x + r > q.minX && x - r < q.maxX && z + r > q.minZ && z - r < q.maxZ;
   const boxes = [];
+  let ground = null;                                      // groundUsed(): fill rasters and lots of this district, looked up on first use
   // walk-in buildings (hollow entries; shells may stream in later) bucketed in a 40 m grid, only those touching this district
   const HG = 40, hollowGrid = new Map();
   if (ctx.hollow) for (const e of ctx.hollow.entries.values()) {
@@ -51,6 +52,19 @@ export function createDistrictKit(ctx, d) {
       if (col.hasHoles && col.inHole(x, z)) return false;
       for (const q of hollowGrid.get(Math.floor(x / HG) + ',' + Math.floor(z / HG)) || []) if (inRect(x, z, r + 0.5, q)) return false;
       return !hitBox(x, z, r);
+    },
+    /** ground already in use although nothing stands on it: a fill feature (court, playground, parking row, yard) or a parking / building lot
+     *  within r of the point. placeable() only knows solid things, so ask this too before laying paving or picking a site. */
+    groundUsed(x, z, r = 1) {
+      ground ||= { fill: (ctx._fillBlocks || []).filter(b => inRect(b.b.cx, b.b.cz, 80, d.rect)), lots: plan.lots.filter(l => l.landmarkId == null && inRect(l.x, l.z, 80, d.rect)), fac: (plan.facilities || []).filter(f => f.lotId == null && inRect(f.x, f.z, 20, d.rect)) };
+      for (const bd of ground.fill) {
+        if (x + r < bd.x0 || z + r < bd.z0 || x - r > bd.x0 + bd.nx * 2 || z - r > bd.z0 + bd.nz * 2) continue;
+        for (let j = Math.max(0, Math.floor((z - r - bd.z0) / 2)); j <= Math.min(bd.nz - 1, Math.floor((z + r - bd.z0) / 2)); j++)
+          for (let i = Math.max(0, Math.floor((x - r - bd.x0) / 2)); i <= Math.min(bd.nx - 1, Math.floor((x + r - bd.x0) / 2)); i++) if (bd.taken[j * bd.nx + i] === 2) return true;
+      }
+      for (const l of ground.lots) if (inRect(x, z, r, l)) return true;
+      for (const f of ground.fac) if (Math.abs(f.x - x) < r + 9 && Math.abs(f.z - z) < r + 9) return true;   // e-bike sheds, bins ... on open ground
+      return false;
     },
     /** InstancedMesh from geometry + material + [{x,y,z,ry,s}] — one draw call; static */
     instanced(geo, mat, items, { cast = true, receive = false } = {}) {
