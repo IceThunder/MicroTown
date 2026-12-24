@@ -1,4 +1,4 @@
-import { PAD, ASPH, C, lamp } from './helpers.js';
+import { PAD, ASPH, C, gardenLamp } from './helpers.js';
 import { isHollowLrtLandmark } from '../../hollow/samples/lrtStation.js';
 
 // Transit station block landmark (type 'transitStation'): concourse building (lrt 3F, interchange 4F) with canopy,
@@ -115,7 +115,7 @@ export function transitStation(k, L) {
   for (let x = -w / 2 + 5; x <= w / 2 - 4; x += 8) { lawnTree(k, x, -d / 2 + 4.5, 1.1); }
   for (let z = backZ + 6; z < d / 2 - 4; z += 9) { lawnTree(k, -w / 2 + 5.5, z, 1.0); lawnTree(k, w / 2 - 5.5, z, 1.0); }
   for (const s of [-1, 1]) lawnTree(k, s * (w / 2 - 12), d / 2 - 5, 1.0);
-  for (const s of [-1, 1]) for (const z of [fz + 6, d / 2 - 4]) lamp(k, s * (a + 7), z, 6);
+  for (const s of [-1, 1]) for (const z of [fz + 6, d / 2 - 4]) gardenLamp(k, s * (a + 7), z);
 }
 
 function metroPavilion(k, L, ents, lawn, sub) {
@@ -149,6 +149,6 @@ function metroPavilion(k, L, ents, lawn, sub) {
   bikeRack(k, w / 4 + 8, d / 2 - 10, 10);
   for (let x = -w / 2 + 6; x <= w / 2 - 5; x += 9) { lawnTree(k, x, -d / 2 + 6, 1.15); lawnTree(k, x + 4, -6, 1.05); }
   for (const s of [-1, 1]) for (const z of [pz - 10, pz + 12]) lawnTree(k, s * (w / 2 - 6), z, 1.0);
-  lamp(k, mx - 12, pz + 8, 5.5); lamp(k, mx + 12, pz + 8, 5.5);
+  gardenLamp(k, mx - 12, pz + 8); gardenLamp(k, mx + 12, pz + 8);
   void C; void ASPH;
 }

@@ -111,7 +111,7 @@ export function makeMaterials() {
   return m;
 }
 
-// ---- instanced vehicle / tree geometries
+// ---- instanced vehicle geometries
 function build(fn) {
   const k = new Kit(Math.random);
   k.setFrame(0, 0, 0);
@@ -149,10 +149,5 @@ export function makeInstGeos() {
     k.box(0, 0.45, 0, 2.52, 0.5, 10.5, 0x2f7a4a);
     for (const sx of [-1.15, 1.15]) for (const sz of [-3.4, 3.4]) k.box(sx, 0.0, sz, 0.3, 0.9, 1.0, 0x15171a);
   });
-  const tree = build(k => {
-    k.cyl(0, 0, 0, 0.22, 2.8, 0x7a5a3a, 6);
-    k.geo(new THREE.IcosahedronGeometry(1, 0), 0, 3.9, 0, 2.2, 2.3, 2.2, 0, 0xffffff);
-    k.geo(new THREE.IcosahedronGeometry(1, 0), 0.5, 5.0, 0.3, 1.5, 1.6, 1.5, 1, 0xf0ffe8);
-  });
-  return { car, patrol, truck, bus, tree };
+  return { car, patrol, truck, bus };
 }

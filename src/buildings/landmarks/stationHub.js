@@ -1,6 +1,6 @@
 // Hub and coach train station landmarks (split verbatim from b1.js).
 import { bi } from "../../core/i18n.js";
-import { PAD, ASPH, PAINT, C, pad, fence, fenceRect, treeRow, treeRect, bays, flagPole, lamp, AC, noRec, hollowMass } from "./helpers.js";
+import { PAD, ASPH, PAINT, C, pad, fence, fenceRect, treeRow, treeRect, bays, flagPole, lamp, gardenLamp, AC, noRec, hollowMass } from "./helpers.js";
 
 // 'hub' (中央站) and 'coach' (客运站) are hollow public buildings (src/hollow/city/public.js); the old solid station (?nopub) stays as the fallback.
 export function trainStation(k, L) {
@@ -63,7 +63,7 @@ function coachStation(k, L) {
   k.flat(0, (HO.zf + d / 2) / 2 + 1, w - 10, d / 2 - HO.zf - 2, PAD + 0.04, 0xdedad0);
   k.flat(0, d / 2 - 5, w - 6, 6, ASPH, C.asph);
   for (let i = -3; i <= 3; i++) if (Math.abs(i) > 0) k.tree(i * 12, HO.zf + 6, 0.8);
-  for (let i = -4; i <= 4; i++) lamp(k, i * 10, d / 2 - 9, 6);
+  for (let i = -4; i <= 4; i++) gardenLamp(k, i * 10, d / 2 - 9);
   // apron behind the hall: asphalt, paved boarding lane, 8 sawtooth bays under a canopy
   const zb = HO.zbk, lane = 7.5, bayD = 13, aw = w - 6;
   k.flat(0, (zb - 0.3 + (-d / 2 + 3)) / 2, aw, zb - 0.3 + d / 2 - 3, ASPH, C.asph);

@@ -143,7 +143,7 @@ export function library(k, L) {
   }
   k.disc(-20, 30, 7, 7, PAD + 0.4, 0xa0a8a0, 0.35, 20); k.disc(-20, 30, 6.2, 6.2, PAD + 0.45, 0x78a85a, 0.05, 20);
   k.tree(-20, 30, 1.2);
-  for (let i = 0; i < 4; i++) k.box(20 + (i % 2) * 3, PAD, 30 + Math.floor(i / 2) * 3, 2.4, 0.5, 0.7, 0x9a6a3a);
+  for (let i = 0; i < 4; i++) k.prop('bench', 20 + (i % 2) * 3, 30 + Math.floor(i / 2) * 3, { y: PAD, s: 1.4, ry: i < 2 ? 0 : Math.PI });   // reading benches
   treeRect(k, -w / 2 + 3, -d / 2 + 3, w / 2 - 3, d / 2 - 3, 8, 0.9);
   bays(k, 30, -d / 2 + 4, 6, 1, 2.5, 5, 0.6, 0, { asph: true });
 }
