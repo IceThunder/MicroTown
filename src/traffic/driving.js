@@ -1134,7 +1134,8 @@ export function buildDriving(ctx) {
           e.preventDefault();
           e.stopImmediatePropagation();
           exitCar();
-        } else if (nearestCand && nearestCand.dist <= (nearestCand.source === 'garage' ? GARAGE_ENTER_DIST : ENTER_DIST)) {
+        } else if (nearestCand && nearestCand.dist <= (nearestCand.source === 'garage' ? GARAGE_ENTER_DIST : ENTER_DIST)
+          && !ctx.doorInteraction?.reachAt?.(ctx.player.position.x, ctx.player.position.z)) {
           e.preventDefault();
           e.stopImmediatePropagation();
           enterCar(nearestCand);
@@ -1205,6 +1206,8 @@ export function buildDriving(ctx) {
     if (canBoard) {
       const px = ctx.player.position.x, py = ctx.player.position.y, pz = ctx.player.position.z;
       nearestCand = findNearestCandidate(px, py, pz);
+      // A door in reach owns E: no car prompt or highlight (doorInteraction.reachAt is fresh, no cache)
+      if (nearestCand && ctx.doorInteraction?.reachAt?.(px, pz)) nearestCand = null;
       if (nearestCand && nearestCand.source !== 'garage') {
         highlightRing.position.set(nearestCand.x, (nearestCand.y ?? 0.21) + 0.05, nearestCand.z);
         highlightRing.visible = true;
