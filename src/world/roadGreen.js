@@ -1,6 +1,6 @@
-// roadsV2 ground cover shared by terrain.js and parks.js (RFC 0001 phase P2c). Everything here is inert unless plan.roadsV2.
+// Ground cover beside the river roads, shared by terrain.js and parks.js (RFC 0001 phase P2c).
 //
-//  getRoadGreen(ctx) -> null (flag off) | {
+//  getRoadGreen(ctx) -> {
 //    lowRoad(x,z)        any road surface lower than 0.5 m here (carriageway / median / sidewalk at grade, ramp toes)
 //    nearRoad(x,z,m)     any road surface of ANY layer (decks, ramps, viaducts) within m: keep trees / props out
 //    affected(b)         block is paved by `padRects` (has b.poly or a ramp footprint) instead of the legacy rect pad
@@ -20,7 +20,6 @@ export const GREENWAY_D = 56;   // closer than this to the river centre line the
 
 export function getRoadGreen(ctx) {
   const { plan } = ctx;
-  if (!plan.roadsV2) return null;
   let g = memo.get(plan);
   if (!g) memo.set(plan, g = build(ctx));
   return g;

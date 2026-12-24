@@ -50,8 +50,8 @@ export function buildParks(ctx) {
   const solids = [];            // merged vertex-coloured geometry
   const benches = [], lanterns = [], trees = { dec: [], sakura: [], pine: [] };
   const rng = mulberry32(777);
-  const rg = getRoadGreen(ctx);                 // roadsV2 only (null with the flag off => legacy behaviour untouched)
-  const GY = rg ? 0.03 : GRASS_Y;               // park lawns sit 0.03 m under the road (0.06) so they can never z-fight with it
+  const rg = getRoadGreen(ctx);
+  const GY = 0.03;               // park lawns sit 0.03 m under the road (0.06) so they can never z-fight with it
   const extraLamps = [], keepOut = [];
   const inKeepOut = (x, z) => keepOut.some(k => { const dx = x - k.x, dz = z - k.z; return Math.abs(dx * k.tx + dz * k.tz) < k.ha + 2 && Math.abs(dx * k.nx + dz * k.nz) < k.hd + 2; });
   const lakeN = (x, z) => Math.hypot((x - LAKE.cx) / LAKE.rx, (z - LAKE.cz) / LAKE.rz);
@@ -68,15 +68,7 @@ export function buildParks(ctx) {
   const pathSegs = []; // [ax, az, bx, bz, width, okFn] for path lamps
 
   // ----- road hit test (for river bank benches) -----
-  const roadHit = (x, z, m = 3) => {
-    if (rg) return rg.nearRoad(x, z, m);
-    for (const r of plan.roads) {
-      const hw = r.width / 2 + m;
-      if (r.axis === 'x') { if (Math.abs(z - r.a.z) < hw && x > Math.min(r.a.x, r.b.x) - hw && x < Math.max(r.a.x, r.b.x) + hw) return true; }
-      else if (Math.abs(x - r.a.x) < hw && z > Math.min(r.a.z, r.b.z) - hw && z < Math.max(r.a.z, r.b.z) + hw) return true;
-    }
-    return false;
-  };
+  const roadHit = (x, z, m = 3) => rg.nearRoad(x, z, m);
 
   // ----- geometry helpers -----
   const rectQuad = (acc, x0, z0, x1, z1, y, col, uvs = 1 / 6) => {
@@ -118,11 +110,11 @@ export function buildParks(ctx) {
     }
   };
   const treeAt = (type, x, z, s = 1) => {
-    if (rg && (rg.nearRoad(x, z, 4.5) || inKeepOut(x, z))) return;   // never on / under any carriageway, median, sidewalk, deck or ramp
+    if (rg.nearRoad(x, z, 4.5) || inKeepOut(x, z)) return;   // never on / under any carriageway, median, sidewalk, deck or ramp
     trees[type].push([x, 0.05, z, rng() * 6.28, s * (0.8 + rng() * 0.7)]);
   };
-  // roadsV2: a prop of height h standing on the ground must not touch any carriageway (any layer, incl. ramp / viaduct decks lower than h)
-  // within 0.5 m of its footprint [x0..x1]x[z0..z1]. Flag off: never called.
+  // a prop of height h standing on the ground must not touch any carriageway (any layer, incl. ramp / viaduct decks lower than h)
+  // within 0.5 m of its footprint [x0..x1]x[z0..z1].
   const onRoadBox = (x0, z0, x1, z1, h) => {
     const n = Math.max(2, Math.ceil(Math.max(x1 - x0, z1 - z0) / 1.5));
     for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
@@ -131,7 +123,7 @@ export function buildParks(ctx) {
     }
     return false;
   };
-  const benchAt = (x, z, fx, fz, y = PATH_Y) => { if (rg && (rg.nearRoad(x, z, 1.5) || (inKeepOut(x, z) && y < 0.2 && !extraBench))) return; benches.push([x, y, z, Math.atan2(fx, fz)]); };
+  const benchAt = (x, z, fx, fz, y = PATH_Y) => { if (rg.nearRoad(x, z, 1.5) || (inKeepOut(x, z) && y < 0.2 && !extraBench)) return; benches.push([x, y, z, Math.atan2(fx, fz)]); };
   let extraBench = false;
 
   // ----- playground -----
@@ -143,7 +135,7 @@ export function buildParks(ctx) {
     rectQuad(gravel, x0, z0, x1, z1, PATH_Y, C(0xb9694a), 1 / 5);
     // sandbox
     const sx = x0 + 5, sz = z0 + 5;
-    const sandOn = rg && onRoadBox(sx - 3, sz - 3, sx + 3, sz + 3, 1.0), slideOn = rg && onRoadBox(x1 - 7, z0 + 5, x1 - 5, z0 + 10.6, 3.0), swingOn = rg && onRoadBox(cx - 2.8, z1 - 5.9, cx + 2.8, z1 - 4.1, 2.8);
+    const sandOn = onRoadBox(sx - 3, sz - 3, sx + 3, sz + 3, 1.0), slideOn = onRoadBox(x1 - 7, z0 + 5, x1 - 5, z0 + 10.6, 3.0), swingOn = onRoadBox(cx - 2.8, z1 - 5.9, cx + 2.8, z1 - 4.1, 2.8);
     if (!sandOn) pgCur.push(box(6, 0.3, 0.2, C(0x8a6a44), sx, 0.25, sz - 3), box(6, 0.3, 0.2, C(0x8a6a44), sx, 0.25, sz + 3),
       box(0.2, 0.3, 6, C(0x8a6a44), sx - 3, 0.25, sz), box(0.2, 0.3, 6, C(0x8a6a44), sx + 3, 0.25, sz),
       box(5.8, 0.1, 5.8, C(0xe3cf9a), sx, 0.2, sz));
@@ -175,10 +167,10 @@ export function buildParks(ctx) {
     const nearRiver = distToRiver(b.cx, b.cz) < 100 + b.w;
     const inB = b.poly ? (x, z) => pointInPoly(b.poly, x, z) : null;
     const okBase = riverside ? (x, z) => distToRiver(x, z) >= 58 : null;
-    const okPath = rg ? (x, z) => (!okBase || okBase(x, z)) && (!inB || inB(x, z)) && !rg.lowRoad(x, z) : okBase;
+    const okPath = (x, z) => (!okBase || okBase(x, z)) && (!inB || inB(x, z)) && !rg.lowRoad(x, z);
     // --- grass ---
-    if (rg) {
-      // roadsV2: lawn clipped to the block polygon, cut out wherever a road surface is (3 m cells, 1 m at the edges)
+    {
+      // lawn clipped to the block polygon, cut out wherever a road surface is (3 m cells, 1 m at the edges)
       const okc = (x, z) => (!inB || inB(x, z)) && !rg.lowRoad(x, z) && (!nearRiver || distToRiver(x, z) >= GREENWAY_D);
       const cell = 3;
       const emitG = (x0, z0, x1, z1) => rectQuad(grass, x0, z0, x1, z1, GY, gc, 1 / 14);
@@ -188,21 +180,6 @@ export function buildParks(ctx) {
         if (c0 && c1 && c2 && c3 && cc) { emitG(x, z, x1, z1); continue; }
         if (!c0 && !c1 && !c2 && !c3 && !cc) continue;
         for (let fx = x; fx < x1 - 1e-6; fx += 1) for (let fz = z; fz < z1 - 1e-6; fz += 1) if (okc(fx + 0.5, fz + 0.5)) emitG(fx, fz, Math.min(fx + 1, x1), Math.min(fz + 1, z1));
-      }
-    } else if (!nearRiver) rectQuad(grass, b.minX, b.minZ, b.maxX, b.maxZ, GRASS_Y, gc, 1 / 14);
-    else {
-      const N = Math.ceil(b.w / 3), M = Math.ceil(b.d / 3), dx = b.w / N, dz = b.d / M;
-      const dist = new Float32Array((N + 1) * (M + 1));
-      for (let m = 0; m <= M; m++) for (let n = 0; n <= N; n++) dist[m * (N + 1) + n] = distToRiver(b.minX + n * dx, b.minZ + m * dz);
-      const ids = new Int32Array((N + 1) * (M + 1)).fill(-1);
-      const vid = (n, m) => {
-        const k = m * (N + 1) + n; if (ids[k] >= 0) return ids[k];
-        const x = b.minX + n * dx, z = b.minZ + m * dz, t = Math.min(1, Math.max(0, (dist[k] - 54) / 2.5));
-        return (ids[k] = grass.v(x, 0.03 + 0.03 * t, z, x / 14, z / 14, gc));
-      };
-      for (let m = 0; m < M; m++) for (let n = 0; n < N; n++) {
-        if (dist[m * (N + 1) + n] < 54 || dist[m * (N + 1) + n + 1] < 54 || dist[(m + 1) * (N + 1) + n] < 54 || dist[(m + 1) * (N + 1) + n + 1] < 54) continue;
-        grass.quad(vid(n, m), vid(n, m + 1), vid(n + 1, m + 1), vid(n + 1, m));
       }
     }
     // --- paths ---
@@ -216,7 +193,7 @@ export function buildParks(ctx) {
       addPath(x0, z0, x1, z0); addPath(x1, z0, x1, z1); addPath(x1, z1, x0, z1); addPath(x0, z1, x0, z0);
       addPath(b.minX, b.cz, b.maxX, b.cz, 3.5); addPath(b.cx, b.minZ, b.cx, b.maxZ, 3.5);
     }
-    const plazaOk = (!riverside || distToRiver(b.cx, b.cz) >= 66) && (!rg || (okPath(b.cx, b.cz) && [[9, 0], [-9, 0], [0, 9], [0, -9]].every(([dx, dz]) => okPath(b.cx + dx, b.cz + dz))));
+    const plazaOk = (!riverside || distToRiver(b.cx, b.cz) >= 66) && okPath(b.cx, b.cz) && [[9, 0], [-9, 0], [0, 9], [0, -9]].every(([dx, dz]) => okPath(b.cx + dx, b.cz + dz));
     if (plazaOk) {
       disc(paving, b.cx, b.cz, 7, PLAZA_Y, C(0xd2cbbd), 32);
       for (let k = 0; k < 4; k++) { const t = k * Math.PI / 2 + 0.78; benchAt(b.cx + Math.cos(t) * 8.4, b.cz + Math.sin(t) * 8.4, -Math.cos(t), -Math.sin(t), GY); }
@@ -230,7 +207,7 @@ export function buildParks(ctx) {
       const qs = [[b.minX + 12, b.minZ + 12], [b.maxX - 36, b.minZ + 12], [b.minX + 12, b.maxZ - 32], [b.maxX - 36, b.maxZ - 32]];
       let best = null, bd = -1;
       for (const q of qs) { const d = riverside ? distToRiver(q[0] + 12, q[1] + 10) : 1; if (d > bd && (!riverside || d >= 75)) { bd = d; best = q; } }
-      if (best && rg && ![[0, 0], [24, 0], [0, 20], [24, 20], [12, 10]].every(([dx, dz]) => okPath(best[0] + dx, best[1] + dz))) best = null;
+      if (best && ![[0, 0], [24, 0], [0, 20], [24, 20], [12, 10]].every(([dx, dz]) => okPath(best[0] + dx, best[1] + dz))) best = null;
       if (best) pg = playground(best[0], best[1], best[0] + 24, best[1] + 20);
     }
     // --- benches along perimeter path ---
@@ -266,9 +243,9 @@ export function buildParks(ctx) {
   }
 
   // =====================================================================
-  //  roadsV2: grass + trees on interchange blocks and inside ramp loops; waterfront viewing platforms
+  //  Grass + trees on interchange blocks and inside ramp loops; waterfront viewing platforms
   // =====================================================================
-  if (rg) {
+  {
     const gcI = [C(0x7aa84b), C(0x73a04a), C(0x82ad52)];
     for (const r of rg.greenRects) rectQuad(grass, r.x0, r.z0, r.x1, r.z1, GY, gcI[(Math.floor(r.x0 / 40) + Math.floor(r.z0 / 40) + 99) % 3], 1 / 14);
     const rngG = mulberry32(5151), SP = 11;
@@ -470,7 +447,7 @@ export function buildParks(ctx) {
       const t = (k + 0.5) / n, side = k % 2 ? 1 : -1, o = ww / 2 + 0.9;
       const px = ax + (bx - ax) * t - uz * side * o, pz = az + (bz - az) * t + ux * side * o;
       if (ok && !ok(px, pz)) continue;
-      if (rg && onRoadBox(px, pz, px, pz, 3.2)) continue;
+      if (onRoadBox(px, pz, px, pz, 3.2)) continue;
       lampsL.push([px, PATH_Y, pz, 0]);
       glowsL.push([px, 0.22, pz, 0, 6]);
     }

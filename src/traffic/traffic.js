@@ -16,7 +16,7 @@
 //  - Intersections are crossed on a cubic Bezier that joins the incoming
 //    lane point (TURN_R before the node) to the outgoing lane point
 //    (TURN_R after the node), with tangents matching both roads.
-//  - Bridges are ordinary road segments at LEVELS.bridgeDeck.
+//  - Bridges and ramps are ordinary road segments with their own heights (ya / yb / profile).
 //  - Signals: ctx.signals is obeyed (stop line, yellow dilemma, no entering a full lane).
 //  - Collision avoidance (no overlapping vehicles): every vehicle has an oriented footprint (length x width)
 //    and is indexed in a 20 m grid each frame. It (1) predicts its own path (lane -> turn -> target lane) and
@@ -394,7 +394,7 @@ export function buildTraffic(ctx) {
     const b = (sAB * rInvLen32[r]) | 0;
     return (m & (1 << (b < 0 ? 0 : b > 31 ? 31 : b))) !== 0;
   };
-  if (plan.roadsV2) {
+  {
     const markOv = (r, s, rad = 22) => {
       const L = rLen[r];
       if (L <= 40) { rOvMask[r] = 0xffffffff; return; }
@@ -466,7 +466,6 @@ export function buildTraffic(ctx) {
   const kBlk = new Uint8Array(NK);           // lane has a fixed obstacle (pole, sign, pier) on its line: filled once the static colliders are known
   const laneKey = (r, d, k) => rKey[r * 2 + (d > 0 ? 0 : 1)] + k;
   // merge nodes (roadsV2): the leg that is a one-way ramp ending at a `merge` node gives way to the main line (lowest priority, RFC 0001 B.7)
-  const V2 = !!plan.roadsV2;
   const NODE_KEEP = new Uint8Array(NI);   // nodes where a straight-through vehicle keeps its lane index
   for (let n = 0; n < NI; n++) { const kk = ints[n].kind; NODE_KEEP[n] = kk === 'shape' || kk === 'merge' || kk === 'diverge' || (kk === 'grade' && ints[n].roads.length === 2) ? 1 : 0; }   // (a two-arm `grade` node is only the foot of a bridge)
   const rYield = new Uint8Array(NR);
@@ -497,7 +496,7 @@ export function buildTraffic(ctx) {
       for (const b of legs) if (Math.abs(a.heading.x * b.heading.x + a.heading.z * b.heading.z) < 0.7) c = Math.max(c, roads[b.roadId].width / 2);
       if (a.inbound) ixStop[a.roadId * 2 + (a.dirIn > 0 ? 0 : 1)] = Math.max(c + 2, TURN_R + 1.5);
       // roadsV2: the 8-lane axis and the boulevard are wider than TURN_R reaches: a vehicle held before its turn would stand in their outer lanes (issue #114)
-      if (V2 && c > 16.5 && NODE_KEEP[n] === 0) {
+      if (c > 16.5 && NODE_KEEP[n] === 0) {
         const e = a.roadId * 2 + (roads[a.roadId].to === n ? 1 : 0);
         rTE[e] = Math.max(rTE[e], Math.min(c + 0.5, rLen[a.roadId] - rTE[e ^ 1] - 1));
       }
@@ -1727,7 +1726,7 @@ export function buildTraffic(ctx) {
   }
   // roadsV2 chords are only 10-30 m long, so a vehicle at the next node still stands close to the one behind it: j is turning into the road that i
   // is already driving on, i.e. j is BEHIND i. i must not wait for it (j is held by i's body, so both would wait for ever; issue #114).
-  const followsMe = (i, j) => V2 && vInTurn[j] === 1 && vInTurn[i] === 0 && vRoad[j] === vRoad[i] && vDir[j] === vDir[i] && vMode[i] === 0;
+  const followsMe = (i, j) => vInTurn[j] === 1 && vInTurn[i] === 0 && vRoad[j] === vRoad[i] && vDir[j] === vDir[i] && vMode[i] === 0;
   // true when vehicle i has right of way over j (so it need not stop for j; j must stop for i)
   function hasPriority(i, j) {
     if (followsMe(i, j)) return true;

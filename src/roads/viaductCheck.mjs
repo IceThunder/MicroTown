@@ -1,11 +1,10 @@
 // roadsV2 elevated structures check (RFC 0001 P2b): no pier footing on any carriageway, none in a metro entrance / lot / greenway strip.
-//   ROADS_V2=1 node src/roads/viaductCheck.mjs      exit 1 on a violation
+//   node src/roads/viaductCheck.mjs      exit 1 on a violation
 import { generatePlan, terrainHeight } from '../plan/cityPlan.js';
 import { getRoadQuery } from '../plan/roadQuery.js';
 import { planViaducts, SLAB } from './viaductPlan.js';
 
-const plan = generatePlan(undefined, { roadsV2: process.env.ROADS_V2 !== '0' });
-if (!plan.roadsV2) { console.log('roadsV2 off: nothing to check (use ROADS_V2=1)'); process.exit(0); }
+const plan = generatePlan();
 const rq = getRoadQuery(plan);
 const t0 = Date.now();
 const V = planViaducts(plan, { roadQuery: rq, terrainHeight });

@@ -15,8 +15,7 @@ const inTrench = (x, z, r) => {
 
 // roadsV2 (RFC 0001 P5): a column that would stand inside a new elevated road deck / ramp embankment is omitted (cross-head and deck stay)
 const inRoadDeck = (x, z, r) => {
-  const P = getPlan(); if (!P.roadsV2) return false;
-  const rq = getRoadQuery(P);
+  const rq = getRoadQuery(getPlan());
   for (const [dx, dz] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) for (const o of rq.surfacesAt(x + dx, z + dz)) if (o.structure !== 'grade') return true;
   return false;
 };

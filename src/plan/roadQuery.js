@@ -11,16 +11,11 @@
 //   - lat > 0 = right of a->b. s = metres along the segment from a.
 //   - Segments are bucketed in a 40 m grid.
 //
-//   - roadsV2 bends: two chords of one chain (or the only two roads of a node) meet at an angle, which leaves a wedge on the outer side
+//   - Bends: two chords of one chain (or the only two roads of a node) meet at an angle, which leaves a wedge on the outer side
 //     that neither rectangle covers. surfacesAt / surfaceAt / groundY / gradeY / onCarriageway extend both chords to the bisector there,
 //     the same mitre the renderers draw (roads/ribbon.js, roads/viaductPlan.js). The segment-true tests below stay plain rectangles.
 //
-//  Two compatibility modes for the "paving" queries (surfaceAt / surfacesAt / groundY / onCarriageway / touchesCarriageway):
-//   - gridFallback (default ON while plan.roadsV2 is falsy): the legacy rule "every grid line is a road along its whole length"
-//     is applied on top of the real segments (player collision / district kit treated dropped river-side segments as road).
-//     This makes the answers identical to the old per-module formulas. roadsV2 turns it off, then only real segments count.
-//   - clearOfCarriageway / clearRect / halfAlong / roadsInRect / nearestRoad / frame / laneCenter / frontage / approaches
-//     are ALWAYS segment-true (that is what plan/transit.js and roads/transit/path.js roadInfo always used).
+//   - Every query answers from the real road segments; there is no "grid line = road" rule any more (removed at RFC 0001 P7).
 // =====================================================================
 
 const B = 40;                       // bucket size (m)
@@ -31,7 +26,7 @@ const reach = (lat, m) => (lat * m > 0 ? lat * m + 0.001 : 0);
 const SPLIT_DY = 0.6;
 const RANK = { carriageway: 0, median: 0, sidewalk: 1 };
 
-/** legacy grid rule (cityPlan roadTypeForIndex). Kept here only for gridFallback; removed with the fallback at P7. */
+/** class of a grid line (cityPlan roadTypeForIndex): only for `frontage` where a block side has no road segment left */
 const gridTypeFor = (i) => (i % 4 === 0 ? 'arterial' : i % 2 === 0 ? 'avenue' : 'street');
 
 const memo = new WeakMap();
@@ -45,12 +40,10 @@ export function getRoadQuery(plan) {
 /**
  * @param plan  generatePlan() result
  * @param opts  { terrainHeight?: (x,z)=>y   needed only by groundY,
- *                drivingSide?: () => 'right'|'left'   read lazily by laneCenter (default 'right'; never hard-code in callers),
- *                gridFallback?: boolean (default !plan.roadsV2) }
+ *                drivingSide?: () => 'right'|'left'   read lazily by laneCenter (default 'right'; never hard-code in callers) }
  */
 export function createRoadQuery(plan, opts = {}) {
   const L = plan.LEVELS, HALF = plan.HALF, CELL = plan.CELL, NC = plan.N_CELLS, RT = plan.ROAD_TYPES;
-  const gridFallback = opts.gridFallback ?? !plan.roadsV2;
   const drivingSide = opts.drivingSide || (() => 'right');
   const terrainHeight = opts.terrainHeight || null;
   const KERB = L.sidewalk - L.road;
@@ -64,7 +57,7 @@ export function createRoadQuery(plan, opts = {}) {
     const len = Math.hypot(bx - ax, bz - az);
     const tx = r.dir ? r.dir.x : (bx - ax) / len, tz = r.dir ? r.dir.z : (bz - az) / len;
     const structure = r.structure || (r.isBridge ? 'bridge' : 'grade');
-    const yDef = structure === 'grade' ? L.road : L.bridgeDeck;
+    const yDef = structure === 'grade' ? L.road : L.bridgeDeckHigh;
     const lanes = r.lanes ?? 2;
     const g = {
       id: r.id, r, ax, az, bx, bz, len, tx, tz, nx: -tz, nz: tx,
@@ -72,12 +65,12 @@ export function createRoadQuery(plan, opts = {}) {
       ya: r.ya ?? yDef, yb: r.yb ?? yDef, profile: r.profile || null, structure,
       oneway: r.oneway ? 1 : 0, lanesF: r.lanesF ?? lanes / 2, lanesB: r.lanesB ?? lanes / 2,
       aligned: tx === 0 || tz === 0,
-      ma: 0, mb: 0,          // mitre at a / b: the end moves out by max(0, lat * m) metres (roadsV2 bends)
+      ma: 0, mb: 0,          // mitre at a / b: the end moves out by max(0, lat * m) metres (bends)
     };
     segs[r.id] = g;
     if (g.cw > maxCw) maxCw = g.cw;
   }
-  if (plan.roadsV2) for (const g of segs) { g.ma = mitre(g, g.r.from, -1); g.mb = mitre(g, g.r.to, 1); }
+  for (const g of segs) { g.ma = mitre(g, g.r.from, -1); g.mb = mitre(g, g.r.to, 1); }
   for (const g of segs) {
     // register in every bucket touched by the centre-line AABB padded by half width (a mitred corner is up to hypot(1, m) half widths away)
     const { ax, az, bx, bz } = g, pad = g.hw * Math.hypot(1, Math.max(Math.abs(g.ma), Math.abs(g.mb)));
@@ -99,7 +92,6 @@ export function createRoadQuery(plan, opts = {}) {
     }
     return Math.abs(m) < 1e-6 ? 0 : m;
   }
-  const deckSquares = gridFallback ? plan.intersections.filter(n => n.inWater) : [];   // legacy bridge deck squares (collision.js bridgeRects)
 
   const cellsOf = (x0, x1, z0, z1, fn) => {
     for (let i = Math.floor(x0 / B); i <= Math.floor(x1 / B); i++)
@@ -128,31 +120,6 @@ export function createRoadQuery(plan, opts = {}) {
     return Math.hypot(Math.max(-s, 0, s - g.len), Math.max(Math.abs(lat) - g.cw, 0));
   };
 
-  // ---------------- legacy grid formulas (gridFallback) ----------------
-  /** {type, lat} of the paved grid at (x,z) or null. Same maths as player/collision.js groundY / districts/kit.js. */
-  function gridHit(x, z) {
-    let best = Infinity, lat = 0;
-    const ii = Math.round((x + HALF) / CELL), jj = Math.round((z + HALF) / CELL);
-    if (ii >= 0 && ii <= NC) {
-      const d = Math.abs(x - (-HALF + ii * CELL)), s = RT[gridTypeFor(ii)];
-      if (d <= s.carriageway / 2) { best = L.road; lat = d; } else if (d <= s.width / 2) { best = L.sidewalk; lat = d; }
-    }
-    if (jj >= 0 && jj <= NC) {
-      const d = Math.abs(z - (-HALF + jj * CELL)), s = RT[gridTypeFor(jj)];
-      const h = d <= s.carriageway / 2 ? L.road : d <= s.width / 2 ? L.sidewalk : Infinity;
-      if (h < best) { best = h; lat = d; }
-    }
-    return best === Infinity ? null : { type: best === L.road ? 'carriageway' : 'sidewalk', lat };
-  }
-  const gridStripsTouch = (lo, hi, m, scale) => {   // is [lo,hi] within carriageway+m of any grid line? (colliders.js touchesRoad rule)
-    const i0 = Math.max(0, Math.floor((lo - scale + HALF) / CELL)), i1 = Math.min(NC, Math.ceil((hi + scale + HALF) / CELL));
-    for (let i = i0; i <= i1; i++) {
-      const c = -HALF + i * CELL, h = RT[gridTypeFor(i)].carriageway / 2 + m;
-      if (c + h > lo && c - h < hi) return true;
-    }
-    return false;
-  };
-
   // ---------------- surfaces ----------------
   const layerOf = (structure, y, split) => (structure === 'grade' ? 0 : split ? structure + Math.round(y / 3) : 1 + Math.round(y / 3));
   /** every road surface at (x,z), one per vertical layer, highest first */
@@ -176,11 +143,6 @@ export function createRoadQuery(plan, opts = {}) {
       if (al > g.hw || s < -reach(lat, g.ma) || s > g.len + reach(lat, g.mb)) continue;
       const type = al <= g.cw ? (g.mw > 0 && al <= g.mw ? 'median' : 'carriageway') : 'sidewalk';
       add(type, surfaceY(g, type, s), g.id, Math.max(0, Math.min(g.len, s)), lat, g.structure);
-    }
-    if (gridFallback) {
-      const h = gridHit(x, z);
-      if (h) add(h.type, h.type === 'carriageway' ? L.road : L.sidewalk, -1, 0, h.lat, 'grade');
-      for (const n of deckSquares) if (x >= n.x - 17 && x <= n.x + 17 && z >= n.z - 17 && z <= n.z + 17) { add(h ? h.type : 'sidewalk', L.bridgeDeck, -1, 0, 0, 'bridge'); break; }
     }
     if (!out) return [];
     if (out.length > 1) out.sort((p, q) => q.y - p.y);
@@ -222,11 +184,6 @@ export function createRoadQuery(plan, opts = {}) {
       }
     });
     if (hit) return true;
-    if (gridFallback) {
-      const ii = Math.round((x + HALF) / CELL), jj = Math.round((z + HALF) / CELL);
-      if (ii >= 0 && ii <= NC && Math.abs(x - (-HALF + ii * CELL)) <= RT[gridTypeFor(ii)].carriageway / 2 + m) return true;
-      if (jj >= 0 && jj <= NC && Math.abs(z - (-HALF + jj * CELL)) <= RT[gridTypeFor(jj)].carriageway / 2 + m) return true;
-    }
     return false;
   }
   /** segment-true: no carriageway within m metres of the point (roadInfo.clear semantics) */
@@ -257,9 +214,8 @@ export function createRoadQuery(plan, opts = {}) {
     cellsOf(x0 - m, x1 + m, z0 - m, z1 + m, (a) => { if (ok) for (const g of a) if (overlapsRect(g, g.cw, x0, x1, z0, z1, m)) { ok = false; return; } });
     return ok;
   }
-  /** does the AABB touch carriageway (+m)? Drop-in for core/colliders.js touchesRoad (pass m = 0.3). Honours gridFallback. */
+  /** does the AABB touch carriageway (+m)? Drop-in for core/colliders.js touchesRoad (pass m = 0.3). */
   function touchesCarriageway(x0, x1, z0, z1, m = 0) {
-    if (gridFallback && (gridStripsTouch(x0, x1, m, 12) || gridStripsTouch(z0, z1, m, 12))) return true;
     return !clearRect(x0, x1, z0, z1, m);
   }
   /** half carriageway width of the road the heading (tx,tz) runs ALONG at (x,z); 0 on none / inside an intersection (roadInfo.half) */
@@ -349,7 +305,7 @@ export function createRoadQuery(plan, opts = {}) {
   }
 
   return {
-    gridFallback, segs,
+    segs,
     surfaceAt, surfacesAt, gradeY, groundY,
     onCarriageway, clearOfCarriageway, clearRect, touchesCarriageway, halfAlong,
     nearestRoad, frame, laneCenter, frontage, roadsInRect, approaches,

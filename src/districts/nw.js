@@ -73,10 +73,9 @@ export async function refine(kit) {
   const blocks = plan.blocks.filter(b => b.districtId === d.id && (b.zone === 'riverside' || b.zone === 'park'));
   const placed = { pavilion: [], deck: [] };
   const sep = (k, x, z, m) => placed[k].every(q => Math.hypot(q[0] - x, q[1] - z) > m);
-  // roadsV2: a deck is turned to face the water, so its axis-aligned collider box (the AABB of the rotated rail) can reach past the
-  // footprint corners that kit.placeable checks; test those box corners against the new carriageways (flag off: always true, no rng use)
+  // a deck is turned to face the water, so its axis-aligned collider box (the AABB of the rotated rail) can reach past the
+  // footprint corners that kit.placeable checks; test those box corners against the carriageways
   const colsClearRoad = (prop, x, z, ry) => {
-    if (!plan.roadsV2) return true;
     const c = Math.cos(ry), s = Math.sin(ry);
     for (const [x0, x1, z0, z1] of prop.cols || []) {
       const P = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([lx, lz]) => [x + lx * c + lz * s, z - lx * s + lz * c]);

@@ -464,7 +464,7 @@ approaches(ixId) → [{ roadId, dirIn, heading:{x,z} }]   // 信号相位、路�
 
 - 一个 PR 只动一个区域（CONTRIBUTING §3）。
 - 新几何放在开关后面：`plan` 选项 `roadsV2`。Node 下用 `ROADS_V2=1 npm run plan:stats`，浏览器用 `?roads=v2`。
-  默认关闭，直到 P7 才打开，这样 main 一直可以运行。
+  默认关闭，直到 P7 才打开，这样 main 一直可以运行。（P7 已完成：新路网是唯一的路网，开关已删除。）
 - 每个阶段都要 `npx vite build`，`SMALL=1` 截图最多 2 个预设。
 
 | 阶段 | 目标 | 文件 | 执行者 | 依赖 | 验收 | 并行 |

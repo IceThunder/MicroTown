@@ -7,7 +7,7 @@
 //  (backward Dijkstra with a binary heap, ~0.2 ms for the 1,089-node graph).  next(node, fromRoad, tab, rng) picks the road
 //  to take at `node` towards the target: argmin over roads that may be entered at `node` (not the one we came from, unless it is
 //  a dead end and two-way) of time(road) + tab[far end], with a little jitter so a flow spreads over near-equal routes.
-//  With turn rules (turns.js, roadsV2) the search runs over directed road legs instead of nodes, because what may follow depends on the leg one
+//  With turn rules (turns.js) the search runs over directed road legs instead of nodes, because what may follow depends on the leg one
 //  arrives on: tab.leg[road * 2 + (a->b ? 0 : 1)] = time from the END of that leg to the target; tab[node] = best over the legs leaving it.
 //  `via` = the road taken after the target node (a site's access road): only arrivals that may turn into it count.
 // =====================================================================
@@ -23,20 +23,18 @@ export function createRouter(plan, rules = null) {
     const spd = r.speed ?? plan.ROAD_TYPES[r.type].speed;
     let pen = r.type === 'street' ? 3 : r.type === 'avenue' ? 2 : 1;
     let effSpd = spd;
-    if (plan.roadsV2) {
-      const kf = ints[r.from].kind, kt = ints[r.to].kind;
-      if (r.oneway) {
-        pen = kt === 'shape' ? 0 : (kt === 'merge' || kt === 'diverge') ? 0.2 : pen;
-      } else if (kf === 'shape' && kt === 'shape') {
-        pen = 0;
-      } else if (kf === 'shape' || kt === 'shape') {
-        pen *= 0.5;
-      } else if ((r.kind === 'boulevard' || r.kind === 'bridge' || r.kind === 'approach') && (kf === 'merge' || kf === 'diverge' || kt === 'merge' || kt === 'diverge')) {
-        pen = 0.3;
-      }
-      if (r.kind === 'ramp') effSpd = spd * 1.45;
-      else if (r.kind === 'boulevard' || r.kind === 'bridge') effSpd = spd * 1.15;
+    const kf = ints[r.from].kind, kt = ints[r.to].kind;
+    if (r.oneway) {
+      pen = kt === 'shape' ? 0 : (kt === 'merge' || kt === 'diverge') ? 0.2 : pen;
+    } else if (kf === 'shape' && kt === 'shape') {
+      pen = 0;
+    } else if (kf === 'shape' || kt === 'shape') {
+      pen *= 0.5;
+    } else if ((r.kind === 'boulevard' || r.kind === 'bridge' || r.kind === 'approach') && (kf === 'merge' || kf === 'diverge' || kt === 'merge' || kt === 'diverge')) {
+      pen = 0.3;
     }
+    if (r.kind === 'ramp') effSpd = spd * 1.45;
+    else if (r.kind === 'boulevard' || r.kind === 'bridge') effSpd = spd * 1.15;
     rTime[r.id] = r.length / (Math.sqrt(effSpd) * 3.46) + pen;
   }
   // may a vehicle ENTER road rid at node n (n is an end of rid)?  one-way roads only at their `from` end

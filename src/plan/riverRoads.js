@@ -1,5 +1,5 @@
 // =====================================================================
-//  riverRoads - roadsV2 road network generator (RFC 0001 B.1 - B.5, phase P1; behind plan option roadsV2)
+//  riverRoads - roadsV2 road network generator (RFC 0001 B.1 - B.5, phase P1)
 //
 //  buildRoadsV2(ctx)  replaces the legacy grid road graph:
 //    1. riverside boulevards (3+3 lanes, 40 m ROW) offset from the river centre line, local detours around protected sites
@@ -944,7 +944,6 @@ let k1 = kL;                                     // highest point still beside t
   const roads = net.finalize();
   for (const n of intersections) {
     if (n.kind === 'grid') { n.dead = n.roads.length === 0; if (n.dead) n.kind = 'dead'; }
-    n.inWater = n.inWater;                                // untouched (truth of the legacy flag)
   }
   const gridDead = intersections.filter(n => n.kind === 'dead').length;
 
@@ -969,7 +968,7 @@ function distSegPoint(p, a, b) {
   return hyp(p.x - a.x - dx * t, p.z - a.z - dz * t);
 }
 
-/** road classes of roadsV2, readable by legacy consumers (`ROAD_TYPES[r.type]`) without changing the legacy plan JSON (non-enumerable) */
+/** road classes of roadsV2, readable by consumers (`ROAD_TYPES[r.type]`) without changing the plan JSON (non-enumerable) */
 export const ROADS_V2_TYPES = { boulevard: ROAD_SPECS_V2.boulevard, ramp: ROAD_SPECS_V2.ramp };
 export function installRoadTypes(RT) {
   for (const [k, v] of Object.entries(ROADS_V2_TYPES)) if (!Object.prototype.hasOwnProperty.call(RT, k)) Object.defineProperty(RT, k, { value: v, enumerable: false, configurable: true, writable: true });
@@ -1278,7 +1277,6 @@ export function roadsV2Plan(v2, LEVELS, ROAD_TYPES) {
   });
   const RT = { ...ROAD_TYPES, ...ROADS_V2_TYPES };
   return {
-    roadsV2: true,
     LEVELS: { ...LEVELS, bridgeDeckHigh: DECK_HIGH },
     ROAD_TYPES: RT,
     interchanges,

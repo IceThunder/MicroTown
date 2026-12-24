@@ -21,7 +21,7 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 320, height: 180 } }), errors = [];
 page.on('pageerror', e => errors.push(e.message));
-await page.goto(`http://127.0.0.1:${server.address().port}/?shot&roads=v2&cam=0,900,300,0,0&t=${hour}`, { timeout: 240000, waitUntil: 'domcontentloaded' });
+await page.goto(`http://127.0.0.1:${server.address().port}/?shot&cam=0,900,300,0,0&t=${hour}`, { timeout: 240000, waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.__ready === true, null, { timeout: 240000 });
 await page.evaluate(() => {
   const C = window.__city, D = C.traffic._debug, R = C.plan.roads, N = C.plan.intersections;

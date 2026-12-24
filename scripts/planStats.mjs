@@ -8,8 +8,8 @@ console.log('bridges', p.bridges.map(b => `${b.type} ${b.axis} (${b.a.x},${b.a.z
 const missing = p.landmarks.filter(l => !l).length;
 console.log('lm types', [...new Set(p.landmarks.map(l => l.type))].join(','));
 
-// roadsV2 (ROADS_V2=1): report + invariants (see scripts/roadsV2Report.mjs). Nothing is printed with the flag off.
-if (p.roadsV2) {
+// road network report + invariants (see scripts/roadsV2Report.mjs)
+{
   const { printRoadsV2, checkRoadsV2 } = await import('./roadsV2Report.mjs');
   console.log(printRoadsV2(p));
   const bad = checkRoadsV2(p);

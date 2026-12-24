@@ -139,13 +139,13 @@ export function createFillWorld(ctx) {
     if (near) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const c = j * nx + i; if (!occ[c] && Math.abs(sample(x0 + (i + 0.5) * CS, z0 + (j + 0.5) * CS)) > 0.3) occ[c] = 1;
     }
-    // roadsV2 (refs #114): cells on, or within 0.5 m of, the asphalt / sidewalk of an elevated (non-grade) road, below 3.5 m above ground,
-    // are not fill ground (placement checks occ). Only blocks with such a road in their rect are tested; flag off: never runs.
-    if (plan.roadsV2 && ctx.roadQuery) markElevatedRoads(b, occ, nx, nz, x0, z0);
+    // (refs #114) cells on, or within 0.5 m of, the asphalt / sidewalk of an elevated (non-grade) road, below 3.5 m above ground,
+    // are not fill ground (placement checks occ). Only blocks with such a road in their rect are tested.
+    if (ctx.roadQuery) markElevatedRoads(b, occ, nx, nz, x0, z0);
     const dist = chamfer(occ, nx, nz);
     return { b, x0, z0, nx, nz, occ, lotOf, dist, gap, taken: new Uint8Array(N), gt: new Uint8Array(N) };
   }
-  // roadsV2: elevated (structure !== 'grade') carriageway / sidewalk surfaces below 3.5 m above ground block the cells they sit on
+  // elevated (structure !== 'grade') carriageway / sidewalk surfaces below 3.5 m above ground block the cells they sit on
   // or within 0.5 m of (3 x 3 samples per cell, split layers so a deck above or beside a ramp is seen separately)
   function markElevatedRoads(b, occ, nx, nz, x0, z0) {
     const rq = ctx.roadQuery, ids = rq.roadsInRect(b.minX - 1, b.maxX + 1, b.minZ - 1, b.maxZ + 1).filter(id => plan.roads[id].structure && plan.roads[id].structure !== 'grade');
