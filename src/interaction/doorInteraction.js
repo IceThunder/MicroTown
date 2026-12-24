@@ -110,11 +110,18 @@ export function buildDoorInteraction(ctx) {
     events.emit('door:exit', { door: d, actor: ctx.player });
   }
 
+  // Door whose prompt is shown (or would be) at x,z right now. Fresh, not the 10 Hz cache.
+  // Never while driving (the player stays enabled while the car is driven).
+  function reachAt(x, z) {
+    if (!ctx.player?.enabled || busy || inside() || ctx.driving?.isDriving) return null;
+    return nearestTo(x, z);
+  }
+
   function update(dt) {
     const P = ctx.player;
     if (!P) return;
     if (active && !inside() && !busy) { afterExit(); return; }
-    if (inside() || busy || !P.enabled) { if (cur) { cur = null; el.style.display = 'none'; } return; }
+    if (inside() || busy || !P.enabled || ctx.driving?.isDriving) { if (cur) { cur = null; el.style.display = 'none'; } return; }
     acc += dt; if (acc < 1 / HZ) return; acc = 0;
     const d = nearestTo(P.position.x, P.position.z);
     if (d !== cur) {
@@ -124,15 +131,17 @@ export function buildDoorInteraction(ctx) {
   }
 
   addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyE' || e.repeat || !cur || busy || inside()) return;
+    if (e.code !== 'KeyE' || e.repeat) return;
     const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
-    enterDoor(cur);
+    const P = ctx.player;
+    const d = P ? reachAt(P.position.x, P.position.z) : null; // same fresh answer driving.js used
+    if (d) enterDoor(d);
   });
 
   ctx.onUpdate?.(update);
   // drop the pending 'walk back out' teleport (used when something else teleports the player out of the interior); returns restore flag
   const cancel = () => { const r = active ? active.restore : false; active = null; return r; };
-  const api = { cancel, nearest: () => cur || (ctx.player ? nearestTo(ctx.player.position.x, ctx.player.position.z) : null), enterDoor,
+  const api = { cancel, nearest: () => cur || (ctx.player ? nearestTo(ctx.player.position.x, ctx.player.position.z) : null), reachAt, enterDoor,
     canEnterDoor, addAccessGuard, get busy() { return busy; } };
   ctx.doorInteraction = api;
   return api;

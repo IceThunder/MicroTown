@@ -2775,6 +2775,23 @@ export function buildTraffic(ctx) {
         vDepS[c] = simT + 30;
       }
     },
+    reserveBay(siteId) {
+      const st = sites[siteId];
+      if (!st || !st.bayCar || st.freeN <= 0 || fullSite(st)) return null;
+      const bay = allocBay(st);
+      if (bay < 0) return null;
+      st.bayCar[bay] = -2;
+      st.occ++;
+      return { siteId, bayIdx: bay };
+    },
+    releaseBay(res) {
+      if (!res) return;
+      const st = sites[res.siteId];
+      if (!st || !st.bayCar || st.bayCar[res.bayIdx] !== -2) return;
+      st.bayCar[res.bayIdx] = -1;
+      st.free[st.freeN++] = res.bayIdx;
+      st.occ--;
+    },
     nearestVehicles(x, z, r, out) {
       let n = 0;
       const r2 = r * r, maxN = out.length;

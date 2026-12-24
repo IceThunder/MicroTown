@@ -47,8 +47,8 @@ export function parkingSurface(k, L) {
 // ------------------------------------------------------------------ 2 multi-storey garage
 export function garage(k, L, full = true) {
   const { w, d } = L;
-  if (!full) { // existing garage building: add roof pylon + front sign only
-    k.sign('garage', 0, 0.5, d / 2 - 0.9, Math.min(10, w * 0.4), 2.2); pylonSign(k, 'P', w / 2 - 2, d / 2 - 1.2, 9, 3.2, 1.6); return; }
+  if (!full) { // existing garage building: add roof pylon + front sign only (on the facade, above the vehicles using the driveway)
+    k.sign('garage', 0, 3.4, d / 2 - 2.7, Math.min(10, w * 0.4), 2.2); pylonSign(k, 'P', w / 2 - 2, d / 2 - 1.2, 9, 3.2, 1.6); return; }
   const fl = 4 + Math.floor(k.rng() * 3), fh = 3.0, bw = w - 6, bd = d - 6;
   slab(k, L, 0xbbb8ae);
   const cols = Math.floor((bw - 8) / 2.5), x0 = -(cols - 1) * 1.25 - 2, zr = Math.min(6.2, bd / 2 - 3.4);
