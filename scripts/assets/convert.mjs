@@ -122,7 +122,7 @@ async function nature(name, file, cls, h, { barkTris = 260, leafTris = 1e9, wide
       // soft crown shading: normals point away from the crown centre (hides the flat cards)
       if (crown) for (let i = 0; i < s.p.length / 3; i++) { const d = [0, 1, 2].map(a => (s.p[i * 3 + a] - cc[a]) / ch[a]); d[1] = d[1] * 0.45 + 0.75; const l = Math.hypot(...d) || 1; for (let a = 0; a < 3; a++) s.n[i * 3 + a] = d[a] / l; }
       else for (let i = 0; i < s.p.length / 3; i++) { s.n[i * 3] *= 0.4; s.n[i * 3 + 1] = 0.9; s.n[i * 3 + 2] *= 0.4; }
-      parts.push({ s, tint: TINTED.has(m) ? 1 : 0, cell: cellOf[m], col: (i) => { if (!crown) return [1, 1, 1]; const d = [0, 1, 2].map(a => (s.p[i * 3 + a] - cc[a]) / ch[a]), r = Math.min(1, Math.hypot(...d)), v = Math.min(1, (0.5 + 0.5 * r) * (0.82 + 0.18 * d[1])); return [v, v, v]; } });
+      parts.push({ s, tint: TINTED.has(m) ? 1 : 0, cell: cellOf[m], col: (i) => { if (!crown) return [1, 1, 1]; const d = [0, 1, 2].map(a => (s.p[i * 3 + a] - cc[a]) / ch[a]), r = Math.min(1, Math.hypot(...d)), v = Math.min(1, (0.5 + 0.5 * r) * (0.82 + 0.18 * d[1])); return m === 'PineTree_Leaves' ? [v * 0.34, v * 0.62, v * 0.6] : [v, v, v]; } });   // the pack's pine is autumn yellow: shift it to dark green
     }
   }
   emit(name, cls, parts, h, { ...extra, trunk: cls === 'tree', sink: cls === 'tree' || cls === 'shrub' ? 0 : undefined });

@@ -65,6 +65,8 @@ export function buildGroundCover(ctx, root, geos, mat) {
     e[o] = c; e[o + 1] = 0; e[o + 2] = -n; e[o + 3] = 0; e[o + 4] = 0; e[o + 5] = s; e[o + 6] = 0; e[o + 7] = 0; e[o + 8] = n; e[o + 9] = 0; e[o + 10] = c; e[o + 11] = 0; e[o + 12] = x; e[o + 13] = y; e[o + 14] = z; e[o + 15] = 1;
     const a = m.instanceColor.array, q = m.count * 3; a[q] = k ? 1 : sh * 0.95; a[q + 1] = k ? 1 : sh * 1.25; a[q + 2] = k ? 1 : sh * 0.8; m.count++;
   };
+  let dark = false;                                             // the light pools are additive quads, unlit tufts would be black cut-outs in them
+  ctx.onTimeChange((c) => { const d = c.nightFactor > 0.6; if (d !== dark) { dark = d; for (const m of im) m.visible = m.count > 0 && !d; } });
   let lx = 1e9, lz = 1e9, lastOn = false;
   function refill() {
     const cx = camera.position.x, cz = camera.position.z, on = camera.position.y < MAX_Y;
@@ -80,7 +82,7 @@ export function buildGroundCover(ctx, root, geos, mat) {
       if (t === GRASS && v > 0.985) put(1 + Math.floor(h * 97) % 3, x, gy, z, v * 60, s * 0.6, 1);
       put(0, x, gy - 0.02, z, v * 6.283, s * (t === SHRUB ? 1.4 : 0.75 + 0.5 * v), 1.7 + 0.6 * hash2(i, j, 505));
     }
-    for (const m of im) { m.visible = m.count > 0; m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; }
+    for (const m of im) { m.visible = m.count > 0 && !dark; m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; }
   }
   ctx.onUpdate(() => { const dx = camera.position.x - lx, dz = camera.position.z - lz; if (dx * dx + dz * dz > STEP * STEP || (camera.position.y < MAX_Y) !== lastOn) refill(); });
   refill();
