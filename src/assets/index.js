@@ -26,8 +26,24 @@ const STEP = 4;                                              // refill the near 
 
 export function createAssets(ctx) {
   const items = [], grid = new Map(), late = [];
-  let built = false;
+  let built = false, cleared = false;
   const cellKey = (i, j) => i * 4096 + j;
+  /** keep ways open: drop trees / furniture standing in the 3 m x 1.8 m lane in front of a street-level door, or on a carriageway */
+  function clearWays() {
+    const F = { south: [0, 1], north: [0, -1], east: [1, 0], west: [-1, 0] }, seen = new Set(), rq = ctx.roadQuery;
+    let doors = 0, road = 0;
+    const low = (it) => !it.dead && it.y < 1 && it.cls !== 'plant' && it.cls !== 'shrub';
+    for (const d of ctx.plan.doors || []) {
+      const f = F[d.facing], k = d.x.toFixed(1) + ',' + d.z.toFixed(1); if (!f || seen.has(k)) continue; seen.add(k);
+      for (let i = Math.floor((d.x - 4) / CELL); i <= Math.floor((d.x + 4) / CELL); i++) for (let j = Math.floor((d.z - 4) / CELL); j <= Math.floor((d.z + 4) / CELL); j++)
+        for (const it of grid.get(cellKey(i + 2048, j + 2048)) || []) {
+          if (!low(it)) continue;
+          const dx = it.x - d.x, dz = it.z - d.z, a = dx * f[0] + dz * f[1]; if (a > -0.3 && a < 3 && Math.abs(dx * f[1] - dz * f[0]) < 0.9) { it.dead = true; doors++; }
+        }
+    }
+    for (const it of items) if (low(it) && rq.onCarriageway(it.x, it.z, 0, 1)) { it.dead = true; road++; }
+    api.cleared = { doors, road };
+  }
   const api = {
     KINDS, items,
     /**
@@ -60,6 +76,7 @@ export function createAssets(ctx) {
     },
     /** colliders registered so far go live here; called before traffic and again by buildAssets */
     flushColliders() {
+      if (!cleared) { cleared = true; clearWays(); }
       const boxes = items.filter(i => i.box && !i.dead).map(i => i.box);
       if (late.length) getColliders(ctx).addSet('assets', boxes);
       late.length = 0;
@@ -192,5 +209,5 @@ export async function buildAssets(ctx) {
   refill();
   lap('far');
   let msg = ''; for (let i = 1; i < T.length; i += 2) msg += ` ${T[i]} ${(T[i + 1] - T[i - 1]).toFixed(0)}ms`;
-  ctx.assetReport = { objects: live.length, byKind, timing: msg.trim(), cover };
+  ctx.assetReport = { cleared: A.cleared, objects: live.length, byKind, timing: msg.trim(), cover };
 }

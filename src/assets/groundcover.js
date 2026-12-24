@@ -80,7 +80,7 @@ export function buildGroundCover(ctx, root, geos, mat) {
       const v = hash2(i, j, 504), s = Math.min(1, 0.35 + fade * 1.6);
       if (t === FLOWER) { put(1 + Math.floor(v * 3) % 3, x, gy, z, v * 6.283, s * (0.8 + 0.4 * h), 1); continue; }
       if (t === GRASS && v > 0.985) put(1 + Math.floor(h * 97) % 3, x, gy, z, v * 60, s * 0.6, 1);
-      put(0, x, gy - 0.02, z, v * 6.283, s * (t === SHRUB ? 1.4 : 0.75 + 0.5 * v), 1.7 + 0.6 * hash2(i, j, 505));
+      put(0, x, gy - 0.02, z, v * 6.283, s * (t === SHRUB ? 1.4 : 0.55 + 0.4 * v), 1.7 + 0.6 * hash2(i, j, 505));
     }
     for (const m of im) { m.visible = m.count > 0 && !dark; m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; }
   }

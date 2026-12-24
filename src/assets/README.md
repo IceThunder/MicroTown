@@ -29,6 +29,7 @@ ctx.assets.add(kind, x, y, z, { ry, h | s, tint, solid });
 1. 在启动流程 `assets` 步骤之前的任何一步都可以 `add`（公园、建筑、街具、分区都在它之前）。之后再加不会显示。
 2. `assetColliders` 步骤（signage 之后、traffic 之前）让已登记的碰撞体生效。**hollow 和 districts 在它之后**，它们用自己的 `kit.collider()` / `col()`，并传 `solid: false`。
 3. 需要给车道、入口让位时用 `ctx.assets.removeIn(minX, maxX, minZ, maxZ, cls?)`，必须在 `assetColliders` 之前调用。
+4. `assetColliders` 步骤会自动移走挡在临街门前 3 米内、或压在车行道上的树和街具；在它之后登记的（hollow、districts）要自己先检查。
 
 ## 怎么画的
 
