@@ -5,6 +5,7 @@
 // all through kit.placeable + own occupancy + 3.5 m shop-door lanes + crosswalk setbacks.
 import * as THREE from 'three';
 import { Builder, Frame, C, lightColumn, bollard, planter, treePit, bench, bikeDock, riderArea, totem, sculpture, kiosk, makeAtlas, screenGeometry } from './mc/parts.js';
+import { buildBlocks } from './mc/blocks.js';
 
 const DISC = new THREE.CylinderGeometry(1, 1, 1, 24);
 const SIDEWALK_Y = 0.18, PAD_Y = 0.1;
@@ -143,6 +144,7 @@ export async function refine(kit) {
   }
 
   stats.msPlaza = +(performance.now() - t0).toFixed(1);
+  buildBlocks(kit, { free, scr, plazas: stats.plazaAt || [] });   // open blocks -> plazas (mc/blocks.js); before the meshes so its totem screens join the text mesh
   // ---------------- meshes (3 draw calls) ----------------
   const matS = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, metalness: 0.15 });
   const matE = new THREE.MeshBasicMaterial({ vertexColors: true });

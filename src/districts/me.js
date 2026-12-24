@@ -4,6 +4,7 @@
 // Placement always goes through kit.placeable + 3.6 m shop-door lanes + crosswalk setbacks + an own overlap grid; solids register colliders.
 import * as THREE from 'three';
 import { Builder, Local, C, STALL, TABLE, SIGN, stall, table, parasol, dock, dockFp, gate, stringLights, totem, shelter, trolleys, ticketMachines, queueRail, makeAtlas, signGeometry } from './me/parts.js';
+import { buildBlocks } from './places.js';
 
 const PAD_Y = 0.1, WALK_Y = 0.18;
 const roadT = (c, R) => R[c % 480 === 0 ? 'arterial' : c % 240 === 0 ? 'avenue' : 'street'];
@@ -186,4 +187,5 @@ export async function refine(kit) {
   ctx.onTimeChange?.((c) => { const n = c.nightFactor ?? 0; matE.color.setScalar(0.18 + 2.0 * n); matT.color.setScalar(0.62 + 0.5 * n); });
   stats.tris = Math.round(B.tris + E.tris + scr.length * 2); stats.ph = ph;
   kit.stats = stats; ctx.meStats = stats;
+  buildBlocks(kit, ['sports', 'allotment', 'picnic']);
 }

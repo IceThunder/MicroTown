@@ -17,6 +17,7 @@ export function createDistrictKit(ctx, d) {
   const keepOut = (() => { try { return (metroEntranceRects(plan) || []).map(normRect); } catch { return []; } })();
   const inRect = (x, z, r, q) => x + r > q.minX && x - r < q.maxX && z + r > q.minZ && z - r < q.maxZ;
   const boxes = [];
+  let ground = null;                                      // groundUsed(): 2 m raster of this district, made on first use
   // walk-in buildings (hollow entries; shells may stream in later) bucketed in a 40 m grid, only those touching this district
   const HG = 40, hollowGrid = new Map();
   if (ctx.hollow) for (const e of ctx.hollow.entries.values()) {
@@ -52,6 +53,15 @@ export function createDistrictKit(ctx, d) {
       for (const q of hollowGrid.get(Math.floor(x / HG) + ',' + Math.floor(z / HG)) || []) if (inRect(x, z, r + 0.5, q)) return false;
       return !hitBox(x, z, r);
     },
+    /** ground already in use although nothing stands on it: a fill feature (court, playground, parking row, yard) or a parking / building lot
+     *  within r of the point. placeable() only knows solid things, so ask this too before laying paving or picking a site. */
+    groundUsed(x, z, r = 1) {
+      ground ||= rasterGround();
+      const { x0, z0, nx, nz, used } = ground;
+      const i0 = Math.max(0, Math.floor((x - r - x0) / 2)), i1 = Math.min(nx - 1, Math.floor((x + r - x0) / 2)), j1 = Math.min(nz - 1, Math.floor((z + r - z0) / 2));
+      for (let j = Math.max(0, Math.floor((z - r - z0) / 2)); j <= j1; j++) for (let i = i0; i <= i1; i++) if (used[j * nx + i]) return true;
+      return false;
+    },
     /** InstancedMesh from geometry + material + [{x,y,z,ry,s}] — one draw call; static */
     instanced(geo, mat, items, { cast = true, receive = false } = {}) {
       if (!items.length) return null;
@@ -71,6 +81,20 @@ export function createDistrictKit(ctx, d) {
       return { meshes: group.children.length, colliders: boxes.length };
     },
   };
+  function rasterGround() {
+    const x0 = d.rect.minX - 20, z0 = d.rect.minZ - 20, nx = Math.ceil((d.rect.maxX + 20 - x0) / 2), nz = Math.ceil((d.rect.maxZ + 20 - z0) / 2), used = new Uint8Array(nx * nz);
+    const mark = (ax, bx, az, bz) => {
+      const i0 = Math.max(0, Math.floor((ax - x0) / 2)), i1 = Math.min(nx, Math.ceil((bx - x0) / 2)), j1 = Math.min(nz, Math.ceil((bz - z0) / 2));
+      if (i1 > i0) for (let j = Math.max(0, Math.floor((az - z0) / 2)); j < j1; j++) used.fill(1, j * nx + i0, j * nx + i1);
+    };
+    for (const l of plan.lots) if (l.landmarkId == null) mark(l.minX, l.maxX, l.minZ, l.maxZ);
+    for (const f of plan.facilities || []) if (f.lotId == null) mark(f.x - 9, f.x + 9, f.z - 9, f.z + 9);        // e-bike sheds, bins ... on open ground
+    for (const bd of ctx._fillBlocks || []) {
+      if (!inRect(bd.b.cx, bd.b.cz, 80, d.rect)) continue;
+      for (let j = 0; j < bd.nz; j++) for (let i = 0; i < bd.nx; i++) if (bd.taken[j * bd.nx + i] === 2) { const x = bd.x0 + i * 2, z = bd.z0 + j * 2; mark(x, x + 2, z, z + 2); }
+    }
+    return { x0, z0, nx, nz, used };
+  }
   function hitBox(x, z, r) {
     const G = 40;
     for (let i = Math.floor((x - r) / G); i <= Math.floor((x + r) / G); i++) for (let j = Math.floor((z - r) / G); j <= Math.floor((z + r) / G); j++) {

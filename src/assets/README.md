@@ -13,6 +13,7 @@ ctx.assets.add(kind, x, y, z, { ry, h | s, tint, solid });
 | `ry` | 绕 Y 轴弧度。用模块自己的确定性随机数，禁止 `Math.random()` |
 | `h` / `s` | 目标高度（米）或缩放，二选一 |
 | `tint` | 只染叶子（樱花粉、银杏黄、深浅绿）；`pineA` `pineB` `palm` 和街具不受影响 |
+| `pool` | 只对 `lampPark`：默认夜间在地面画一圈暖光；自己画光圈的调用方传 `false` |
 | `solid` | 树和街具默认带碰撞；自己登记碰撞的调用方必须传 `false`，否则会重复 |
 
 ## 种类

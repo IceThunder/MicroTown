@@ -37,6 +37,7 @@ export async function refine(kit) { ... }
 | `inside(x,z)` | 点是否在本区内 |
 | `onCarriageway(x,z)` | 点是否在车行道上 |
 | `placeable(x,z,r)` | 能否在地面放一个半径为 r 的物体。要求：在本区内、不在车道上、不在地铁或地下入口、不在空心建筑范围内、不碰到已有的碰撞体 |
+| `groundUsed(x,z,r)` | 地面是否已被占用但没有碰撞体：停车场、建筑用地、球场、小停车位、车棚。铺地面或选场地前要和 `placeable()` 一起查 |
 | `instanced(geo, mat, items)` | 生成一个 InstancedMesh（1 次绘制调用）。`items = [{x, y, z, ry, s}]` |
 | `collider(box)` | 注册一个实心障碍（世界坐标 AABB），人物和车辆都会被它挡住 |
 
@@ -45,6 +46,8 @@ export async function refine(kit) { ... }
 ## 共用模型
 
 树、灌木、花草、长椅、公园灯等用 `ctx.assets.add()`（[src/assets/README.md](src/assets/README.md)），先过 `placeable()`，用 `kit.collider()` 登记碰撞，并传 `solid: false`。它们不计入本区的绘制调用。
+
+空地块可以直接用 `src/districts/places.js` 的 `buildBlocks(kit, types)`，现有球场、菜园、野餐绿地、老街坊绿地、果园五种场地。
 
 ## 规则
 

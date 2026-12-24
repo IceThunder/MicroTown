@@ -22,6 +22,7 @@ const CLASSES = {
   plant: { r: 55, max: 1400, cast: false, far: false },
   prop: { r: 170, max: 260, cast: true, far: false },
 };
+const LEAF = { broadA: 0x6f9f45, broadB: 0x639444, maple: 0x7ba044, birch: 0x8fae49 };   // default leaf colours (the leaf texture itself is grey)
 const STEP = 4;                                              // refill the near pools after the camera moved this far (m)
 
 export function createAssets(ctx) {
@@ -49,13 +50,15 @@ export function createAssets(ctx) {
     /**
      * Register one object. y = ground level under it.
      * opts: ry (radians), h (height in metres) or s (scale), tint (hex, leaves only), solid (default: trees + props true, rest false)
+     * pool: false = no light circle on the ground under a lampPark (the caller paints its own).
      * Callers that register their own collider pass solid: false.
      */
-    add(kind, x, y, z, { ry = 0, h = 0, s = 1, tint = 0xffffff, solid } = {}) {
+    add(kind, x, y, z, { ry = 0, h = 0, s = 1, tint, solid, pool = true } = {}) {
       const K = KINDS[kind];
       if (!K) throw new Error('unknown asset kind ' + kind);
       if (h) s = h / K.h;
-      const it = { kind, cls: K.cls, x, y, z, ry, s, tint, dead: false }, k = cellKey(Math.floor(x / CELL) + 2048, Math.floor(z / CELL) + 2048);
+      tint ??= LEAF[kind] ?? 0xffffff;
+      const it = { kind, cls: K.cls, x, y, z, ry, s, tint, pool, dead: false }, k = cellKey(Math.floor(x / CELL) + 2048, Math.floor(z / CELL) + 2048);
       items.push(it); (grid.get(k) || grid.set(k, []).get(k)).push(it);
       if (solid ?? (K.cls === 'tree' || K.cls === 'prop')) {
         const c = Math.abs(Math.cos(ry)), n = Math.abs(Math.sin(ry));
@@ -174,6 +177,20 @@ export async function buildAssets(ctx) {
     im.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
     im.customDepthMaterial.onBeforeCompile = (sh) => { patch(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', 'if (texture2D(uImp, vImp).a < 0.35) discard;'); };
     im.name = 'far'; im.castShadow = true; im.receiveShadow = false; im.frustumCulled = false; im.matrixAutoUpdate = false; im.userData.noCollide = true;
+    root.add(im);
+  }
+
+  // ---- warm light on the ground under the park lamps at night (one draw call; callers that paint their own pass pool: false)
+  const lit = live.filter(i => i.kind === 'lampPark' && i.pool);
+  if (lit.length) {
+    const g = new THREE.CircleGeometry(4.6, 14).rotateX(-Math.PI / 2), n = g.attributes.position.count, c = new Float32Array(n * 3);
+    c.set([0.42, 0.31, 0.16]);                                // centre vertex; the rim stays black = no light
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    const pm = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+    const im = new THREE.InstancedMesh(g, pm, lit.length);
+    lit.forEach((t, i) => { obj.position.set(t.x, t.y + 0.13, t.z); obj.rotation.set(0, 0, 0); obj.scale.setScalar(1); obj.updateMatrix(); im.setMatrixAt(i, obj.matrix); });
+    im.name = 'lampPools'; im.frustumCulled = false; im.matrixAutoUpdate = false; im.renderOrder = 2; im.userData.noCollide = true; im.visible = false;
+    ctx.onTimeChange((c2) => { const k = c2.nightFactor ?? 0; pm.opacity = k; im.visible = k > 0.05; });
     root.add(im);
   }
 
