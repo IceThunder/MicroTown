@@ -14,6 +14,7 @@ import { createWorldQuery } from '../player/collision.js';
 import { obbGap } from './footprint.js';
 import { createDriveableCar } from './carModel.js';
 import { createCarAudio } from './carAudio.js';
+import { KIND_PUBLIC } from './parking.js';
 
 const ENTER_DIST = 5.6;
 const HIGHLIGHT_DIST = 14.0;
@@ -30,6 +31,13 @@ const TOW_DELAY = 12.0;        // s before abandoned carriageway car is towed ba
 const IDLE_WARN_T = 12.0;      // s stopped on carriageway (not red light) -> police warning
 const IDLE_TOW_T = 32.0;       // s blocking carriageway -> mandatory pull-off to parking
 const FAR_RELEASE_DIST = 160;  // m walking away from parked car -> return to traffic bay pool
+const UPSTAIRS_DY = 2.0;       // m above the street: a landmark car this high (garage floor, mall roof) starts at a mouth instead
+// Spots tried around a driveway mouth, in order: [m towards the lane, m sideways]
+const MOUTH_OFFSETS = [
+  [0, 0], [-1, 0], [1, 0], [-2, 0], [0, 1.5], [0, -1.5], [-3, 0], [-2, 1.5], [-2, -1.5],
+  [0, 3], [0, -3], [-2, 3], [-2, -3], [0, 4.5], [0, -4.5], [0, 6], [0, -6],
+];
+const PULL_OUT_DIST = 5.4;     // m ahead of a mouth start that must be free of walls and props (street poles stand near mouths)
 const LEVEL_DY = 3.6;          // m; vehicles this far apart vertically are on different levels (same as LV_DY in traffic.js)
 
 const KIND_LABELS = {
@@ -253,20 +261,88 @@ export function buildDriving(ctx) {
     return false;
   }
 
+  // ---- Street-level start at a driveway mouth (garages, and landmark cars parked upstairs) ----
+  const isGarage = (st) => st.kind === KIND_PUBLIC && !st.surface;
+
+  // Site whose mouth serves an upstairs car: the garage whose lot holds it, else (mall roofs) the nearest site with a mouth.
+  function mouthSiteFor(c) {
+    const sites = ctx.traffic?.parking?.sites;
+    if (!sites) return null;
+    let best = null, bestD2 = Infinity;
+    for (let i = 0; i < sites.length; i++) {
+      const st = sites[i];
+      if (st.mx === undefined) continue;
+      const lot = isGarage(st) ? plan.lots[st.lotId] : null;
+      if (lot && c.x >= lot.minX && c.x <= lot.maxX && c.z >= lot.minZ && c.z <= lot.maxZ) return st;
+      const d2 = (st.x - c.x) ** 2 + (st.z - c.z) ** 2;
+      if (d2 < bestD2) { bestD2 = d2; best = st; }
+    }
+    return best;
+  }
+
+  function onAsphalt(x, z, heading, y) {
+    if (!ctx.roadQuery) return false;
+    const sh = Math.sin(heading), ch = Math.cos(heading);
+    for (let a = -1; a <= 1; a++) {
+      for (let b = -1; b <= 1; b++) {
+        const lx = b * carW * 0.5, lz = a * carL * 0.5;
+        if (ctx.roadQuery.onCarriageway(x + ch * lx + sh * lz, z - sh * lx + ch * lz, 0, y)) return true;
+      }
+    }
+    return false;
+  }
+
+  function pullOutBlocked(x, z, heading, y) {
+    const sh = Math.sin(heading), ch = Math.cos(heading);
+    for (let d = 0.45; d <= PULL_OUT_DIST; d += 0.45) {
+      if (hitsStaticOrWater(x + sh * d, z + ch * d, heading, y)) return true;
+    }
+    return false;
+  }
+
+  // Free street-level spot at the site's mouth, facing the lane, or null. Leaves the module car state as it found it.
+  function findStartSpot(st, L, W) {
+    if (!st) return null;
+    let hx = st.lx - st.mx, hz = st.lz - st.mz;
+    const hl = Math.hypot(hx, hz) || 1;
+    hx /= hl; hz /= hl;
+    const heading = Math.atan2(hx, hz);
+    const oldL = carL, oldW = carW, oldY = carY;
+    carL = L;
+    carW = W;
+    let spot = null;
+    for (let i = 0; i < MOUTH_OFFSETS.length && !spot; i++) {
+      const a = MOUTH_OFFSETS[i][0], b = MOUTH_OFFSETS[i][1];
+      const x = st.mx + hx * a + hz * b, z = st.mz + hz * a - hx * b;
+      const y = sampleGroundY(x, z, 0.5);
+      carY = y; // hitsTraffic compares levels against carY
+      if (!hitsStaticOrWater(x, z, heading, y) && !hitsTraffic(x, z, heading) && !onAsphalt(x, z, heading, y)
+        && !pullOutBlocked(x, z, heading, y)) {
+        spot = { x, y, z, heading };
+      }
+    }
+    carL = oldL;
+    carW = oldW;
+    carY = oldY;
+    return spot;
+  }
+
   // ---- Roadside Parking Candidate Search ----
-  function findGarageCandidate(px, pz) {
+  function findGarageCandidate(px, py, pz) {
     const sites = ctx.traffic?.parking?.sites;
     if (!sites) return null;
     let best = null, bestD2 = GARAGE_ENTER_DIST * GARAGE_ENTER_DIST;
     for (let i = 0; i < sites.length; i++) {
       const st = sites[i];
-      if (!st.pub || st.vis) continue; // public parking garage
+      if (!isGarage(st)) continue; // public parking garage
       const dx = st.x - px, dz = st.z - pz;
       const d2 = dx * dx + dz * dz;
       const dmx = st.mx - px, dmz = st.mz - pz;
       const dm2 = dmx * dmx + dmz * dmz;
       const useD2 = Math.min(d2, dm2);
       if (useD2 < bestD2) {
+        const streetY = sampleGroundY(st.mx, st.mz, 0.5);
+        if (Math.abs(py - streetY) > 2.4) continue; // upstairs, on a roof or underground
         bestD2 = useD2;
         const hx = st.lx - st.mx, hz = st.lz - st.mz;
         const hl = Math.hypot(hx, hz) || 1;
@@ -279,7 +355,7 @@ export function buildDriving(ctx) {
           kindName: 'sedan',
           color: col,
           x: st.mx,
-          y: sampleGroundY(st.mx, st.mz, 0.2),
+          y: streetY,
           z: st.mz,
           hx: hx / hl,
           hz: hz / hl,
@@ -359,7 +435,7 @@ export function buildDriving(ctx) {
     }
     if (best && best.dist <= ENTER_DIST) return best;
     // 4. Public parking garage entrance (if closer or no car within enter distance)
-    const gar = findGarageCandidate(px, pz);
+    const gar = findGarageCandidate(px, py, pz);
     if (gar && (!best || gar.dist < best.dist)) return gar;
     return best;
   }
@@ -471,6 +547,16 @@ export function buildDriving(ctx) {
     if (!cand || isDriving || !ctx.player?.enabled) return false;
     if (ctx.transitRide?.isRiding || ctx.interior?.isInside || ctx.openInterior?.isInside) return false;
 
+    // Garage cars and upstairs landmark cars start at a driveway mouth; find the spot before changing anything.
+    let start = null;
+    const upstairs = cand.source === 'landmark' && !!cand.entry
+      && cand.entry.y - sampleGroundY(cand.entry.x, cand.entry.z, 0.5) > UPSTAIRS_DY;
+    if (upstairs || cand.source === 'garage') {
+      const site = upstairs ? mouthSiteFor(cand.entry) : ctx.traffic?.parking?.sites?.[cand.siteId];
+      start = findStartSpot(site, cand.L || 4.66, cand.W || 1.84);
+      if (!start) return false;
+    }
+
     if (cand.source === 'bay') {
       releaseClaimedCar();
       const cl = ctx.traffic?.claimParkedCar?.(cand.siteId, cand.bayIdx);
@@ -512,6 +598,16 @@ export function buildDriving(ctx) {
       carLotName = cand.siteName || S('公共停车楼', 'Parking Garage', '立体駐車場');
     }
     // source === 'own' reuses existing carX/Y/Z/Heading/claimed
+    if (start) {
+      carX = start.x;
+      carY = start.y;
+      carZ = start.z;
+      carHeading = start.heading;
+    }
+    if (upstairs) {
+      policeNoticeText = S('车辆已为您开到出口', 'Your car has been brought to the exit', '車を出口まで移動しました');
+      policeNoticeT = 4.0;
+    }
 
     car.applySpec({ kind: carKind, color: carColor });
     car.root.visible = true;
