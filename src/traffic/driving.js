@@ -899,6 +899,25 @@ export function buildDriving(ctx) {
     return collided;
   }
 
+  // Garage buildings have no colliders (only their stair tower), so the chase camera has to be told about them:
+  // distance along the ray to the nearest facade, Infinity when none is hit or the ray starts inside one.
+  const garageBoxes = plan.lots.filter((l) => l.use === 'parkingGarage')
+    .map((l) => ({ minX: l.minX + 3, maxX: l.maxX - 3, minZ: l.minZ + 3, maxZ: l.maxZ - 3, y1: Math.max(3, Math.min(8, l.floors || 6)) * 3 + 1 }));
+  function rayGarages(o, d) {
+    let best = Infinity;
+    for (let i = 0; i < garageBoxes.length; i++) {
+      const b = garageBoxes[i];
+      const ix = 1 / (d.x || 1e-9), iy = 1 / (d.y || 1e-9), iz = 1 / (d.z || 1e-9);
+      const x0 = (b.minX - o.x) * ix, x1 = (b.maxX - o.x) * ix;
+      const y0 = -o.y * iy, y1 = (b.y1 - o.y) * iy;
+      const z0 = (b.minZ - o.z) * iz, z1 = (b.maxZ - o.z) * iz;
+      const near = Math.max(Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1));
+      const far = Math.min(Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1));
+      if (near > 0 && near <= far && near < best) best = near;
+    }
+    return best;
+  }
+
   function updateDrivingCamera(dt) {
     // Capture mouse look deltas accumulated by player.js
     const curPYaw = ctx.player.getYaw();
@@ -964,7 +983,8 @@ export function buildDriving(ctx) {
 
     const baseDist = 7.2 + Math.min(2.2, Math.abs(speed) * 0.085);
     let wantDist = baseDist;
-    const rayHit = world.rayBoxes(_camTargetS.x, _camTargetS.y, _camTargetS.z, _camDir.x, _camDir.y, _camDir.z, wantDist + 0.5);
+    const rayHit = Math.min(world.rayBoxes(_camTargetS.x, _camTargetS.y, _camTargetS.z, _camDir.x, _camDir.y, _camDir.z, wantDist + 0.5),
+      rayGarages(_camTargetS, _camDir));
     if (rayHit < wantDist + 0.5) wantDist = Math.max(2.6, rayHit - 0.5);
     if (snapCam || wantDist < camDist) camDist = wantDist;
     else camDist += (wantDist - camDist) * (1 - Math.exp(-dt * 5.5));
