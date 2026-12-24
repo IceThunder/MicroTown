@@ -46,5 +46,5 @@ ctx.assets.add(kind, x, y, z, { ry, h | s, tint, solid });
 
 - 三级精度：`_hi`（原模型约 2 万面，镜头 28 m 内，全城最多 16 辆）、`_mid`（约 2400 面，120 m 内）、`_far`（约 250 面，和旧方块车相当）。后两级共用一张 `far.webp`。
 - 贴图 alpha = 车漆遮罩：128 处乘实例颜色，255 处保持原色。
-- 加一款车：在 `scripts/assets/vehicles.mjs` 的 `MODELS` 写尺寸、车轮位置和 `paint` 规则并重新生成；在 `vehicleModels.js` 的 `VEHICLE_MODELS` 写车灯位置；在 `traffic.js` 的 `K_DETAIL` 指定哪些车种使用。车长要等于 `BASE` 里的碰撞长度。
+- 加一款车：在 `scripts/assets/vehicles.mjs` 的 `MODELS` 写尺寸、车轮位置和 `paint` 规则并重新生成；在 `vehicleModels.js` 的 `VEHICLE_MODELS` 写车灯位置；在 `traffic.js` 的 `K_DETAIL` 指定哪些车种使用。一个车种可以列多款，车辆轮流使用。私家车的玻璃、车灯、格栅用 `carPaint` 的轮廓划分，轮廓在正视图上量，单位是原模型坐标。车长要等于 `BASE` 里的碰撞长度。
 - 加载失败时自动退回方块车；`?boxcars` 强制用方块车，便于对比。

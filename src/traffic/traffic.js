@@ -104,8 +104,9 @@ const KD = [
 const K_MODEL = KD.map(k => k[1]);
 const K_SX = KD.map(k => k[2]), K_SY = KD.map(k => k[3]), K_SZ = KD.map(k => k[4]);
 // kinds drawn with a detailed model (vehicleModels.js, at the real size, no extra scaling); all others keep the box bodies below
-const K_DETAIL = { sedan: 'sedan', taxi: 'sedan', ride: 'sedan', bus: 'bus', courier: 'courier' };
-const DETAIL = Object.keys(VEHICLE_MODELS), K_VIS = KD.map(k => DETAIL.indexOf(K_DETAIL[k[0]]));
+// (several models: vehicles of the kind take turns)
+const K_DETAIL = { kei: ['kei'], sedan: ['sedan'], suv: ['suv', 'suvEv'], taxi: ['sedan'], ride: ['sedan'], bus: ['bus'], courier: ['courier'] };
+const DETAIL = Object.keys(VEHICLE_MODELS), K_VIS = KD.map(k => (K_DETAIL[k[0]] || []).map(n => DETAIL.indexOf(n)));
 const HI_R = 28, HI_MAX = 16, MID_VR = 120, MID_CAP = 260;   // m / count: full models (all kinds together), then ~2400-triangle ones, then ~250-triangle ones
 const DIM = KD.map((k, i) => ({ L: BASE[k[1]][0] * k[4], W: BASE[k[1]][1] * k[2], lightY: k[5], spd: k[6] }));
 const FLEET_SCALE = 1.3;   // 6000 -> ~9000 vehicles: the extra fleet is what fills the density bubble around the viewer
@@ -1497,9 +1498,9 @@ export async function buildTraffic(ctx) {
       for (let b = 0; b < st.nBays; b++) {
         const c = bc[b];
         if (c < 0 || c === claimedCarIdx) continue;
-        const kd = vKind[c], ex = B[b * 8] - cxx, ey = 0.21 - camPos.y, ez = B[b * 8 + 1] - czz, md = targetOf(kd, ex * ex + ey * ey + ez * ez);
+        const kd = vKind[c], ex = B[b * 8] - cxx, ey = 0.21 - camPos.y, ez = B[b * 8 + 1] - czz, dt = vVis[c] >= 0, md = targetOf(c, ex * ex + ey * ey + ez * ez);
         if (md < 0) continue;
-        const slot = visCnt[md]++, a = mats[md], o = slot * 16, sx = K_SX[kd], sy = K_SY[kd], sz = K_SZ[kd];
+        const slot = visCnt[md]++, a = mats[md], o = slot * 16, sx = dt ? 1 : K_SX[kd], sy = dt ? 1 : K_SY[kd], sz = dt ? 1 : K_SZ[kd];
         const hx = B[b * 8 + 2], hz = B[b * 8 + 3];
         a[o] = hz * sx; a[o + 1] = 0; a[o + 2] = -hx * sx; a[o + 3] = 0;
         a[o + 4] = 0; a[o + 5] = sy; a[o + 6] = 0; a[o + 7] = 0;
@@ -1564,8 +1565,9 @@ export async function buildTraffic(ctx) {
   const group = new THREE.Group();
   const white = new THREE.Color(1, 1, 1);
   const modelCount = new Int32Array(MODEL_COUNT);
-  const visCount = new Int32Array(DETAIL.length);
-  for (let k = 0; k < KIND_COUNT; k++) if (detail && K_VIS[k] >= 0) visCount[K_VIS[k]] += kindCount[k]; else modelCount[K_MODEL[k]] += kindCount[k];
+  const visCount = new Int32Array(DETAIL.length), vVis = new Int8Array(N).fill(-1);   // vVis: detailed model of each vehicle, -1 = box body
+  if (detail) for (let i = 0; i < N; i++) { const L = K_VIS[vKind[i]]; if (L.length) vVis[i] = L[vIdx[i] % L.length]; }
+  for (let k = 0; k < KIND_COUNT; k++) if (detail && K_VIS[k].length) for (const v of K_VIS[k]) visCount[v] += Math.ceil(kindCount[k] / K_VIS[k].length); else modelCount[K_MODEL[k]] += kindCount[k];
   const bodies = [], mats = [], bodyCol = [], capOf = [];
   // one entry per draw target: 0..MODEL_COUNT-1 = box bodies, then hi / mid / far of every detailed model
   const addBody = (geo, mat, cap, cast) => {
@@ -1582,19 +1584,20 @@ export async function buildTraffic(ctx) {
     group.add(body);
   };
   for (let m = 0; m < MODEL_COUNT; m++) addBody(bodyGeo(m), bodyMat, modelCount[m] + ((m === M_KEI || m === M_SEDAN) ? PARK_EXTRA : 0), m !== M_BIKE && m !== M_COURIER);
+  const PARKS = new Set(KD.flatMap((k, i) => (MANAGED[i] ? K_DETAIL[k[0]] || [] : [])));
   if (detail) DETAIL.forEach((n, v) => {
-    const D = detail[n], all = visCount[v] + (n === 'sedan' ? PARK_EXTRA : 0);
+    const D = detail[n], all = visCount[v] + (PARKS.has(n) ? PARK_EXTRA : 0);
     addBody(D.hi.geo, D.hi.mat, Math.min(all, HI_MAX), true);
     addBody(D.mid.geo, D.mid.mat, Math.min(all, MID_CAP), true);
     addBody(D.far.geo, D.far.mat, all, n !== 'courier');
   });
-  const LAMP = KD.map((k, i) => (detail && K_VIS[i] >= 0 ? VEHICLE_MODELS[DETAIL[K_VIS[i]]].lamp : null));
+  const LAMP = DETAIL.map(n => VEHICLE_MODELS[n].lamp);
   // full models go to the vehicles within hiR of the camera; the radius shrinks while more than HI_MAX of them are that close
   let hiR = HI_R, hiN = 0, hiWant = 0;
-  /** draw target of kind kd at squared camera distance d2, or -1 when every pool is full */
-  function targetOf(kd, d2) {
-    if (!detail || K_VIS[kd] < 0) { const m = K_MODEL[kd]; return visCnt[m] < capOf[m] ? m : -1; }
-    const t = MODEL_COUNT + K_VIS[kd] * 3, sc = ctx.lod ? ctx.lod.scale : 1;
+  /** draw target of vehicle i at squared camera distance d2, or -1 when every pool is full */
+  function targetOf(i, d2) {
+    if (vVis[i] < 0) { const m = K_MODEL[vKind[i]]; return visCnt[m] < capOf[m] ? m : -1; }
+    const t = MODEL_COUNT + vVis[i] * 3, sc = ctx.lod ? ctx.lod.scale : 1;
     if (d2 < hiR * hiR) { hiWant++; if (hiN < HI_MAX && visCnt[t] < capOf[t]) { hiN++; return t; } }
     if (d2 < MID_VR * MID_VR * sc * sc && visCnt[t + 1] < capOf[t + 1]) return t + 1;
     return visCnt[t + 2] < capOf[t + 2] ? t + 2 : -1;
@@ -2613,7 +2616,7 @@ export async function buildTraffic(ctx) {
       const kd = vKind[i];
       const dd2 = ddx * ddx + ddy * ddy + ddz * ddz;
       if (K_2W[kd] === 1 && dd2 > far2w) continue;     // two-wheelers are not drawn beyond 900 m
-      const md = targetOf(kd, dd2), sx = K_SX[kd], sy = K_SY[kd], sz = K_SZ[kd];
+      const vz = vVis[i], md = targetOf(i, dd2), sx = vz >= 0 ? 1 : K_SX[kd], sy = vz >= 0 ? 1 : K_SY[kd], sz = vz >= 0 ? 1 : K_SZ[kd];   // detailed models are built at the real size
       if (md < 0) continue;
       const slot = visCnt[md]++;
       const a = mats[md], o = slot * 16;
@@ -2624,7 +2627,7 @@ export async function buildTraffic(ctx) {
       const c3 = slot * 3, bc = bodyCol[md], pc = vCol;
       bc[c3] = pc[i * 3]; bc[c3 + 1] = pc[i * 3 + 1]; bc[c3 + 2] = pc[i * 3 + 2];
       // head / tail lights (unit quads, x scaled by the vehicle width, moved to the bumpers)
-      const dm = DIM[kd], hl = dm.L * 0.5 + 0.015, LP = LAMP[kd];
+      const dm = DIM[kd], hl = dm.L * 0.5 + 0.015, LP = vz >= 0 ? LAMP[vz] : null;
       if (LP === null || nightF > 0.05) {              // detailed models show their own lamps by day
         const lo = nHead++ * 16, W = LP ? dm.W * LP.w : dm.W, z = LP ? LP.z : hl;
         headA[lo] = pC * W; headA[lo + 1] = 0; headA[lo + 2] = -pS * W; headA[lo + 3] = 0;
