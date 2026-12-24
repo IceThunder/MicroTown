@@ -11,6 +11,9 @@ const TEX = import.meta.glob('../assets/vehicles/*.webp', { eager: true, query: 
 // lamp: where the light quads sit: head / tail lamp height (y, ty) and distance from the centre (z, tz) in m; w, tw = spread and width of the pair relative to the body width
 export const VEHICLE_MODELS = {
   sedan: { rough: 0.32, metal: 0.25, lamp: { y: 0.69, z: 2.25, w: 0.97, ty: 0.93, tz: 2.23, tw: 0.98 } },
+  suv: { rough: 0.32, metal: 0.25, lamp: { y: 0.97, z: 2.32, w: 1.0, ty: 1.18, tz: 2.33, tw: 1.0 } },
+  suvEv: { rough: 0.3, metal: 0.3, lamp: { y: 0.93, z: 2.35, w: 1.0, ty: 1.14, tz: 2.32, tw: 1.0 } },
+  kei: { rough: 0.35, metal: 0.15, lamp: { y: 0.71, z: 1.61, w: 1.0, ty: 0.86, tz: 1.57, tw: 1.0 } },
   bus: { rough: 0.45, metal: 0.05, lamp: { y: 0.72, z: 5.05, w: 1.15, ty: 1.0, tz: 5.26, tw: 1.05 }, mirror: true },   // door side follows the driving side
   courier: { rough: 0.5, metal: 0.05, lamp: { y: 1.06, z: 0.5, w: 0.22, ty: 0.74, tz: 0.81, tw: 0.25 } },
 };

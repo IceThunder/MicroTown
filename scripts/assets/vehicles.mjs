@@ -16,24 +16,68 @@ const [SRC, OUT] = process.argv.slice(2);
 const TEX = 2048, TEX_OUT = 1024, CELL_W = 1024, CELL_H = 512, FAR_COLS = 2;
 
 // ---- per model: size in metres, wheels in source units (z, radius; used for the paint mask and to keep wheels round), triangle targets
-// paint(c): c = {r,g,b 0..1, l, sat, x, y, z 0..1 of the height, wheel} -> [mask 0..1, r, g, b]
+// paint(c): c = {r,g,b 0..1, l, sat, x, y, z in source units, h 0..1 of the height, n normal, wheel, lamp(side)} -> [mask 0..1, r, g, b]
 const grey = (l) => [1, l, l, l];
+const inside = (P, u, v) => { let r = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const [a, b] = P[i], [c, d] = P[j]; if ((b > v) !== (d > v) && u < (c - a) * (v - b) / (d - b) + a) r = !r; } return r; };
+/**
+ * Paint rule for private cars whose source has a light grey body. Outlines are traced on orthographic views, in source units:
+ * side (z, y), wind (z, |x|) and rear (z, |x|) from above, back (|x|, y) = windows; lamp (|x|, y) = head lamp, copied from the better side; grille (|x|, y), roof (z, |x|) = unpainted parts, tail(c, |x|) = extra tail lamp area.
+ * The windows need outlines because the source has bright reflections baked into them.
+ */
+const carPaint = ({ body, ramp = 0.26, side, wind, rear, back, lamp, lampSide = 1, grille, tail = () => false, roof }) => (c) => {
+  const ax = Math.abs(c.x), n = c.n;
+  if (c.wheel || c.h < 0.1) return [0, c.r, c.g, c.b];
+  const red = c.r - c.g > 0.08;
+  if (tail(c, ax) || (red && c.z < -0.6)) return [0, 0.62 + 0.25 * c.r, 0.05, 0.06];
+  if ((Math.abs(n[0]) > 0.4 && ax < 0.37 && inside(side, c.z, c.y)) || (n[1] > 0.1 && (inside(wind, c.z, ax) || inside(rear, c.z, ax))) || (n[2] < -0.15 && back && c.z < -0.5 && inside(back, ax, c.y)) || (c.h > 0.6 && c.r - c.b > 0.015 && c.r - c.g < 0.02)) return [0, 0.05 + c.r * 0.05, 0.055 + c.g * 0.055, 0.065 + c.b * 0.06];
+  if (roof && n[1] > 0.6 && c.h > 0.85 && inside(roof, c.z, ax)) return [0, 0.045, 0.05, 0.06];
+  if (c.z > 0.55 && lamp && inside(lamp, ax, c.y)) { const q = c.lamp(lampSide); return [0, ...q]; }
+  if (c.z > 0.7 && grille && inside(grille, ax, c.y)) return [0, c.r * 0.6, c.g * 0.6, c.b * 0.62];
+  const l = n[1] > 0.6 && c.h > 0.85 ? body : c.l, m = Math.min(1, Math.max(0, (l - ramp) / 0.14)); return m > 0 ? [m, ...grey(Math.min(1, l / body)).slice(1)] : [0, c.r, c.g, c.b];
+};
 const MODELS = {
   sedan: {
     file: 'silver-sedan-car.glb', L: 4.7, wheels: [[0.597, 0.15], [-0.54, 0.15]], tris: [20000, 2400, 230],
-    paint(c) {
-      const ax = Math.abs(c.x);
-      if (c.wheel || c.h < 0.1) return [0, c.r, c.g, c.b];
-      if (c.z > 0.70 && ax > 0.185 && ax < 0.335 && c.h > 0.415 - 0.1 * (0.3 - ax) + Math.max(0, ax - 0.3) * 0.5 && c.h < 0.455 + 0.33 * (ax - 0.185)) {      // head lamps: the source has them washed out, so draw a dark housing, two projectors and a light strip
-        const d = Math.min(Math.hypot(ax - 0.222, (c.h - 0.442) * 0.626), Math.hypot(ax - 0.272, (c.h - 0.45) * 0.626));
-        if (d < 0.0125) return [0, 0.93, 0.95, 0.98]; if (d < 0.0165) return [0, 0.45, 0.46, 0.48];
-        return c.h > 0.455 + 0.33 * (ax - 0.185) - 0.007 && ax < 0.31 ? [0, 0.62, 0.65, 0.7] : [0, 0.13, 0.14, 0.155];
-      }
-      if (c.z > 0.78 && ax < 0.178 && c.h > 0.35 && c.h < 0.51 && c.l < 0.66) return [0, c.r * 0.6, c.g * 0.6, c.b * 0.62];   // grille
-      if (c.h > 0.58 && c.sat < 0.3 && c.z > -0.8 && c.z < 0.5 && ((c.rough < 0.435 && c.l < 0.76) || c.r - c.b > 0.015 || (c.z < -0.38 && c.z > -0.74 && ax < 0.25 - 0.19 * (c.h - 0.78) && c.l < 0.74))) return [0, 0.05 + c.r * 0.08, 0.055 + c.g * 0.09, 0.065 + c.b * 0.1];   // windows: the source has bright reflections baked in
-      if (c.r - c.g > 0.08) return [0, Math.min(1, c.r * 0.85), c.g * 0.25, c.b * 0.25];                                     // tail lamps
-      const m = Math.min(1, Math.max(0, (c.l - 0.26) / 0.14)); return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.84)).slice(1)] : [0, c.r, c.g, c.b];
-    },
+    paint: carPaint({
+      body: 0.8, lampSide: -1,
+      side: [[0.25, 0.15], [0.15, 0.25], [0.0625, 0.275], [-0.325, 0.27], [-0.475, 0.23], [-0.525, 0.18], [-0.495, 0.12], [-0.1, 0.11], [0.24, 0.105]],
+      wind: [[0.165, -0.1], [0.165, 0], [0.145, 0.24], [0.385, 0.297], [0.45, 0.2], [0.48, 0], [0.48, -0.1]], rear: [[-0.46, -0.1], [-0.46, 0], [-0.465, 0.235], [-0.705, 0.24], [-0.74, 0.15], [-0.745, -0.1]],
+      lamp: [[0.352, 0.008], [0.289, 0.012], [0.193, -0.016], [0.168, -0.04], [0.248, -0.052], [0.335, -0.035]],
+      grille: [[0.012, 0.002], [0.145, 0.002], [0.162, -0.02], [0.14, -0.076], [0.022, -0.076]],
+    }),
+  },
+  suv: {
+    file: 'silver-crossover-suv.glb', L: 4.89, wheels: [[0.57, 0.155], [-0.565, 0.155]], tris: [20000, 2400, 250],
+    paint: carPaint({
+      body: 0.8, ramp: 0.34,
+      side: [[0.275, 0.135], [0.22, 0.205], [0.1375, 0.275], [0.0625, 0.3], [-0.35, 0.3], [-0.5, 0.275], [-0.6375, 0.1875], [-0.6, 0.17], [-0.4, 0.1475], [-0.1, 0.1275], [0.1875, 0.12]],
+      wind: [[0.165, -0.1], [0.165, 0], [0.155, 0.24], [0.445, 0.3], [0.49, 0.2], [0.505, -0.1]], rear: [[-0.77, -0.1], [-0.77, 0], [-0.74, 0.26], [-0.87, 0.27], [-0.885, -0.1]],
+      back: [[-0.1, 0.283], [0.236, 0.283], [0.288, 0.18], [0.26, 0.165], [-0.1, 0.165]], roof: [[0.04, -0.1], [0.04, 0.2], [-0.6, 0.2], [-0.6, -0.1]],
+      lamp: [[0.179, 0.0275], [0.275, 0.047], [0.352, 0.055], [0.344, 0.008], [0.275, -0.019], [0.206, -0.0055]],
+      grille: [[-0.1, 0.032], [0.15, 0.032], [0.186, 0], [0.155, -0.066], [-0.1, -0.066]],
+    }),
+  },
+  suvEv: {
+    file: 'silver-electric-suv.glb', L: 4.89, wheels: [[0.595, 0.155], [-0.6, 0.155]], tris: [20000, 2400, 250],
+    paint: carPaint({
+      body: 0.72,
+      side: [[0.3875, 0.12], [0.25, 0.225], [0.1125, 0.295], [-0.075, 0.3075], [-0.4, 0.3], [-0.5125, 0.2625], [-0.6, 0.1875], [-0.525, 0.1625], [-0.1, 0.13]],
+      wind: [[0.18, -0.1], [0.18, 0], [0.17, 0.25], [0.4375, 0.3175], [0.49, 0.2], [0.5175, -0.1]], rear: [[-0.73, -0.1], [-0.73, 0], [-0.715, 0.235], [-0.7, 0.27], [-0.865, 0.24], [-0.875, -0.1]],
+      back: [[-0.1, 0.27], [0.24, 0.27], [0.28, 0.17], [0.25, 0.158], [-0.1, 0.158]],
+      lamp: [[-0.1, 0.03], [0.345, 0.032], [0.345, 0.004], [-0.1, 0]],
+      tail: (c, ax) => c.z < -0.8 && Math.abs(c.y - 0.102) < 0.011 && ax < 0.36,                                        // full-width light bar
+    }),
+  },
+  kei: {
+    file: 'white-electric-hatchback.glb', L: 3.4, wheels: [[0.57, 0.165], [-0.66, 0.165]], tris: [20000, 2400, 230],
+    paint: carPaint({
+      body: 0.88, ramp: 0.34,
+      side: [[0.43, 0.1075], [0.2875, 0.225], [0.15, 0.32], [0, 0.355], [-0.4, 0.35], [-0.5, 0.3], [-0.6, 0.17], [-0.125, 0.1375], [0.1875, 0.11]],
+      wind: [[0.158, -0.1], [0.158, 0.27], [0.5, 0.345], [0.59, 0.2], [0.62, -0.1]], rear: [[-0.745, -0.1], [-0.745, 0], [-0.735, 0.2], [-0.69, 0.28], [-0.8, 0.305], [-0.84, 0.2], [-0.845, -0.1]],
+      back: [[-0.1, 0.311], [0.283, 0.311], [0.315, 0.18], [0.3, 0.165], [-0.1, 0.165]],
+      lamp: [[0.371, 0.036], [0.302, 0.033], [0.2, 0], [0.234, -0.0275], [0.33, -0.022]],
+      tail: (c, ax) => c.z < -0.7 && ax > 0.24 && c.y > 0.015 && c.y < 0.145 && c.l < 0.76,
+    }),
   },
   bus: {
     file: 'electric-city-bus.glb', L: 10.5, W: 2.55, body: 0.577, wheels: [[0.456, 0.15], [-0.45, 0.15]], cap: 0.80, tris: [20000, 2400, 260],
@@ -50,7 +94,7 @@ async function load(file) {
   const acc = (i) => { const a = j.accessors[i], v = j.bufferViews[a.bufferView], o = (v.byteOffset || 0) + (a.byteOffset || 0), c = { SCALAR: 1, VEC2: 2, VEC3: 3 }[a.type] * a.count, T = { 5126: Float32Array, 5125: Uint32Array, 5123: Uint16Array }[a.componentType]; return new T(bin.buffer.slice(bin.byteOffset + o, bin.byteOffset + o + c * T.BYTES_PER_ELEMENT)); };
   const p = j.meshes[0].primitives[0], m = j.materials[0];
   const img = (t) => { const v = j.bufferViews[j.images[j.textures[t.index].source].bufferView]; return Buffer.from(bin.subarray(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)); };
-  return { pos: acc(p.attributes.POSITION), nor: acc(p.attributes.NORMAL), uv: acc(p.attributes.TEXCOORD_0), idx: new Uint32Array(acc(p.indices)), color: img(m.pbrMetallicRoughness.baseColorTexture), normal: img(m.normalTexture), mr: img(m.pbrMetallicRoughness.metallicRoughnessTexture) };
+  return { pos: acc(p.attributes.POSITION), nor: acc(p.attributes.NORMAL), uv: acc(p.attributes.TEXCOORD_0), idx: new Uint32Array(acc(p.indices)), color: img(m.pbrMetallicRoughness.baseColorTexture), normal: img(m.normalTexture) };
 }
 /** source units -> metres; long bodies are stretched only between / behind the wheels, so wheels stay round */
 function fit(m, K) {
@@ -94,11 +138,16 @@ function dilate(px, full, W, H, steps) {
   }
 }
 async function paintMap(m, K) {
-  const raw = await sharp(m.color).removeAlpha().resize(TEX, TEX).raw().toBuffer(), mr = await sharp(m.mr).removeAlpha().resize(TEX, TEX).raw().toBuffer(), out = new Float32Array(TEX * TEX * 4), full = new Uint8Array(TEX * TEX), S = m.src;
+  const raw = await sharp(m.color).removeAlpha().resize(TEX, TEX).raw().toBuffer(), out = new Float32Array(TEX * TEX * 4), full = new Uint8Array(TEX * TEX), S = m.src;
+  // source colours seen straight from the front (used to copy a head lamp to the other side)
+  const FR = 1400, fr = new Uint32Array(FR * FR), fz = new Float32Array(FR * FR).fill(-1e9), scale = FR / 1.4, front = (x, y) => { const t = fr[Math.min(FR - 1, Math.max(0, (0.7 - y) * scale | 0)) * FR + Math.min(FR - 1, Math.max(0, (x + 0.7) * scale | 0))]; return [raw[t * 3] / 255, raw[t * 3 + 1] / 255, raw[t * 3 + 2] / 255]; };
+  raster(m.idx, FR, FR, (i) => [(S[i * 3] + 0.7) * scale, (0.7 - S[i * 3 + 1]) * scale, S[i * 3 + 2]], (k, a, b, c, w0, w1, w2) => {
+    const u = m.uv[a * 2] * w0 + m.uv[b * 2] * w1 + m.uv[c * 2] * w2, v = m.uv[a * 2 + 1] * w0 + m.uv[b * 2 + 1] * w1 + m.uv[c * 2 + 1] * w2; fr[k] = Math.min(TEX - 1, v * TEX | 0) * TEX + Math.min(TEX - 1, u * TEX | 0);
+  }, fz);
   raster(m.idx, TEX, TEX, (i) => [m.uv[i * 2] * TEX, m.uv[i * 2 + 1] * TEX], (k, a, b, c, w0, w1, w2) => {
-    const at = (o) => S[a * 3 + o] * w0 + S[b * 3 + o] * w1 + S[c * 3 + o] * w2, r = raw[k * 3] / 255, g = raw[k * 3 + 1] / 255, bl = raw[k * 3 + 2] / 255, x = at(0), y = at(1), z = at(2), l = r * 0.3 + g * 0.59 + bl * 0.11, mx = Math.max(r, g, bl);
+    const at = (o) => S[a * 3 + o] * w0 + S[b * 3 + o] * w1 + S[c * 3 + o] * w2, nn = [0, 1, 2].map(o => m.nor[a * 3 + o] * w0 + m.nor[b * 3 + o] * w1 + m.nor[c * 3 + o] * w2), r = raw[k * 3] / 255, g = raw[k * 3 + 1] / 255, bl = raw[k * 3 + 2] / 255, x = at(0), y = at(1), z = at(2), l = r * 0.3 + g * 0.59 + bl * 0.11, mx = Math.max(r, g, bl);
     const wheel = K.wheels.some(([wz, wr]) => Math.hypot(z - wz, y - m.y0 - wr * 0.93) < wr * 0.97);
-    const [mask, R, G, B] = K.paint({ r, g, b: bl, l, sat: mx ? (mx - Math.min(r, g, bl)) / mx : 0, x, y, z, h: (y - m.y0) / m.h, wheel, rough: mr[k * 3 + 1] / 255, metal: mr[k * 3 + 2] / 255 });
+    const [mask, R, G, B] = K.paint({ r, g, b: bl, l, sat: mx ? (mx - Math.min(r, g, bl)) / mx : 0, x, y, z, h: (y - m.y0) / m.h, wheel, n: nn, lamp: (s) => front(Math.abs(x) * s, y) });
     out.set([R * 255, G * 255, B * 255, 255 - 127 * mask], k * 4); full[k] = 1;
   });
   dilate(out, full, TEX, TEX, 10);
