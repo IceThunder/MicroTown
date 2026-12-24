@@ -1,13 +1,13 @@
-// ME 东城区: community places on the large resLow lawns (issue #128).
-// Blocks are picked from plan data (districtId + resLow): a 6 m grid inside the 4 m edge inset must be >= 50% free
-// up to two free rectangles (30 x 24 to 60 x 42 m, outside plan lots) receive different places, starting with
-// (block.i + 2 * block.j) % 3: 0 community sports ground, 1 allotment gardens, 2 picnic green.
-// One merged vertex-coloured solid mesh (castShadow, noCollide) + shared ctx.assets; no per-frame work.
+// Community places on the empty blocks of the districts (issue #128): shared by ME and MW.
+// Blocks are picked from plan data (district + resLow zone): on a 6 m grid inside the 4 m edge inset, at least half must be free. Up to two
+// free rectangles per block (30 x 24 to 60 x 42 m, clear of lots, courts, parking rows and sheds: kit.groundUsed) get different places,
+// taken in turn from the district's list: sports, allotment, picnic, oldGreen (chess tables, round tree seat, drying racks), orchard.
+// One merged vertex-coloured mesh per district + shared ctx.assets; no per-frame work.
 import * as THREE from 'three';
-import { Builder } from '../builder.js';
+import { Builder } from './builder.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
-const CYL = new THREE.CylinderGeometry(1, 1, 1, 8);
+const CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
 const TORUS = new THREE.TorusGeometry(0.23, 0.022, 6, 12);
 const BASE = 0.14, LINE = 0.17, SOIL = 0.24;
 
@@ -202,11 +202,11 @@ function tryBench(kit, ctx, F, doors, placed, u, v, faceU, faceV, stats) {
   stats.props++;
   return true;
 }
-function tryTree(kit, ctx, F, doors, placed, u, v, kind, h, stats) {
+function tryTree(kit, ctx, F, doors, placed, u, v, kind, h, stats, tint = kind === 'maple' ? 0x7ba044 : kind === 'birch' ? 0x8fae49 : 0x6f9f45) {
   const [x, z] = F.map(u, v);
   const bb = F.aabb(u - 0.2, u + 0.2, v - 0.2, v + 0.2);
   if (!canStand(kit, doors, placed, bb, 0.65, 0.5)) return false;
-  ctx.assets?.add?.(kind, x, BASE, z, { ry: kit.rng() * Math.PI * 2, h, tint: kind === 'maple' ? 0x7ba044 : 0x6f9f45, solid: false });
+  ctx.assets?.add?.(kind, x, BASE, z, { ry: kit.rng() * Math.PI * 2, h, tint, solid: false });
   addSolid(kit, placed, bb, BASE, BASE + 2.7);
   stats.props++;
   return true;
@@ -491,23 +491,98 @@ function buildPicnic(kit, ctx, B, F, block, doors, placed, stats) {
   return true;
 }
 
+// ---------------- 3. old-town green ----------------
+const CLOTH = ['#c8453a', '#2f6fb0', '#f2c14e', '#f4f4f0', '#4aa36b'];
+function tryChess(kit, B, F, doors, placed, u, v, stats) {
+  const bb = F.aabb(u - 0.95, u + 0.95, v - 0.95, v + 0.95);
+  if (!canStand(kit, doors, placed, bb, 0.3, 0.9)) return false;
+  const [x, z] = F.map(u, v);
+  cyl(B, x, BASE, z, 0.12, 0.58, COL.dark);
+  lbox(B, F, u, v, 0.70, 0.9, 0.07, 0.9, '#b9b3a6');
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2) lbox(B, F, u - 0.27 + i * 0.18, v - 0.27 + j * 0.18, 0.77, 0.18, 0.012, 0.18, '#4a3a2a');
+  for (const [a, b] of [[0.78, 0], [-0.78, 0], [0, 0.78], [0, -0.78]]) { const [sx, sz] = F.map(u + a, v + b); cyl(B, sx, BASE, sz, 0.17, 0.33, '#8f897c'); }
+  addSolid(kit, placed, bb, BASE, BASE + 0.63);
+  stats.props++;
+  return true;
+}
+function buildOldGreen(kit, ctx, B, F, block, doors, placed, stats) {
+  const { L, S } = F, rw = 2.4, cu = L / 2, cv = S / 2, r = 5.5;
+  const ring = [[0, L, 0, rw], [0, L, S - rw, S], [0, rw, rw, S - rw], [L - rw, L, rw, S - rw]];
+  for (const [u0, u1, v0, v1] of ring) if (freeFrac(kit, F.aabb(u0, u1, v0, v1), 0.45, 3) < 0.8) return false;
+  const con = buildConnector(kit, B, F, block, { u0: 0, u1: L, v0: 0, v1: S });
+  for (const [u0, u1, v0, v1] of ring) lflat(B, F, u0, u1, v0, v1, BASE, COL.pave);
+  // cross paths to a paved square round the old tree
+  lflat(B, F, cu - r, cu + r, cv - r, cv + r, BASE, '#bfb29c');
+  lflat(B, F, cu - 1.1, cu + 1.1, rw, cv - r, BASE, COL.pave); lflat(B, F, cu - 1.1, cu + 1.1, cv + r, S - rw, BASE, COL.pave);
+  lflat(B, F, rw, cu - r, cv - 1.1, cv + 1.1, BASE, COL.pave); lflat(B, F, cu + r, L - rw, cv - 1.1, cv + 1.1, BASE, COL.pave);
+  const seat = F.aabb(cu - 1.7, cu + 1.7, cv - 1.7, cv + 1.7), [tx, tz] = F.map(cu, cv);
+  if (canStand(kit, doors, placed, seat, 0.4, 1.6)) {
+    ctx.assets.add('broadA', tx, BASE + 0.3, tz, { ry: kit.rng() * 6, h: 9.5, tint: 0x5c8f3e, solid: false });
+    B.add(CYL, tx, BASE + 0.2, tz, '#a39c8e', 0, 0, 0, 1.7, 0.4, 1.7); B.add(CYL, tx, BASE + 0.42, tz, COL.wood, 0, 0, 0, 1.75, 0.06, 1.75); B.add(CYL, tx, BASE + 0.45, tz, COL.soil, 0, 0, 0, 1.1, 0.06, 1.1);
+    addSolid(kit, placed, seat, BASE, BASE + 0.48); kit.collider({ minX: tx - 0.4, maxX: tx + 0.4, minZ: tz - 0.4, maxZ: tz + 0.4, y0: BASE, y1: BASE + 3 }); stats.props++;
+  }
+  for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) tryChess(kit, B, F, doors, placed, cu + a * 3.9, cv + b * 3.9, stats);
+  // one quarter each: pergola, drying racks, tree groups
+  const q = [(cu - r + rw) / 2, (cu + r + L - rw) / 2], w = [(rw + cv - 1.1) / 2, (cv + 1.1 + S - rw) / 2];
+  tryPergola(kit, ctx, B, F, doors, placed, q[0] - 3, w[0] - 1.5, stats);
+  for (const dv of [-1.6, 1.6]) {
+    const u0 = q[1] - 3, u1 = q[1] + 3, v = w[1] + dv, bb = F.aabb(u0 - 0.1, u1 + 0.1, v - 0.35, v + 0.35);
+    if (!canStand(kit, doors, placed, bb, 0.3, 1.5)) continue;
+    for (const u of [u0, u1]) { lbox(B, F, u, v, BASE, 0.07, 1.8, 0.07, COL.steel); lbox(B, F, u, v, BASE + 1.72, 0.06, 0.06, 0.7, COL.steel); }
+    lbox(B, F, q[1], v, BASE + 1.74, 6, 0.03, 0.03, COL.steel);
+    for (let k = 0; k < 5; k++) { const h = 0.7 + kit.rng() * 0.5; lbox(B, F, u0 + 0.7 + k * 1.15, v, BASE + 1.74 - h, 0.85, h, 0.03, CLOTH[Math.floor(kit.rng() * CLOTH.length)]); }
+    addSolid(kit, placed, bb, BASE, BASE + 1.85); stats.props++;
+  }
+  for (const [u, v] of [[q[1], w[0]], [q[0], w[1]]]) for (const [a, b] of [[-3.5, 0], [3, 1.5], [0.5, -2.5]]) tryTree(kit, ctx, F, doors, placed, u + a, v + b, kit.rng() < 0.6 ? 'broadA' : 'birch', 5 + kit.rng() * 2, stats);
+  for (const [v, face] of [[rw + 0.55, 1], [S - rw - 0.55, -1]]) for (const u of [L * 0.2, L * 0.8]) tryBench(kit, ctx, F, doors, placed, u, v, 0, face, stats);
+  placeLampsPerimeter(kit, ctx, F, doors, placed, rw + 0.5, rw + 0.5, L - rw - 0.5, S - rw - 0.5, 18, stats);
+  connectorLamps(kit, ctx, F, doors, placed, con, stats);
+  return true;
+}
+
+// ---------------- 4. orchard ----------------
+function buildOrchard(kit, ctx, B, F, block, doors, placed, stats) {
+  const { L, S } = F, con = buildConnector(kit, B, F, block, { u0: 0, u1: L, v0: 0, v1: S }), P = 5.5, blossom = (block.i + block.j) % 2 === 0;
+  const nu = Math.floor((L - 3) / P), nv = Math.floor((S - 3) / P), u0 = (L - (nu - 1) * P) / 2, v0 = (S - (nv - 1) * P) / 2, mid = Math.floor(nv / 2);
+  // mown paths between every second pair of rows, bare soil strips under the trees
+  for (let j = 0; j < nv; j++) if (j !== mid) lflat(B, F, 1, L - 1, v0 + j * P - 0.7, v0 + j * P + 0.7, BASE, '#8a7350');
+  lflat(B, F, 0, L, v0 + mid * P - 1.2, v0 + mid * P + 1.2, BASE, COL.gravel);
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) if (j !== mid)
+    tryTree(kit, ctx, F, doors, placed, u0 + i * P, v0 + j * P, 'broadB', 3.8 + kit.rng() * 0.6, stats, blossom ? 0xf2b3c6 : 0x86a648);
+  // fruit stand at one end of the path: posts, striped awning, crates
+  const su = 3.5, sv = v0 + mid * P - 2.6, bb = F.aabb(su - 1.6, su + 1.6, sv - 0.9, sv + 0.9);
+  if (canStand(kit, doors, placed, bb, 0.3, 1.2)) {
+    for (const a of [-1.5, 1.5]) for (const b of [-0.8, 0.8]) lbox(B, F, su + a, sv + b, BASE, 0.08, 2.1, 0.08, COL.woodD);
+    for (let k = 0; k < 6; k++) lbox(B, F, su - 1.5 + k * 0.6, sv, BASE + 2.1, 0.6, 0.07, 2.2, k % 2 ? '#f4f4f0' : '#c8453a');
+    lbox(B, F, su, sv, BASE, 2.8, 0.75, 0.9, COL.wood);
+    ['#f08a24', '#d8402f', '#78b43a', '#f2c14e'].forEach((c, k) => { lbox(B, F, su - 1.05 + k * 0.7, sv, BASE + 0.75, 0.6, 0.14, 0.7, COL.woodL); lbox(B, F, su - 1.05 + k * 0.7, sv, BASE + 0.85, 0.5, 0.1, 0.6, c); });
+    addSolid(kit, placed, bb, BASE, BASE + 2.2); stats.props++;
+  }
+  for (const u of [L * 0.35, L * 0.7]) tryBench(kit, ctx, F, doors, placed, u, v0 + mid * P + 1.7, 0, -1, stats);
+  for (const u of [L * 0.2, L * 0.52, L * 0.88]) tryLamp(kit, ctx, F, doors, placed, u, v0 + mid * P + 1.6, stats);
+  connectorLamps(kit, ctx, F, doors, placed, con, stats);
+  return true;
+}
+
 // ---------------- entry point ----------------
-export function buildBlocks(kit) {
+const BUILD = { sports: buildSports, allotment: buildAllotment, picnic: buildPicnic, oldGreen: buildOldGreen, orchard: buildOrchard };
+/** types: the district's list of places, e.g. ['sports', 'allotment', 'picnic'] */
+export function buildBlocks(kit, types) {
   const { plan, d } = kit, ctx = kit.ctx, B = new Builder();
-  const t0 = performance.now(), stats = { places: 0, props: 0, tris: 0, byType: [0, 0, 0], at: [] };
+  const t0 = performance.now(), stats = { places: 0, props: 0, tris: 0, byType: {}, at: [] };
   const blocks = plan.blocks.filter(b => b.districtId === d.id && b.zone === 'resLow');
   for (const block of blocks) {
     const G = siteGrid(kit, block);
     if (!G || G.frac < 0.5) continue;
     const doors = (plan.doors || []).filter(o => o.x > block.minX - 4 && o.x < block.maxX + 4 && o.z > block.minZ - 4 && o.z < block.maxZ + 4);
-    const placed = [], first = ((block.i + 2 * block.j) % 3 + 3) % 3;
-    for (let n = 0, built = 0; n < 3 && built < 2; n++) {       // up to two different places per block
-      const type = (first + n) % 3, R = largestRect(G, type === 0 ? 1 : 0.88);   // a court needs clear ground; gardens leave out single beds
+    const placed = [], first = (block.i + 2 * block.j) % types.length;
+    for (let n = 0, built = 0; n < types.length && built < 2; n++) {       // up to two different places per block
+      const type = types[(first + n) % types.length], R = largestRect(G, type === 'sports' ? 1 : 0.88);   // a court needs clear ground; gardens leave out single beds
       if (!R) continue;
       const F = makeFrame(R);
-      const ok = [buildSports, buildAllotment, buildPicnic][type](kit, ctx, B, F, block, doors, placed, stats);
+      const ok = BUILD[type](kit, ctx, B, F, block, doors, placed, stats);
       if (!ok) continue;
-      built++; stats.places++; stats.byType[type]++; stats.at.push([type, Math.round((R.minX + R.maxX) / 2), Math.round((R.minZ + R.maxZ) / 2)]);
+      built++; stats.places++; stats.byType[type] = (stats.byType[type] || 0) + 1; stats.at.push([type, Math.round((R.minX + R.maxX) / 2), Math.round((R.minZ + R.maxZ) / 2)]);
       const c = R.cells;                                         // keep one cell between two places
       for (let j = Math.max(0, c.j - 1); j < Math.min(G.nz, c.j + c.h + 1); j++) for (let i = Math.max(0, c.i - 1); i < Math.min(G.nx, c.i + c.w + 1); i++) G.free[j * G.nx + i] = 2;
     }
@@ -516,7 +591,7 @@ export function buildBlocks(kit) {
   if (g) {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.05 });
     const m = new THREE.Mesh(g, mat);
-    m.name = 'me:blocks'; m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false; m.userData.noCollide = true;
+    m.name = 'places:' + d.key; m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false; m.userData.noCollide = true;
     kit.group.add(m);
   }
   stats.tris = Math.round(B.tris); stats.ms = Math.round(performance.now() - t0);
