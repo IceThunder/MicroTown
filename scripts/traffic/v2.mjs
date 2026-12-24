@@ -1,5 +1,5 @@
 import { generatePlan } from '../../src/plan/cityPlan.js';
-const p = generatePlan({ roadsV2: true });
+const p = generatePlan();
 console.log('roads', p.roads.length, 'ix', p.intersections.length, 'roadsV2', !!p.roadsV2, 'interchanges', p.interchanges?.length, 'boulevards', p.boulevards?.length);
 const kinds = {};
 for (const r of p.roads) {

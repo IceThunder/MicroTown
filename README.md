@@ -48,7 +48,7 @@ npm run plan:stats   # 在 Node 中打印城市规划统计（不需要浏览器
 
 | 命令 | 作用 |
 |---|---|
-| `node scripts/shot.mjs <outDir> overview far` | 截图，并打印绘制调用、三角面数和控制台错误（`QUERY=roads=v2` 附加 URL 参数） |
+| `node scripts/shot.mjs <outDir> overview far` | 截图，并打印绘制调用、三角面数和控制台错误（`QUERY=drive=left` 附加 URL 参数） |
 | `node scripts/inspect.mjs <route.json> <outDir> --dist <绝对路径> --small` | 第一人称巡查：按路线传送、行走、按键、截图，输出遥测数据 |
 
 ## 操作说明
@@ -118,7 +118,7 @@ docs:                AGENTS.md（Agent 合约）、CONTRIBUTING.md（协作流�
 
 **进行中：河道路网重构（[RFC 0001](docs/rfc/0001-river-roads.md)，[#40](https://github.com/IceThunder/MicroTown/issues/40)）**
 
-目标：撤掉 11 座单车道跨河桥，中轴大桥改为双向 8 车道，两岸修双向 6 车道的滨河大道，河上不设十字路口，改用弯道立交。新路网目前在 `?roads=v2` 开关后面，默认关闭。
+目标：撤掉 11 座单车道跨河桥，中轴大桥改为双向 8 车道，两岸修双向 6 车道的滨河大道，河上不设十字路口，改用弯道立交。新路网现在是默认路网；旧路网暂时可用 `?roads=v1` 打开对照，随后删除。
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
@@ -126,8 +126,8 @@ docs:                AGENTS.md（Agent 合约）、CONTRIBUTING.md（协作流�
 | P1 / P1b / P1c | 新路网规划数据、斜交桥、匝道接外侧车道、受保护地块、平面穿越和超短路段修正 | ✅ |
 | P2 / P2b / P2c | 连续弯道路面与标线、+6.5 m 桥梁与匝道、地形公园与亲水平台 | ✅ |
 | P4 / P5 / P6 | 多层碰撞（桥上桥下），沿曲线的附属物与出口标志，细调 | ✅ |
-| P3 | 新路网交通（单行匝道、合流 / 分流、T 字口信号）：48 h 长时间模拟验收中（[#52](https://github.com/IceThunder/MicroTown/issues/52) / [#93](https://github.com/IceThunder/MicroTown/pull/93)） | 🔄 |
-| P7 | 新路网默认开启，删除旧分支（[#56](https://github.com/IceThunder/MicroTown/issues/56)） | ⏳ 等 P3 |
+| P3 | 新路网交通（单行匝道、合流 / 分流、T 字口信号）：48 h 长时间模拟已通过（[#52](https://github.com/IceThunder/MicroTown/issues/52) / [#93](https://github.com/IceThunder/MicroTown/pull/93) / [#124](https://github.com/IceThunder/MicroTown/pull/124)） | ✅ |
+| P7 | 新路网默认开启，删除旧分支（[#56](https://github.com/IceThunder/MicroTown/issues/56)） | 🔄 已默认开启，待删旧分支 |
 
 **进行中：其他**
 - [ ] 私密细节房间扩展：办公室、影院放映厅（[#31](https://github.com/IceThunder/MicroTown/issues/31)）

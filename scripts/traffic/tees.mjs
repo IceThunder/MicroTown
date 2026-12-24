@@ -1,6 +1,6 @@
 import { generatePlan } from '../../src/plan/cityPlan.js';
 import { createSignals } from '../../src/core/signals.js';
-const p = generatePlan({ roadsV2: true });
+const p = generatePlan();
 const sg = createSignals(p);
 console.log('signalised', sg.ids.size);
 const byKind = {};
