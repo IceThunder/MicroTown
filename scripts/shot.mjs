@@ -1,7 +1,7 @@
 // Headless screenshot + error check.
 // Usage: node scripts/shot.mjs [outDir] [preset...]
 //   presets: overview, cbd, river, lake, street, night, station, industrial, or "x,y,z,tx,tz[@hour]"
-// Env SMALL=1 renders 800x450 (faster). Env NOUI=1 hides the HTML UI overlay. Env QUERY='roads=v2' adds URL parameters.
+// Env SMALL=1 renders 800x450 (faster). Env NOUI=1 hides the HTML UI overlay. Env QUERY='drive=left' adds URL parameters.
 // Prints console errors and the module build report. Exit code 1 on page errors.
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
@@ -23,7 +23,7 @@ const PRESETS = {
   nightShop:  '-6,22,226,110,300@20.5',
   far:        '3200,2600,3600,0,0',
 };
-// Env QUERY adds URL parameters, e.g. QUERY='roads=v2&drive=left'
+// Env QUERY adds URL parameters, e.g. QUERY='drive=left'
 const EXTRA = process.env.QUERY ? '&' + process.env.QUERY.replace(/^[?&]/, '') : '';
 const outDir = process.argv[2] || 'shots';
 const wanted = process.argv.slice(3).length ? process.argv.slice(3) : ['overview', 'cbd', 'river'];

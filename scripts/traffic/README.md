@@ -12,6 +12,6 @@
 
 用法提示：
 - 先构建快照：`npx vite build --outDir <ABS>/.scratch/snap`
-- 新路网加 `?roads=v2`，或用 `QUERY=roads=v2`
+- 新路网是默认路网，不用加参数
 - 页面上可以开 `?ovdbg=1` 输出逐操作的重叠日志
 - 部分脚本里可能写死了原 Agent 的路径或参数，使用前请先打开看一下并按需修改

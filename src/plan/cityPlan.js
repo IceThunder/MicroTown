@@ -215,10 +215,10 @@ function inRect(x, z, r, pad = 0) {
   return x > r.minX + pad && x < r.maxX - pad && z > r.minZ + pad && z < r.maxZ - pad;
 }
 
-/** roadsV2 flag: Node `ROADS_V2=1`, browser `?roads=v2`. Default OFF until RFC 0001 P7. */
+/** roadsV2 is the default (RFC 0001 P7). Old network, for comparison only until it is deleted: Node `ROADS_V2=0`, browser `?roads=v1`. */
 export function roadsV2Flag() {
   try { if (typeof process !== 'undefined' && process.env && process.env.ROADS_V2) return process.env.ROADS_V2 !== '0'; } catch (e) { /* browser */ }
-  try { return new URLSearchParams(location.search).get('roads') === 'v2'; } catch (e) { return false; }
+  try { return new URLSearchParams(location.search).get('roads') !== 'v1'; } catch (e) { return true; }
 }
 
 export function generatePlan(seed = SEED, opts = {}) {
