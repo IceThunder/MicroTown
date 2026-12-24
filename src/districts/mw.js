@@ -177,6 +177,7 @@ export async function refine(kit) {
   const counts = {};
   for (const kind in K) {
     const items = inst[kind]; if (!items.length) continue;
+    if (!K[kind].geo) { for (const it of items) ctx.assets.add('lampPark', it.x, it.y, it.z, { h: 3.9, ry: it.ry, solid: false }); counts[kind] = items.length; continue; }
     const m = kit.instanced(K[kind].geo, mat, items, { cast: !!K[kind].cast, receive: false });
     if (K[kind].tint) { const c = new THREE.Color(); items.forEach((it, i) => m.setColorAt(i, c.set(it.tint))); m.instanceColor.needsUpdate = true; }
     triTotal += tris(K[kind].geo) * items.length; meshes++; counts[kind] = items.length;

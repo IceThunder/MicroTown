@@ -10,6 +10,10 @@ export class Builder extends BaseBuilder { constructor() { super('YXZ', true); }
 
 const BOX = new THREE.BoxGeometry(1, 1, 1), CYL8 = new THREE.CylinderGeometry(1, 1, 1, 8), CYL12 = new THREE.CylinderGeometry(1, 1, 1, 12), CONE8 = new THREE.ConeGeometry(1, 1, 8);
 
+/** ctx.assets of the current SE refine (set by setAssets): shared CC0 models for trees, benches and lamps */
+let ASSETS = null;
+export function setAssets(a) { ASSETS = a; }
+
 /** rotated local frame: local (lx, lz) -> world, boxes given by centre + size, y relative to the base y */
 export class Local {
   constructor(B, E, scr, x, y, z, ry) { this.B = B; this.E = E; this.scr = scr; this.x = x; this.y = y; this.z = z; this.ry = ry; this.c = Math.cos(ry); this.s = Math.sin(ry); }
@@ -18,6 +22,8 @@ export class Local {
   /** tilted slab: pitch about the local x axis (positive = front edge lower) */
   slab(lx, lz, y, sx, th, sz, col, pitch, em = false) { const [x, z] = this.w(lx, lz); (em ? this.E : this.B).add(BOX, x, this.y + y, z, col, pitch, this.ry, 0, sx, th, sz); }
   cyl(lx, lz, y0, r, h, col, em = false, hi = false) { const [x, z] = this.w(lx, lz); (em ? this.E : this.B).add(hi ? CYL12 : CYL8, x, this.y + y0 + h / 2, z, col, 0, 0, 0, r, h, r); }
+  /** shared model at a local offset (front +z); ry adds to the frame rotation; solid: false, the caller registers its collider */
+  asset(kind, lx, ly, lz, opts = {}) { const [x, z] = this.w(lx, lz); ASSETS.add(kind, x, this.y + ly, z, { solid: false, ...opts, ry: this.ry + (opts.ry || 0) }); }
   cone(lx, lz, y0, r, h, col) { const [x, z] = this.w(lx, lz); this.B.add(CONE8, x, this.y + y0 + h / 2, z, col, 0, this.ry, 0, r, h, r); }
   pipeX(x0, x1, lz, y, r, col) { const [x, z] = this.w((x0 + x1) / 2, lz); this.B.add(CYL8, x, this.y + y, z, col, 0, this.ry, Math.PI / 2, r, x1 - x0, r); }   // pipe along local x
   wheel(lx, lz, y, r, th, col) { const [x, z] = this.w(lx, lz); this.B.add(CYL12, x, this.y + y, z, col, 0, this.ry, Math.PI / 2, r, th, r); }   // axis along local x
@@ -180,8 +186,8 @@ export function birdHide(L, cell) {      // small timber hide with roof + sign, 
   L.sign(0, -1.3, 1.0, 1.6, 0.8, cell);
 }
 export function estuarySign(L, cell) { L.box(-0.8, 0, 0, 0.12, 2.3, 0.12, C.woodD); L.box(0.8, 0, 0, 0.12, 2.3, 0.12, C.woodD); L.box(0, 0, 1.2, 1.8, 1.0, 0.1, '#e8f0e8'); L.sign(0, 0.06, 1.7, 1.7, 0.85, cell); L.sign(0, -0.06, 1.7, 1.7, 0.85, cell, true); }
-export function lampPost(L) { L.cyl(0, 0, 0, 0.08, 4.2, C.dark); L.box(0, 0.3, 4.1, 0.15, 0.15, 0.7, C.dark); L.box(0, 0.6, 4.0, 0.3, 0.1, 0.3, C.glowW, true); }
-export function benchP(L) { L.box(0, 0, 0.42, 1.7, 0.06, 0.5, C.wood); L.box(0, -0.22, 0.6, 1.7, 0.4, 0.05, C.wood); for (const x of [-0.7, 0.7]) L.box(x, 0, 0, 0.08, 0.42, 0.45, C.dark); }
+export function lampPost(L) { L.asset('lampPark', 0, 0, 0, { h: 4.2 }); }
+export function benchP(L) { L.asset('bench', 0, 0, 0, { s: 1.2 }); }
 
 // ---------------- Taoist incense-street parts (Chinese, no Japanese elements) ----------------
 /** 牌坊: a three-bay timber-and-stone gate, opening along local x (width w), signs on both faces */
@@ -219,5 +225,5 @@ export function bagua(L) {      // paving disc: round stone with a ring and red/
   L.cyl(0, 0, 0, 5.6, 0.05, '#b9b3a4', false, true); L.cyl(0, 0, 0.05, 4.6, 0.03, '#8a8578', false, true); L.cyl(0, 0, 0.08, 2.4, 0.03, '#1f1f1f', false, true);
   L.box(0, 0.6, 0.11, 1.0, 0.03, 1.2, '#d8d4c8'); L.cyl(0, -0.6, 0.11, 0.55, 0.03, '#d8d4c8', false, true); L.cyl(0, 0.6, 0.11, 0.35, 0.03, '#1f1f1f', false, true);
 }
-export function cypress(L) { L.cyl(0, 0, 0, 0.18, 1.4, '#5a4a38'); L.cone(0, 0, 1.2, 1.1, 3.6, C.cypress); L.cone(0, 0, 3.4, 0.8, 2.6, '#3a6a44'); }
+export function cypress(L) { L.asset('pineB', 0, 0, 0, { h: 6 }); }
 export function bambooClump(L, rnd) { for (let i = 0; i < 9; i++) { const x = (rnd() - 0.5) * 1.6, z = (rnd() - 0.5) * 1.6, h = 3.5 + rnd() * 2; L.cyl(x, z, 0, 0.05, h, C.bamboo); L.cone(x, z, h - 1.2, 0.35, 1.3, '#4f9040'); } }

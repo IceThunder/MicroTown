@@ -25,7 +25,7 @@ export function makeAtlas() {
   return tex;
 }
 
-const K = { stone: 0xb9b4a8, stone2: 0x8f8c84, green: 0x4f9a43, green2: 0x3a7d3a, leaf: 0x7fbf5a, ginkgo: 0xe2c640, ginkgo2: 0xc9b238, wood: 0x9a7248, wood2: 0x6f4e32, red: 0xb3261e, dark: 0x2e3a33, steel: 0x8b9298, gold: 0xd9b34f, yellow: 0xe8b820, white: 0xf0eee6, teal: 0x1f9d8f };
+const K = { stone: 0xb9b4a8, stone2: 0x8f8c84, green: 0x4f9a43, green2: 0x3a7d3a, leaf: 0x7fbf5a, wood: 0x9a7248, wood2: 0x6f4e32, red: 0xb3261e, dark: 0x2e3a33, steel: 0x8b9298, gold: 0xd9b34f, yellow: 0xe8b820, white: 0xf0eee6, teal: 0x1f9d8f };
 const CRATE = [0xd8452f, 0x5fae3c, 0xf0a030, 0xf2d24a, 0x8a3fa0, 0xe8e0c8];
 const AWN = [[0xd8452f, 0xf3ead2], [0x2f8f3a, 0xf3ead2], [0xe8a020, 0xf3ead2], [0x2f6fb8, 0xf3ead2]];
 
@@ -49,21 +49,15 @@ export const PROPS = {
     g.box(0.0, 1.55, 0.37, 0.7, 0.3, 0.02, 0x9fe8ff, true); g.box(0, 1.9, 0, 3.0, 0.08, 0.8, K.teal);
     g.box(-0.9, 1.95, 0.3, 1.6, 0.5, 0.03, K.teal); g.sign(2, -0.9, 2.2, 0.33, 1.6, 0.5);
   } },
-  bench: { fp: [-0.95, 0.95, -0.3, 0.32], r: 0.5, h: 0.9, len: 1.9, draw(g) {
-    g.box(0, 0.42, 0.04, 1.8, 0.06, 0.5, K.wood); g.box(0, 0.62, -0.2, 1.8, 0.36, 0.05, K.wood);
-    for (const x of [-0.8, 0.8]) g.box(x, 0, 0.04, 0.08, 0.42, 0.44, K.dark);
-  } },
+  bench: { fp: [-0.95, 0.95, -0.3, 0.32], r: 0.5, h: 0.9, len: 1.9, draw(g) { g.asset('bench', 0, 0, 0, { s: 1.2 }); } },
   planter: { fp: [-0.65, 0.65, -0.65, 0.65], r: 0.7, h: 0.8, len: 1.4, draw(g, rng) {
     g.cyl(0, 0, 0, 0.6, 0.5, K.stone); g.cyl(0, 0.5, 0, 0.5, 0.06, 0x5a4636); g.ball(0, 0.85, 0, 0.42, K.green, 0.9);
-    for (let i = 0; i < 4; i++) g.ball(-0.3 + (i % 2) * 0.6, 0.95 + (i >> 1) * 0.1, -0.2 + (i >> 1) * 0.4, 0.1, [0xe98aa8, 0xf6d24a, 0xffffff, 0xd96ad0][Math.floor(rng() * 4)]);
+    for (let i = 0; i < 4; i++) { rng(); g.asset(i % 2 ? 'flowerA' : 'flowerB', -0.3 + (i % 2) * 0.6, 0.5, -0.2 + (i >> 1) * 0.4, { h: 0.45 }); }
   } },
   ginkgo: { fp: [-0.4, 0.4, -0.4, 0.4], r: 0.45, h: 3.4, len: 3.0, draw(g) {
-    g.cyl(0, 0, 0, 0.18, 3.4, 0x6b5a48); g.ball(0, 4.5, 0, 1.9, K.ginkgo, 0.85); g.ball(0.8, 3.8, 0.3, 1.1, K.ginkgo2, 1); g.ball(-0.8, 3.7, -0.3, 1.0, K.ginkgo, 1); g.box(0, 0, 0, 1.1, 0.1, 1.1, K.stone2);
+    g.asset('birch', 0, 0, 0, { h: 6.5, tint: 0xd8b63c }); g.box(0, 0, 0, 1.1, 0.1, 1.1, K.stone2);
   } },
-  lamp: { fp: [-0.2, 0.2, -0.2, 0.3], r: 0.25, h: 4.0, len: 0.8, draw(g) {   // community lamp: warm globe pair
-    g.cyl(0, 0, 0, 0.12, 0.3, K.dark); g.cyl(0, 0.3, 0, 0.05, 3.5, K.dark); g.box(0, 3.75, 0.2, 0.05, 0.05, 0.5, K.dark);
-    g.ball(0, 3.55, 0.45, 0.2, 0xfff0c8, 1, false, true); g.ball(0, 3.85, 0, 0.18, 0xfff0c8, 1, false, true);
-  } },
+  lamp: { fp: [-0.2, 0.2, -0.2, 0.3], r: 0.25, h: 4.0, len: 0.8, draw(g) { g.asset('lampPark', 0, 0, 0, { h: 4.0 }); } },
   rack: { fp: [-1.3, 1.3, -0.35, 0.35], r: 0.6, h: 1.1, len: 2.7, draw(g, rng) {
     g.box(0, 0, 0, 2.5, 0.04, 0.5, K.dark);
     for (let i = 0; i < 4; i++) { const x = -0.95 + i * 0.63; g.box(x, 0.05, 0, 0.1, 0.5, 0.9, [0xdfe3e6, 0x3b6fb6, 0xc9453a, 0xe8c445][Math.floor(rng() * 4)]); g.box(x, 0.55, 0, 0.1, 0.45, 0.05, K.dark); g.box(x, 0.12, 0.3, 0.06, 0.45, 0.3, 0x222222); g.box(x, 0.12, -0.3, 0.06, 0.45, 0.3, 0x222222); }

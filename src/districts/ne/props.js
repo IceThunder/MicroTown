@@ -25,7 +25,7 @@ export function makeAtlas() {
   return tex;
 }
 
-const K = { stone: 0xc9c2b2, stone2: 0x9a968c, green: 0x4f9a43, leaf: 0x7fbf5a, blossom: 0xf2a9c4, blossom2: 0xe88aae, wood: 0xa47a52, wood2: 0x6f4e32, dark: 0x2e3a33, steel: 0x8b9298, white: 0xf4f1ea, teal: 0x2a9db0, cream: 0xf6e8c8 };
+const K = { stone: 0xc9c2b2, stone2: 0x9a968c, green: 0x4f9a43, leaf: 0x7fbf5a, wood: 0xa47a52, wood2: 0x6f4e32, dark: 0x2e3a33, steel: 0x8b9298, white: 0xf4f1ea, teal: 0x2a9db0, cream: 0xf6e8c8 };
 const PARA = [0xe05a4a, 0x3a8fd0, 0xf2b630, 0x4fae6a, 0xf0f0ea];
 const PASTEL = [0xffffff, 0xffe0ec, 0xe0f0ff, 0xfff4c8];
 
@@ -40,21 +40,19 @@ export const PROPS = {
   cafeBoard: { fp: [-0.4, 0.4, -0.3, 0.3], r: 0.4, h: 1.1, len: 0.9, draw(g) {
     g.box(0, 0, 0.08, 0.75, 1.0, 0.06, K.dark); g.box(0, 0, -0.18, 0.06, 0.95, 0.06, K.dark); g.sign(1, 0, 0.52, 0.115, 0.66, 0.66);
   } },
-  bench: { fp: [-0.95, 0.95, -0.3, 0.32], r: 0.5, h: 0.9, len: 1.9, draw(g) {
-    g.box(0, 0.42, 0.04, 1.8, 0.06, 0.5, K.wood); g.box(0, 0.62, -0.2, 1.8, 0.36, 0.05, K.wood);
-    for (const x of [-0.8, 0.8]) g.box(x, 0, 0.04, 0.08, 0.42, 0.44, K.dark);
-  } },
+  bench: { fp: [-0.95, 0.95, -0.3, 0.32], r: 0.5, h: 0.9, len: 1.9, draw(g) { g.asset('bench', 0, 0, 0, { s: 1.2 }); } },
   flowers: { fp: [-1.3, 1.3, -0.35, 0.35], r: 0.5, h: 0.7, len: 2.7, draw(g, rng) {
     g.box(0, 0, 0, 2.5, 0.35, 0.65, K.stone); g.box(0, 0.35, 0, 2.3, 0.05, 0.5, 0x4a3a2a);
-    for (let i = 0; i < 9; i++) g.ball(-1.0 + i * 0.25, 0.5, (rng() - 0.5) * 0.25, 0.14, [0xf07aa6, 0xffd24a, 0xffffff, 0xb784d6, 0xff8a5a][Math.floor(rng() * 5)]);
+    // 9 slots as before (same rng calls); flowers stand on every other slot: 5 per bed
+    for (let i = 0; i < 9; i++) {
+      const z = (rng() - 0.5) * 0.25; rng();
+      if (i % 2 === 0) g.asset(['flowerA', 'flowerB', 'flowerC'][(i >> 1) % 3], -1.0 + i * 0.25, 0.4, z, { h: 0.45 });
+    }
   } },
   blossom: { fp: [-0.4, 0.4, -0.4, 0.4], r: 0.45, h: 3.4, len: 3.0, draw(g) {   // cherry tree
-    g.cyl(0, 0, 0, 0.17, 3.4, 0x5a4636); g.ball(0, 4.4, 0, 1.9, K.blossom, 0.8); g.ball(0.8, 3.7, 0.3, 1.1, K.blossom2, 1); g.ball(-0.8, 3.6, -0.3, 1.0, K.blossom, 1); g.box(0, 0, 0, 1.1, 0.1, 1.1, K.stone2);
+    g.asset('broadB', 0, 0, 0, { h: 5.5, tint: 0xf3b3c8 }); g.box(0, 0, 0, 1.1, 0.1, 1.1, K.stone2);
   } },
-  lamp: { fp: [-0.2, 0.2, -0.2, 0.3], r: 0.25, h: 4.0, len: 0.8, draw(g) {
-    g.cyl(0, 0, 0, 0.12, 0.3, K.dark); g.cyl(0, 0.3, 0, 0.05, 3.4, K.teal); g.box(0, 3.7, 0.15, 0.05, 0.05, 0.4, K.teal);
-    g.ball(0, 3.55, 0.35, 0.2, 0xfff0d0, 1, false, true); g.ball(0, 3.9, 0, 0.17, 0xfff0d0, 1, false, true);
-  } },
+  lamp: { fp: [-0.2, 0.2, -0.2, 0.3], r: 0.25, h: 4.0, len: 0.8, draw(g) { g.asset('lampPark', 0, 0, 0, { h: 4.0 }); } },
   signpost: { fp: [-0.5, 0.5, -0.12, 0.16], r: 0.4, h: 2.2, len: 1.2, draw(g) {
     g.box(-0.4, 0, 0, 0.07, 2.0, 0.07, K.dark); g.box(0.4, 0, 0, 0.07, 2.0, 0.07, K.dark); g.box(0, 0.95, -0.02, 0.9, 0.9, 0.05, K.dark); g.sign(0, 0, 1.4, 0.07, 0.8, 0.8);
   } },
