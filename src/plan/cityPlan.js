@@ -36,7 +36,6 @@ export const LEVELS = {
   riverBed: -6.0,
   lakeWater: -1.2,
   lakeBed: -4.0,
-  bridgeDeck: 0.6,       // bridge road surface (slight hump allowed up to +2)
   railDeck: 9.0,         // elevated railway (高架) deck top
 };
 
@@ -103,7 +102,7 @@ export const GENERIC_USES = [
 ];
 
 // Zones rendered as open space by src/world/parks.js
-export const PARK_ZONES = new Set(['park', 'riverside', 'lakePark', 'interchange']); // 'interchange' (roadsV2 only): grass + trees inside ramp loops
+export const PARK_ZONES = new Set(['park', 'riverside', 'lakePark', 'interchange']); // 'interchange': grass + trees inside ramp loops
 
 // =====================================================================
 //  Geometry helpers
@@ -215,14 +214,7 @@ function inRect(x, z, r, pad = 0) {
   return x > r.minX + pad && x < r.maxX - pad && z > r.minZ + pad && z < r.maxZ - pad;
 }
 
-/** roadsV2 is the default (RFC 0001 P7). Old network, for comparison only until it is deleted: Node `ROADS_V2=0`, browser `?roads=v1`. */
-export function roadsV2Flag() {
-  try { if (typeof process !== 'undefined' && process.env && process.env.ROADS_V2) return process.env.ROADS_V2 !== '0'; } catch (e) { /* browser */ }
-  try { return new URLSearchParams(location.search).get('roads') !== 'v1'; } catch (e) { return true; }
-}
-
 export function generatePlan(seed = SEED, opts = {}) {
-  const V2 = !!(opts.roadsV2 ?? roadsV2Flag());
   const rng = mulberry32(seed);
   const lines = []; // centre-line coordinates, shared for x and z
   for (let i = 0; i <= N_CELLS; i++) lines.push(-HALF + i * CELL);
@@ -272,7 +264,7 @@ export function generatePlan(seed = SEED, opts = {}) {
   for (let i = 0; i <= N_CELLS; i++)
     for (let j = 0; j < N_CELLS; j++) addSeg(ixId(i, j), ixId(i, j + 1), roadTypeForIndex(i), 'z');
 
-  // Pass 2: group consecutive bridge segments; a valid bridge starts and ends on dry land.
+  // Pass 2: group consecutive river segments into crossings; a valid one starts and ends on dry land (riverRoads.js turns the arterial ones into bridges).
   const groups = [];
   {
     const used = new Set();
@@ -294,37 +286,6 @@ export function generatePlan(seed = SEED, opts = {}) {
     }
   }
 
-  // Pass 3: final road list
-  const roads = [];
-  for (const c of cand) {
-    if (c.dropped) continue;
-    const { a, b, type, axis } = c;
-    const spec = ROAD_TYPES[type];
-    c.id = roads.length;
-    roads.push({
-      id: c.id, type, axis, // axis 'x' = runs east-west, 'z' = runs north-south
-      a: { x: a.x, z: a.z }, b: { x: b.x, z: b.z }, // a is always west/north of b
-      from: a.id, to: b.id,
-      width: spec.width, carriageway: spec.carriageway, lanes: spec.lanes, sidewalk: spec.sidewalk,
-      length: Math.hypot(b.x - a.x, b.z - a.z),
-      isBridge: c.isBridge,
-      hasRailAbove: axis === 'x' && a.z === RAILWAY.z,
-      // ---- road data v2 (RFC 0001 B.6): optional fields, defaults == the legacy grid semantics (see AGENTS.md "道路数据 v2")
-      dir: { x: (b.x - a.x) / Math.hypot(b.x - a.x, b.z - a.z), z: (b.z - a.z) / Math.hypot(b.x - a.x, b.z - a.z) }, // unit a->b
-      kind: 'grid',
-      ya: c.isBridge ? LEVELS.bridgeDeck : LEVELS.road, yb: c.isBridge ? LEVELS.bridgeDeck : LEVELS.road, // surface height at a / b
-      lanesF: spec.lanes / 2, lanesB: spec.lanes / 2, // lanes per direction (F = a->b)
-      median: 0, speed: spec.speed,
-      oneway: 0, structure: c.isBridge ? 'bridge' : 'grade',
-    });
-    a.roads.push(c.id); b.roads.push(c.id);
-  }
-  const bridges = groups.map((g, id) => ({
-    id, type: g[0].type, axis: g[0].axis, width: ROAD_TYPES[g[0].type].width,
-    a: { x: g[0].a.x, z: g[0].a.z }, b: { x: g[g.length - 1].b.x, z: g[g.length - 1].b.z },
-    roadIds: g.map(q => q.id), hasRailAbove: g[0].axis === 'x' && g[0].a.z === RAILWAY.z,
-  }));
-
   // ---------------- Blocks ----------------
   const halfW = (i) => ROAD_TYPES[roadTypeForIndex(i)].width / 2;
   const blocks = [];
@@ -338,7 +299,7 @@ export function generatePlan(seed = SEED, opts = {}) {
     }
   }
   const blockAt = (i, j) => blocks[j * N_CELLS + i];
-  if (V2) widenB4Blocks(blocks, { lines, N_CELLS }); // RFC 0001 B.3: the 8-lane bridge + approaches (x -840..-360) widen the blocks beside z = 0
+  widenB4Blocks(blocks, { lines, N_CELLS }); // RFC 0001 B.3: the 8-lane bridge + approaches (x -840..-360) widen the blocks beside z = 0
 
   // ---------------- Zoning ----------------
   const blockTouchesRiver = (b) => {
@@ -664,33 +625,28 @@ export function generatePlan(seed = SEED, opts = {}) {
   const compounds = planCompounds({ blocks, lots, landmarks, sites: transitSites, houseBlocks, seed, N_CELLS,
     distToRiver, riverHalf: RIVER.halfWidth, roadClass: roadTypeForIndex, m2PerPerson: PROFILE.M2_PER_PERSON, target: COMPOUND_TARGET });
 
-  // roadsV2 (RFC 0001 P1): rebuild the road graph (boulevards, bridges, interchanges), then clip blocks / lots against it.
+  // RFC 0001 P1: build the road graph from the grid nodes and river crossings (boulevards, bridges, interchanges), then clip blocks / lots against it.
   // Runs before the offices / lot landmarks so nothing refers to a removed lot; draws no random numbers.
-  let v2 = null;
-  if (V2) {
-    const protectedRects = lots.filter(l => l.landmarkId !== null || l.use === 'compound').map(l => ({ id: l.id, lotId: l.id, kind: l.use === 'compound' ? 'compound' : 'landmark', minX: l.minX, maxX: l.maxX, minZ: l.minZ, maxZ: l.maxZ }));
-    v2 = buildRoadsV2({ intersections, groups, lines, ixId, ROAD_TYPES, LEVELS, HALF, CELL, N_CELLS, RIVER, LAKE, riverPoints, distToRiver, riverSide, lakeNorm,
-      inRect, roadTypeForIndex, drivingSide: opts.drivingSide || getRegion().drivingSide, protectedRects });
-    const residentsOfLot = (l) => l.use === 'compound' ? compounds[l.compoundId - 1].towers.filter(t => t.lotId === l.id).reduce((q, t) => q + t.residents, 0)
-      : l.use === 'house' ? PROFILE.HOUSE_RESIDENTS
-      : categoryOfUse(l.use) === 'residential' ? Math.round((PROFILE.lotGfa(l) - (l.use === 'mixed' ? PROFILE.MIXED_SHOP_SHARE * PROFILE.lotGfa(l) / l.floors : 0)) / PROFILE.M2_PER_PERSON) : 0;
-    clipBlocksAndLots({ blocks, lots, landmarks, compounds, HALF, LAKE, inRect, riverPoints, distToRiver, shopUnitsOf, residentsOfLot }, v2);
-    // v2 replaces the legacy graph in place (the arrays are shared with `plan`)
-    roads.length = 0; roads.push(...v2.roads);
-    bridges.length = 0; bridges.push(...v2.bridges);
-    // compact the lots removed by the clip (ids stay dense; blocks / landmarks / compounds follow)
-    const keepL = lots.filter(l => !l.drop), remapL = new Map();
-    keepL.forEach((l, i) => remapL.set(l.id, i));
-    // key of the random draws below: lots removed inland still count, so removing one does not reshuffle the whole city (#114)
-    { let key = 0; for (const l of lots) { if (!l.drop) l.drawKey = key++; else if (l.keepKey) key++; } }
-    for (const b of blocks) b.lots = [];
-    keepL.forEach((l, i) => { l.id = i; blocks[l.blockId].lots.push(i); });
-    for (const lm of landmarks) if (lm.lotId != null) lm.lotId = remapL.get(lm.lotId);
-    for (const c of compounds) { c.lotIds = c.lotIds.map(id => remapL.get(id)); for (const t of c.towers) t.lotId = remapL.get(t.lotId); }
-    lots.length = 0; lots.push(...keepL);
-    v2.remapLot = remapL;
-    for (const b of v2.boulevards) b.protectedSites = b.protectedSites.map(id => remapL.get(id)).filter(id => id !== undefined);
-  }
+  const protectedRects = lots.filter(l => l.landmarkId !== null || l.use === 'compound').map(l => ({ id: l.id, lotId: l.id, kind: l.use === 'compound' ? 'compound' : 'landmark', minX: l.minX, maxX: l.maxX, minZ: l.minZ, maxZ: l.maxZ }));
+  const v2 = buildRoadsV2({ intersections, groups, lines, ixId, ROAD_TYPES, LEVELS, HALF, CELL, N_CELLS, RIVER, LAKE, riverPoints, distToRiver, riverSide, lakeNorm,
+    inRect, roadTypeForIndex, drivingSide: opts.drivingSide || getRegion().drivingSide, protectedRects });
+  const { roads, bridges } = v2;
+  const residentsOfLot = (l) => l.use === 'compound' ? compounds[l.compoundId - 1].towers.filter(t => t.lotId === l.id).reduce((q, t) => q + t.residents, 0)
+    : l.use === 'house' ? PROFILE.HOUSE_RESIDENTS
+    : categoryOfUse(l.use) === 'residential' ? Math.round((PROFILE.lotGfa(l) - (l.use === 'mixed' ? PROFILE.MIXED_SHOP_SHARE * PROFILE.lotGfa(l) / l.floors : 0)) / PROFILE.M2_PER_PERSON) : 0;
+  clipBlocksAndLots({ blocks, lots, landmarks, compounds, HALF, LAKE, inRect, riverPoints, distToRiver, shopUnitsOf, residentsOfLot }, v2);
+  // compact the lots removed by the clip (ids stay dense; blocks / landmarks / compounds follow)
+  const keepL = lots.filter(l => !l.drop), remapL = new Map();
+  keepL.forEach((l, i) => remapL.set(l.id, i));
+  // key of the random draws below: lots removed inland still count, so removing one does not reshuffle the whole city (#114)
+  { let key = 0; for (const l of lots) { if (!l.drop) l.drawKey = key++; else if (l.keepKey) key++; } }
+  for (const b of blocks) b.lots = [];
+  keepL.forEach((l, i) => { l.id = i; blocks[l.blockId].lots.push(i); });
+  for (const lm of landmarks) if (lm.lotId != null) lm.lotId = remapL.get(lm.lotId);
+  for (const c of compounds) { c.lotIds = c.lotIds.map(id => remapL.get(id)); for (const t of c.towers) t.lotId = remapL.get(t.lotId); }
+  lots.length = 0; lots.push(...keepL);
+  v2.remapLot = remapL;
+  for (const b of v2.boulevards) b.protectedSites = b.protectedSites.map(id => remapL.get(id)).filter(id => id !== undefined);
 
   // Offices (quota 22 = 17 here + 5 banks): CBD towers nearest the centre, a few in the business zone
   {
@@ -889,7 +845,7 @@ export function generatePlan(seed = SEED, opts = {}) {
 
   const plan = {
     seed, CELL, N_CELLS, WORLD_SIZE, HALF, LEVELS, ROAD_TYPES,
-    ...(V2 ? roadsV2Plan(v2, LEVELS, ROAD_TYPES) : {}),
+    ...roadsV2Plan(v2, LEVELS, ROAD_TYPES),
     lines, intersections, roads, bridges, blocks, lots, landmarks, compounds,
     river: { ...RIVER, points: riverPoints },
     lake: LAKE,

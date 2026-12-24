@@ -84,7 +84,7 @@ export function planViaducts(plan, opts = {}) {
     c.len = cum;
     // roadsV2 P6 (#55): identify single-chord elevated attach links (traffic connectors inside the main bridge deck)
     // and smoothly blend ramp chain noses to flush-match the main deck (0.03 m separation, <= 0.05 m step, zero z-fighting).
-    if (plan.roadsV2 && c.roads[0].kind === 'ramp') {
+    if (c.roads[0].kind === 'ramp') {
       const nodes = plan.intersections;
       const r0 = c.roads[0], rLast = c.roads[c.roads.length - 1];
       const nf = nodes[r0.from], nt = nodes[rLast.to];

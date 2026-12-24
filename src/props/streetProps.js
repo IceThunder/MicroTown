@@ -108,10 +108,9 @@ export function buildStreetProps(ctx) {
   }
   const phaseOf = (road, spacing, salt) => hash2(road.id, salt, SEED) * spacing;
 
-  // roadsV2 (RFC 0001 P5): elevated roads (bridge / viaduct / ramp decks) are NOT street-level roads: grid furniture skips them,
-  // the V2 sections below (deck lights, ramp trees ...) handle them. With the flag off grade() is always true (output unchanged).
-  const V2 = !!plan.roadsV2;
-  const grade = (r) => !V2 || !r.structure || r.structure === 'grade';
+  // RFC 0001 P5: elevated roads (bridge / viaduct / ramp decks) are NOT street-level roads: grid furniture skips them,
+  // the curved-road sections below (deck lights, ramp trees ...) handle them.
+  const grade = (r) => !r.structure || r.structure === 'grade';
   const arterialish = (r) => !r.isBridge && grade(r) && (r.type === 'arterial' || r.type === 'avenue');
 
   // ------------------------------------------------------------------
@@ -127,8 +126,8 @@ export function buildStreetProps(ctx) {
       const k = i + ',' + j; let a = keepGrid.get(k); if (!a) keepGrid.set(k, a = []); a.push(q);
     }
   };
-  // roadsV2: piers, embankment walls and low parapets of the new decks / ramps (registered by roads/viaducts.js, built before this module)
-  if (plan.roadsV2) for (const b of ctx.colliders || []) {
+  // piers, embankment walls and low parapets of the new decks / ramps (registered by roads/viaducts.js, built before this module)
+  for (const b of ctx.colliders || []) {
     if ((b.role === 'pier' || b.role === 'wall' || b.role === 'rail' || b.role === 'lrtPier') && b.y0 < 3.5 && b.y1 > 0.2) addKeep({ x0: b.minX, x1: b.maxX, z0: b.minZ, z1: b.maxZ }, 0.6);
   }
   try { for (const r of metroEntranceRects(plan)) addKeep(r, 1); for (const r of HOLLOW_S4_KEEPOUT) addKeep(r, 1); } catch (e) { console.warn('[streetProps] trench keep-out', e); }
@@ -139,15 +138,11 @@ export function buildStreetProps(ctx) {
     nLanes++;
   }
   const hit = (x, z, pad) => {
-    if (V2) {   // roadsV2: look in every grid cell the padded point touches (the legacy single-cell lookup missed lanes that end just across a cell border)
-      for (let i = Math.floor((x - pad) / KEY_CELL); i <= Math.floor((x + pad) / KEY_CELL); i++) for (let j = Math.floor((z - pad) / KEY_CELL); j <= Math.floor((z + pad) / KEY_CELL); j++) {
-        const a = keepGrid.get(i + ',' + j); if (!a) continue;
-        for (const q of a) if (x > q.x0 - pad && x < q.x1 + pad && z > q.z0 - pad && z < q.z1 + pad) return true;
-      }
-      return false;
+    // look in every grid cell the padded point touches (lanes may end just across a cell border)
+    for (let i = Math.floor((x - pad) / KEY_CELL); i <= Math.floor((x + pad) / KEY_CELL); i++) for (let j = Math.floor((z - pad) / KEY_CELL); j <= Math.floor((z + pad) / KEY_CELL); j++) {
+      const a = keepGrid.get(i + ',' + j); if (!a) continue;
+      for (const q of a) if (x > q.x0 - pad && x < q.x1 + pad && z > q.z0 - pad && z < q.z1 + pad) return true;
     }
-    const a = keepGrid.get(Math.floor(x / KEY_CELL) + ',' + Math.floor(z / KEY_CELL)); if (!a) return false;
-    for (const q of a) if (x > q.x0 - pad && x < q.x1 + pad && z > q.z0 - pad && z < q.z1 + pad) return true;
     return false;
   };
   const SHIFTS = [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3, 3.5, -3.5, 4, -4];
@@ -177,8 +172,8 @@ export function buildStreetProps(ctx) {
     lamp: new THREE.Color(0xfff1cf), panel: new THREE.Color(0x9fd8ff), glass: new THREE.Color(0xb9dcea),
   };
   const tileKey = (x, z) => Math.floor((x + HALF) / TILE) + ',' + Math.floor((z + HALF) / TILE);
-  // roadsV2: a ground-level prop never stands on asphalt (grade / ramp carriageway below 1 m) of a road other than `ownRoads`
-  // (roadQuery surface test, not a fixed offset; median is allowed: barriers and masts live there). Flag off: never runs.
+  // a ground-level prop never stands on asphalt (grade / ramp carriageway below 1 m) of a road other than `ownRoads`
+  // (roadQuery surface test, not a fixed offset; median is allowed: barriers and masts live there).
   let ownRoads = null;
   const onPave = (x, z) => {
     for (const o of ctx.roadQuery.surfacesAt(x, z)) if (o.type === 'carriageway' && o.y < 1.0 && !(ownRoads && ownRoads.has(o.roadId))) return true;
@@ -186,7 +181,7 @@ export function buildStreetProps(ctx) {
   };
   const droppedEntry = () => ({ m: null, c: null, mesh: null, i: -1 });
   function place(part, x, z, m, c = null) {
-    if (V2 && ctx.roadQuery && part !== 'lens' && part !== 'pool' && m.elements[13] < 2 && onPave(x, z)) { v2dropped++; return droppedEntry(); }
+    if (ctx.roadQuery && part !== 'lens' && part !== 'pool' && m.elements[13] < 2 && onPave(x, z)) { v2dropped++; return droppedEntry(); }
     const k = tileKey(x, z);
     let t = tiles.get(k);
     if (!t) tiles.set(k, t = {});
@@ -458,15 +453,14 @@ export function buildStreetProps(ctx) {
   }
 
   // ==================================================================
-  //  roadsV2 (RFC 0001 P5, issue #54): furniture that FOLLOWS the new curved roads.
-  //  Everything below runs only with plan.roadsV2 and is appended AFTER the grid sections, so with the flag off the instance lists
-  //  are byte-identical. Chains (props/curves.js) are spaced by arc length; every ground prop is tested against roadQuery
+  //  Furniture that FOLLOWS the curved roads (RFC 0001 P5, issue #54).
+  //  Appended AFTER the grid sections. Chains (props/curves.js) are spaced by arc length; every ground prop is tested against roadQuery
   //  (never on a carriageway / median, never under a deck), the gore noses, the piers / walls (keep-out grid) and the shop lanes.
   // ==================================================================
   const v2 = { lights: 0, trees: 0, deckLights: 0, rails: 0, heads: 0, rampTrees: 0, skipped: 0 };
   const rq = ctx.roadQuery;
   const sideLightsS = new Map();
-  if (V2 && rq) {
+  if (rq) {
     const nodes = plan.intersections;
     const clampS = (c, S) => Math.max(0, Math.min(c.len - 1e-3, S));
     const noses = nodes.filter(n => n.roads.length && (n.kind === 'diverge' || n.kind === 'merge'));

@@ -1,7 +1,7 @@
 // =====================================================================
 //  viaducts - roadsV2 elevated structures (RFC 0001 P2b, issue #50): the +6.5 m main bridges (B4: 44 m wide), the elevated
 //  approaches, the curved one-way ramp bridges with grades, piers, embankment walls, parapets / railings and colliders.
-//  Only runs when plan.roadsV2 (hooked from roads/bridges.js; roads/roads.js skips these roads then).
+//  Called from roads/bridges.js; roads/roads.js skips these roads.
 //
 //  Surfaces follow the road data exactly: every chord of an elevated road is a strip whose heights come from roadQuery.frame()
 //  (ya/yb/profile), so roadQuery.surfaceAt() and the drawn deck agree. Carriageway, median and sidewalks are FLUSH with that

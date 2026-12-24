@@ -1,7 +1,7 @@
 // Roads: asphalt, sidewalks/kerbs, markings, intersections. Merged per 960 m tile & material.
 import { GeoBuf, getShared, layoutIntersections, emitRoad, roadYFn } from './util.js';
 import { getRegion } from '../core/region.js';
-import { prepareRoadsV2 } from './junctions.js';   // RFC 0001 P2: roadsV2 ribbons / T mouths / gore noses (only used when plan.roadsV2)
+import { prepareRoadsV2 } from './junctions.js';   // RFC 0001 P2: ribbons / T mouths / gore noses
 
 const WHITE = [0.93, 0.93, 0.9], YELLOW = [0.95, 0.72, 0.08];
 const RIGHT_HAND = getRegion().drivingSide !== 'left';
@@ -81,13 +81,13 @@ export function buildRoads(ctx) {
     return t;
   };
   const up = [0, 1, 0];
-  const v2 = plan.roadsV2 ? prepareRoadsV2(plan, lay, bufs, RIGHT_HAND) : null;   // null with the flag off: legacy path untouched
+  const v2 = prepareRoadsV2(plan, lay, bufs, RIGHT_HAND);
 
   // ---- segments ----
   for (const r of plan.roads) {
-    if (r.isBridge || v2?.skipRoad(r)) continue;   // non-grade decks / ramps: roads/viaducts.js; chained grade roads: ribbon
+    if (r.isBridge || v2.skipRoad(r)) continue;   // non-grade decks / ramps: roads/viaducts.js; chained grade roads: ribbon
     const la = lay.get(r.from), lb = lay.get(r.to);
-    const va = v2?.setback(r, 'a'), vb = v2?.setback(r, 'b');   // roadsV2: ends at T / merge / shape nodes
+    const va = v2.setback(r, 'a'), vb = v2.setback(r, 'b');   // roadsV2: ends at T / merge / shape nodes
     let s0, s1, c;
     if (r.axis === 'x') { s0 = r.a.x + (va ? va.d : la.Wx / 2); s1 = r.b.x - (vb ? vb.d : lb.Wx / 2); c = r.a.z; }
     else { s0 = r.a.z + (va ? va.d : la.Wz / 2) ; s1 = r.b.z - (vb ? vb.d : lb.Wz / 2); c = r.a.x; }
@@ -95,16 +95,16 @@ export function buildRoads(ctx) {
     const B = bufs((r.a.x + r.b.x) / 2, (r.a.z + r.b.z) / 2), yFn = roadYFn(r, LV);
     const crossA = va ? va.cross : r.axis === 'x' ? la.Wx > 0 : la.Wz > 0, crossB = vb ? vb.cross : r.axis === 'x' ? lb.Wx > 0 : lb.Wz > 0;
     if (RIGHT_HAND) {
-      emitRoad({ axis: r.axis, c, s0, s1, spec: r, ss: [s0, s1], yFn, B: { ...B, dash: new GeoBuf() }, bridge: false, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
+      emitRoad({ axis: r.axis, c, s0, s1, spec: r, ss: [s0, s1], yFn, B: { ...B, dash: new GeoBuf() }, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
       emitCnMarkings({ axis: r.axis, c, s0, s1, spec: r, B, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV, yFn });
-    } else emitRoad({ axis: r.axis, c, s0, s1, spec: r, ss: [s0, s1], yFn, B, bridge: false, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
+    } else emitRoad({ axis: r.axis, c, s0, s1, spec: r, ss: [s0, s1], yFn, B, hasRail: r.hasRailAbove, startCross: crossA, endCross: crossB, LV });
   }
 
   // ---- intersections ----
-  const boulevard = v2 ? plan.roads.filter(r => r.kind === 'boulevard') : [];
+  const boulevard = plan.roads.filter(r => r.kind === 'boulevard');
   for (const L of lay.values()) {
     const ix = L.ix;
-    if (ix.inWater || (plan.roadsV2 && ix.roads.length && ix.roads.every(id => plan.roads[id].structure !== 'grade')) || v2?.skipNode(ix)) continue;
+    if (ix.inWater || ix.roads.every(id => plan.roads[id].structure !== 'grade') || v2.skipNode(ix)) continue;
     const ry = L.y ?? LV.road, sy = ry + (LV.sidewalk - LV.road);   // paving level of the arms meeting here
     const B = bufs(ix.x, ix.z);
     const asph = (x0, x1, z0, z1) => {
@@ -115,9 +115,9 @@ export function buildRoads(ctx) {
     };
     // roadsV2: an oblique bridge approach may enter across a corner or a closed side; its carriageway stays free of paving
     // (and a crossing right beside the boulevard must not pave over its lanes)
-    const strips = !v2 ? [] : ix.roads.map(id => plan.roads[id]).filter(r => !r.axis && r.kind === 'approach')
+    const strips = ix.roads.map(id => plan.roads[id]).filter(r => !r.axis && r.kind === 'approach')
       .map(r => { const sg = r.from === ix.id ? 1 : -1; return { nd: ix, d: [sg * r.dir.x, sg * r.dir.z], h: r.carriageway / 2 }; });
-    if (v2) for (const r of boulevard) {
+    for (const r of boulevard) {
       const u = (ix.x - r.a.x) * r.dir.x + (ix.z - r.a.z) * r.dir.z, w = (ix.z - r.a.z) * r.dir.x - (ix.x - r.a.x) * r.dir.z;
       if (u < -40 || u > r.length + 40 || Math.abs(w) > r.width / 2 + 25) continue;
       strips.push({ nd: { x: r.a.x - r.dir.x * 0.5, z: r.a.z - r.dir.z * 0.5 }, d: [r.dir.x, r.dir.z], h: r.width / 2 - 0.1, len: r.length + 1 });
@@ -167,7 +167,7 @@ export function buildRoads(ctx) {
     }
   }
 
-  v2?.emit();
+  v2.emit();
 
   // ---- meshes ----
   const root = new THREE.Group();

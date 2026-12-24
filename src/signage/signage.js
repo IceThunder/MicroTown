@@ -171,7 +171,7 @@ export function buildSignage(ctx) {
     const rr = mulberry32(9917);
     for (const road of plan.roads) {
       if (road.type === 'street' || road.isBridge || road.hasRailAbove || road.length < 120) continue;
-      if (plan.roadsV2 && road.structure && road.structure !== 'grade') continue;   // roadsV2: no hoardings floating beside bridge / viaduct decks
+      if (road.structure && road.structure !== 'grade') continue;   // no hoardings floating beside bridge / viaduct decks
       const nPer = Math.max(1, Math.round(road.length / 420)); // was /200
       for (let k = 0; k < nPer; k++) {
         if (rr() < 0.6) continue;
@@ -211,13 +211,13 @@ export function buildSignage(ctx) {
   {
     const cbd = plan.blocks.filter(b => b.zone === 'cbd');
     const cx0 = 0, cz0 = -60;
-    // roadsV2: only real grid crossings host screens (not shape / nose / tee nodes), and never a face with a deck, ramp or pier in front of it
-    const rq = plan.roadsV2 ? ctx.roadQuery : null;
+    // only real grid crossings host screens (not shape / nose / tee nodes), and never a face with a deck, ramp or pier in front of it
+    const rq = ctx.roadQuery;
     const deckInFront = (g, w) => {
       for (let u = -w / 2; u <= w / 2; u += 6) for (const d of [2, 6, 12]) for (const o of rq.surfacesAt(g.px + g.rx * u + g.nx * d, g.pz + g.rz * u + g.nz * d)) if (o.structure !== 'grade') return true;
       return false;
     };
-    const ixs = plan.intersections.filter(i => !i.inWater && (!plan.roadsV2 || !i.kind || i.kind === 'grid')).map(i => {
+    const ixs = plan.intersections.filter(i => !i.inWater && (!i.kind || i.kind === 'grid')).map(i => {
       const arterial = i.typeX === 'arterial' || i.typeZ === 'arterial';
       const d = Math.hypot(i.x - cx0, i.z - cz0) - (arterial ? 250 : 0);
       return { i, d };
@@ -416,7 +416,7 @@ export function buildSignage(ctx) {
       group.add(m); draw++; tris += g.index.count / 3;
     }
   }
-  if (plan.roadsV2) { try { buildRoadSigns(ctx, group); } catch (e) { console.warn('[roadSigns]', e); } }   // RFC 0001 P5: ramp / exit guide signs
+  try { buildRoadSigns(ctx, group); } catch (e) { console.warn('[roadSigns]', e); }   // RFC 0001 P5: ramp / exit guide signs
   ctx.addLayer('signage', group);
 
   // ---------- night glow & animation ----------

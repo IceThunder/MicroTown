@@ -5,13 +5,13 @@
 //    merge / diverge   each leg belongs to one direction ("stream") of the main road: a movement must stay in its stream
 //    shape             a bend of one road: no turning round
 //    tee with `riro`   right-in right-out: only the kerb-side turns and straight on
-//  Everything else (grid junctions, signalled tees, world-edge gates) is free, as is the whole legacy network.
+//  Everything else (grid junctions, signalled tees, world-edge gates) is free.
 // =====================================================================
 /** @param side +1 right-hand traffic, -1 left-hand.  @returns {{ ok(node, rIn, rOut): boolean, ruled(node): boolean, any: boolean }} */
 export function createTurnRules(plan, side = 1) {
   const ints = plan.intersections, roads = plan.roads;
   const banned = new Set(), ruled = new Uint8Array(ints.length), NR = roads.length;
-  if (plan.roadsV2) for (const nd of ints) {
+  for (const nd of ints) {
     const k = nd.kind, junction = k === 'merge' || k === 'diverge';
     if (!(junction || k === 'shape' || (k === 'tee' && nd.riro)) || nd.roads.length < 2) continue;
     ruled[nd.id] = 1;

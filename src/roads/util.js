@@ -1,6 +1,5 @@
 // Shared helpers for roads / bridges / railway: geometry buffer, textures, materials, intersection layout.
 import * as THREE from 'three';
-import { getRegion } from '../core/region.js';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -172,13 +171,12 @@ export function roadYFn(r, LV) {
 
 /**
  * Emit one road strip (carriageway, sidewalks, markings) along `axis` at line coordinate c, from s0 to s1.
- * yFn(s) gives asphalt height (flat for ground roads). B = {asph, pave, dash}. bridge: sidewalk bottoms follow deck.
+ * yFn(s) gives asphalt height (flat for ground roads). B = {asph, pave, dash}.
  */
 export function emitRoad(o) {
-  const { axis, c, s0, s1, spec, ss, yFn, B, bridge, hasRail, startCross, endCross, LV } = o;
+  const { axis, c, s0, s1, spec, ss, yFn, B, hasRail, startCross, endCross, LV } = o;
   const W = spec.width, cw = spec.carriageway, sw = spec.sidewalk;
   const med = hasRail ? 4 : (spec.median || 0);   // raised central strip (rail pier corridor or a real median), part of the carriageway
-  const nLane = Math.max(1, Math.max(spec.lanesF ?? 0, spec.lanesB ?? 0, (spec.lanes ?? 2) >> 1)), laneW = cw / (spec.lanes ?? 2);
   const dH = LV.sidewalk - LV.road;
   const P = (s, t, y) => (axis === 'x' ? [s, y, c + t] : [c + t, y, s]);
   const up = [0, 1, 0];
@@ -201,7 +199,7 @@ export function emitRoad(o) {
       buf.quad(P(a, t1, ba), P(b, t1, bb), P(b, t1, tb), P(a, t1, ta), sub(P(0, t1 + 1, 0), P(0, t1, 0)));
     }
   };
-  const botFn = bridge ? (s) => yFn(s) - 0.03 : () => 0;
+  const botFn = () => 0;
 
   // carriageway
   if (med > 0) { asphaltStrip(-cw / 2, -med / 2); asphaltStrip(med / 2, cw / 2); solid(B.pave, -med / 2, med / 2, dH, botFn, [0.78, 0.78, 0.76]); }
@@ -226,20 +224,7 @@ export function emitRoad(o) {
   };
   const a0 = s0 + (startCross ? 2.2 : 0.3), a1 = s1 - (endCross ? 2.2 : 0.3);
   const edge = cw / 2 - 1.1;
-  const cn = bridge && getRegion().drivingSide !== 'left'; // mainland-China markings on bridge decks (match roads.js)
-  if (a1 > a0 && cn) {
-    const nl = nLane;
-    if (spec.type === 'street') strip(0, 0.15, YELLOW, true, a0, a1);
-    else {
-      strip(edge, 0.15, WHITE, false, a0, a1); strip(-edge, 0.15, WHITE, false, a0, a1);
-      if (med > 0) { strip((med / 2 + edge) / 2, 0.15, WHITE, true, a0, a1); strip(-(med / 2 + edge) / 2, 0.15, WHITE, true, a0, a1); }
-      else {
-        if (spec.type === 'avenue') strip(0, 0.15, YELLOW, true, a0, a1);
-        else { strip(0.2, 0.14, YELLOW, false, a0, a1); strip(-0.2, 0.14, YELLOW, false, a0, a1); }
-        for (let k = 1; k < nl; k++) { strip(k * laneW, 0.15, WHITE, true, a0, a1); strip(-k * laneW, 0.15, WHITE, true, a0, a1); }
-      }
-    }
-  } else if (a1 > a0) {
+  if (a1 > a0) {
     if (spec.type === 'street') strip(0, 0.15, WHITE, true, a0, a1);
     else if (spec.type === 'avenue') {
       strip(0, 0.15, YELLOW, false, a0, a1);
@@ -258,6 +243,6 @@ export function emitRoad(o) {
     const y = yFn((sa + sb) / 2) + my;
     B.dash.quad(P(sa, Math.min(t0, t1), y), P(sb, Math.min(t0, t1), y), P(sb, Math.max(t0, t1), y), P(sa, Math.max(t0, t1), y), up, [[0.15, 0], [0.15, 0], [0.15, 1], [0.15, 1]]);
   };
-  if (!cn && startCross) stop(s0 + 0.4, s0 + 0.9, -leftB);
-  if (!cn && endCross) stop(s1 - 0.9, s1 - 0.4, leftB);
+  if (startCross) stop(s0 + 0.4, s0 + 0.9, -leftB);
+  if (endCross) stop(s1 - 0.9, s1 - 0.4, leftB);
 }

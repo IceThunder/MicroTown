@@ -1,7 +1,7 @@
-// roadsV2 (RFC 0001 P1) report + invariants. Used by planStats.mjs and roadQueryCheck.mjs when the plan was generated with ROADS_V2=1.
-//   ROADS_V2=1 npm run plan:stats      prints the report, exit 1 if an invariant fails
-//   ROADS_V2=1 node scripts/roadQueryCheck.mjs   runs the invariants + a few roadQuery assertions on the V2 graph
-import { generatePlan, isWater, distToRiver } from '../src/plan/cityPlan.js';
+// roadsV2 (RFC 0001 P1) report + invariants. Used by planStats.mjs and roadQueryCheck.mjs.
+//   npm run plan:stats      prints the report, exit 1 if an invariant fails
+//   node scripts/roadQueryCheck.mjs   runs the invariants + a few roadQuery assertions on the graph
+import { isWater, distToRiver } from '../src/plan/cityPlan.js';
 import { getRoadQuery } from '../src/plan/roadQuery.js';
 
 /** returns a list of failure strings (empty = all good) */
@@ -48,12 +48,11 @@ export function printRoadsV2(plan) {
   const L = (s) => out.push(s);
   const kinds = {};
   for (const r of plan.roads) kinds[r.kind] = (kinds[r.kind] || 0) + 1;
-  const base = generatePlan(plan.seed, { roadsV2: false });
   L('\n==== roadsV2 report (RFC 0001 P1) ====');
-  L(`population ${plan.stats.population} (flag off: ${base.stats.population})   jobs ${plan.stats.jobs} (${base.stats.jobs})   lots ${plan.lots.length} (${base.lots.length})   buildings ${plan.stats.buildings} (${base.stats.buildings})`);
-  L(`roads ${plan.roads.length} (${base.roads.length})  roadsKm ${plan.stats.roadsKm} (${base.stats.roadsKm})  bridges ${plan.bridges.length} (${base.bridges.length})  nodes ${plan.intersections.length} (${base.intersections.length})`);
+  L(`population ${plan.stats.population}   jobs ${plan.stats.jobs}   lots ${plan.lots.length}   buildings ${plan.stats.buildings}`);
+  L(`roads ${plan.roads.length}  roadsKm ${plan.stats.roadsKm}  bridges ${plan.bridges.length}  nodes ${plan.intersections.length}`);
   L(`road kinds ${JSON.stringify(kinds)}`);
-  L(`road-carrying inWater intersections: ${plan.intersections.filter(n => n.roads.length && isWater(n.x, n.z)).length} (flag off: ${base.intersections.filter(n => n.roads.length && n.inWater).length})`);
+  L(`road-carrying inWater intersections: ${plan.intersections.filter(n => n.roads.length && isWater(n.x, n.z)).length}`);
   const noses = plan.intersections.filter(n => n.kind === 'diverge' || n.kind === 'merge');
   L(`ramp noses ${noses.length}, nearest to the river centre ${Math.min(...noses.map(n => distToRiver(n.x, n.z))).toFixed(1)} m (limit 51)`);
   const ramps = plan.roads.filter(r => r.kind === 'ramp');

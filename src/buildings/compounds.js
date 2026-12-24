@@ -68,7 +68,7 @@ export function buildCompounds(ctx) {
     const blks = (cp.blockIds || []).map((id, i) => {
       const b = plan.blocks[id];
       if (!b) return null;
-      if (plan.roadsV2 && cp.lotIds && cp.lotIds[i] != null) {
+      if (cp.lotIds && cp.lotIds[i] != null) {
         const lid = cp.lotIds[i];
         const l = (plan.lots[lid] && plan.lots[lid].id === lid) ? plan.lots[lid] : plan.lots.find((q) => q.id === lid);
         if (l && l.clipped) return { ...b, minX: l.minX, maxX: l.maxX, minZ: l.minZ, maxZ: l.maxZ };

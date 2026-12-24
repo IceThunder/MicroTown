@@ -162,8 +162,8 @@ export function buildDriving(ctx) {
   }
 
   // ---- Ground & Collision Helpers ----
-  // With roadsV2 the ground query must keep ramps and decks in separate layers (same as player/collision.js).
-  const ROAD_SPLIT = !!plan.roadsV2 && !!ctx.roadQuery;
+  // The ground query must keep ramps and decks in separate layers (same as player/collision.js).
+  const ROAD_SPLIT = !!ctx.roadQuery;
   const LV_SIDEWALK = plan.LEVELS.sidewalk;
   function sampleGroundY(x, z, yHint) {
     let g = ctx.roadQuery ? ctx.roadQuery.groundY(x, z, yHint, ROAD_SPLIT) : world.groundY(x, z, yHint);

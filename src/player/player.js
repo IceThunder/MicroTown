@@ -239,9 +239,9 @@ export function buildPlayer(ctx) {
     }
     const p = { x, z };
     if (face === false) { P.teleportCount++; pos.set(p.x, y ?? world.groundY(p.x, p.z), p.z); vy = 0; grounded = y == null; snap = true; return pos; } // exact placement (interiors)
-    // level of the destination (roadsV2): an explicit y > 2 means a deck; a point that is open water at grade but has a deck over it
+    // level of the destination: an explicit y > 2 means a deck; a point that is open water at grade but has a deck over it
     // (a bridge landmark) lands on the deck instead of being pushed to the bank; anything else is street level
-    const lvl = ctx.plan.roadsV2 ? (y != null && +y > 2 ? +y : world.waterAt(p.x, p.z, 0) ? (world.deckBelowY(p.x, p.z, 40) ?? 0) : 0) : 0;
+    const lvl = (y != null && +y > 2 ? +y : world.waterAt(p.x, p.z, 0) ? (world.deckBelowY(p.x, p.z, 40) ?? 0) : 0);
     refFeet = lvl > 2 ? lvl : 0;
     if (world.waterAt(p.x, p.z, refFeet)) { // spiral outwards to the nearest dry spot
       search: for (let r = 4; r < 400; r += 4) for (let a = 0; a < 16; a++) {
@@ -394,9 +394,9 @@ export function buildPlayer(ctx) {
       const y0 = pos.y;
       pos.y += up * P.speed * (sprint ? SPRINT : 1) * dt;
       let floor = world.floorY(pos.x, pos.z) + 0.2;   // terrain, or the hole floor (hollow stations)
-      const deck = world.deckBelowY(pos.x, pos.z, y0); if (deck !== null && deck + 0.2 > floor) floor = deck + 0.2;   // roadsV2: flying down onto a deck lands on it
+      const deck = world.deckBelowY(pos.x, pos.z, y0); if (deck !== null && deck + 0.2 > floor) floor = deck + 0.2;   // flying down onto a deck lands on it
       if (pos.y < floor) pos.y = floor;
-      const ceil = world.ceilingY(pos.x, pos.z, y0); if (ceil !== Infinity) pos.y = Math.min(pos.y, Math.max(y0, ceil - HEIGHT));   // roadsV2: the deck underside is a ceiling
+      const ceil = world.ceilingY(pos.x, pos.z, y0); if (ceil !== Infinity) pos.y = Math.min(pos.y, Math.max(y0, ceil - HEIGHT));   // the deck underside is a ceiling
       grounded = false; vy = 0;
     } else {
       const g = Math.max(world.groundY(pos.x, pos.z, pos.y), world.supportY(pos.x, pos.z, pos.y, STEP));
@@ -444,9 +444,9 @@ export function buildPlayer(ctx) {
     if (hit < want + 0.5) want = Math.max(0.8, hit - 0.5);
     if (snap || want < dist) dist = want; else dist += (want - dist) * (1 - Math.exp(-dt * 5));
     camera.position.copy(pivotS).addScaledVector(tmp, dist);
-    const floorY = Math.max(world.groundY(camera.position.x, camera.position.z, pos.y + 1.5), world.floorY(camera.position.x, camera.position.z)) + 0.6;   // roadsV2: the deck the player stands on, not one far above
+    const floorY = Math.max(world.groundY(camera.position.x, camera.position.z, pos.y + 1.5), world.floorY(camera.position.x, camera.position.z)) + 0.6;   // the deck the player stands on, not one far above
     if (camera.position.y < floorY) camera.position.y = floorY;
-    const ceilY = world.ceilingY(camera.position.x, camera.position.z, pos.y);   // roadsV2: camera behind a player under a bridge stays below the deck
+    const ceilY = world.ceilingY(camera.position.x, camera.position.z, pos.y);   // camera behind a player under a bridge stays below the deck
     if (ceilY !== Infinity && pivotS.y < ceilY && camera.position.y > ceilY - 0.1) camera.position.y = ceilY - 0.1;
     camera.lookAt(pivotS);
     snap = false;

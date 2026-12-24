@@ -75,7 +75,7 @@
 ## B2. Coordinates & units
 - **Axes:** 1 unit = 1 m. +X east, −Z north, +Y up.
 - **World:** [−1920, 1920]² (`plan.HALF`). Ground y = 0.
-- **Levels:** `plan.LEVELS` (road 0.06, sidewalk 0.18, riverWater −3, lakeWater −1.2, bridgeDeck 0.6).
+- **Levels:** `plan.LEVELS` (road 0.06, sidewalk 0.18, riverWater −3, lakeWater −1.2, bridgeDeckHigh 6.5).
 - **Underground:** concourse −6, metro platform −12.
 - **Elevated:** LRT platform ≈ 9.95, upper LRT deck 17.5.
 - **Terrain:** use `ctx.terrainHeight(x,z)`.
@@ -148,16 +148,16 @@ export function buildX(ctx) { ... }   // may be async; registered in the pipelin
   - Helpers: `distToRiver, riverSide, lakeNorm, isWater, terrainHeight, LANDMARK_USES, GENERIC_USES, PARK_ZONES`.
 - **Determinism:** the plan is deterministic (`SEED`). Changes need the `plan-change` label and a `plan:stats` diff.
 
-## B4a. 道路数据 v2 (road data v2, RFC 0001 B.6, phase P0a)
-Contract for the river-roads rework (docs/rfc/0001-river-roads.md). **P0a only adds the contract: geometry is unchanged.**
-After P0b, no module may re-derive road geometry from the grid (`i % 4`, `ROAD_TYPES[type]`, `CELL` loops, axis rectangles). Ask `ctx.roadQuery`.
+## B4a. 道路数据 v2 (road data v2, RFC 0001 B.6)
+Contract for the river-roads rework (docs/rfc/0001-river-roads.md).
+No module may re-derive road geometry from the grid (`i % 4`, `ROAD_TYPES[type]`, `CELL` loops, axis rectangles). Ask `ctx.roadQuery`.
 
-**Road fields** (all optional for readers; defaults reproduce today's grid semantics; each road's values are authoritative, never read `ROAD_TYPES[r.type]`):
-- `dir {x,z}` unit a→b. `axis` is `'x' | 'z'` today, `null` for oblique chords later; **never branch on axis, use `dir`**.
-- `kind` `'grid'|'boulevard'|'bridge'|'ramp'|'approach'|'connector'` (default `'grid'`), `structure` `'grade'|'bridge'|'viaduct'|'ramp'` (default `'grade'`, `'bridge'` for `isBridge`).
-- `ya, yb` surface height at a / b, linear between (default `LEVELS.road`, bridges `LEVELS.bridgeDeck`); optional `profile [{s,y}]`.
+**Road fields** (all optional for readers; defaults = a plain grid road; each road's values are authoritative, never read `ROAD_TYPES[r.type]`):
+- `dir {x,z}` unit a→b. `axis` is `'x' | 'z'`, `null` for oblique chords; **never branch on axis, use `dir`**.
+- `kind` `'grid'|'boulevard'|'bridge'|'ramp'|'approach'|'connector'` (default `'grid'`), `structure` `'grade'|'bridge'|'viaduct'|'ramp'` (default `'grade'`).
+- `ya, yb` surface height at a / b, linear between (default `LEVELS.road`, bridges, ramps and approaches always carry their own `ya` / `yb`); optional `profile [{s,y}]`.
 - `lanesF, lanesB` lanes per direction (F = a→b; default `lanes/2`), `median` width in m (default 0, part of `carriageway`), `speed` (default `ROAD_TYPES[type].speed`), `oneway` 0|1 (1 = a→b only).
-- Later phases add `chainId`, `interchangeId`, `profile` users; readers must tolerate their absence.
+- `chainId`, `interchangeId` and `profile` are present only on some roads; readers must tolerate their absence.
 
 **Conventions:** `t` = unit a→b, `n = (-t.z, t.x)` is the RIGHT-hand normal of a→b (east heading → +Z). `lat > 0` = right of a→b, `s` = metres from a. Right/left traffic is read from `drivingSide()` (never hard-code).
 
@@ -175,7 +175,7 @@ After P0b, no module may re-derive road geometry from the grid (`i % 4`, `ROAD_T
 | `frontage(block, side)` | `{roadId,type,width,carriageway,sidewalk}`, replaces `frontage/compound.js roadClass` |
 | `approaches(ixId)` | legs `{roadId, dirIn, heading, arm, inbound}` for signal phases / junction layout |
 
-**Compatibility:** while `plan.roadsV2` is falsy the "paving" queries (`surfaceAt`, `groundY`, `onCarriageway`, `touchesCarriageway`) also apply the legacy rule "every grid line is road along its whole length" (`gridFallback`), so they match the old formulas exactly. The rest are segment-true. `scripts/roadQueryCheck.mjs` proves parity (0 differences on 300k random points); run it after touching roadQuery or the road fields. The fallback is removed when roadsV2 becomes default (RFC P7).
+**Segment-true:** every query answers from the real road segments. The old network, its `?roads=` / `ROADS_V2` switch and the "every grid line is road" rule were removed at RFC P7; "roadsV2" in comments and function names means today's network. `scripts/roadQueryCheck.mjs` checks the network invariants; run it after touching roadQuery or the road fields.
 
 ## B5. Performance budgets
 - **Draw calls:** ≤ ~500 at the full overview / far presets (current ≈ 480). Report before/after for every visual PR.
