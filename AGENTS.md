@@ -70,6 +70,7 @@
 - `node scripts/shot.mjs <absOutDir> <preset...>` (`SMALL=1 NOUI=1`) – headless Chromium (SwiftShader), prints build report, `renderer.info` and console errors, writes PNGs.
   - Presets: overview, cbd, river, lake, street, station, industrial, night, nightCbd, nightStreet, shopStreet, nightShop, far.
   - Custom presets: `"x,y,z,tx,tz@hour"`.
+- `node scripts/views.mjs <absOutDir> "x,y,z,tx,tz[,ty][@hour]" ...` – several views from one page load; prefer it over repeated shot.mjs runs.
 - `node scripts/inspect.mjs <route.json> <absOutDir> --dist <absSnapDir> --small` – first-person field inspection (steps: tp/yaw, fp, time, walk, turn, drag, wait, shot, press); fixed-step simulation through `window.__city.debugStep(dt, n)`.
 - `CHROMIUM=/path/to/chrome` overrides the browser path. In CI it comes from `npx playwright-core install chromium`.
 
