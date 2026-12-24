@@ -35,10 +35,7 @@ export const PROPS = {
     g.box(0, 0, 0, 3.1, 0.22, 0.55, K.stone); g.box(0, 0.22, 0, 2.9, 0.62, 0.42, K.green2);
     for (let i = 0; i < 5; i++) g.ball(-1.2 + i * 0.6, 0.9, (rng() - 0.5) * 0.2, 0.17, FLOWERS[Math.floor(rng() * 4)]);
   } },
-  bench: { fp: [-0.95, 0.95, -0.3, 0.32], r: 0.5, h: 0.9, len: 1.9, draw(g) {
-    g.box(0, 0.42, 0.04, 1.8, 0.06, 0.5, K.wood); g.box(0, 0.62, -0.2, 1.8, 0.36, 0.05, K.wood);
-    for (const x of [-0.8, 0.8]) g.box(x, 0, 0.04, 0.08, 0.42, 0.44, K.dark);
-  } },
+  bench: { fp: [-0.95, 0.95, -0.3, 0.32], r: 0.5, h: 0.9, len: 1.9, draw(g) { g.asset('bench', 0, 0, 0, { s: 1.2 }); } },
   bamboo: { fp: [-0.9, 0.9, -0.9, 0.9], r: 0.9, h: 5, len: 1.9, draw(g, rng) {
     for (let i = 0; i < 6; i++) {
       const x = (rng() - 0.5) * 1.2, z = (rng() - 0.5) * 1.2, h = 3.6 + rng() * 2;
@@ -47,8 +44,7 @@ export const PROPS = {
     g.box(0, 0, 0, 1.7, 0.18, 1.7, K.stone2);
   } },
   willow: { fp: [-0.45, 0.45, -0.45, 0.45], r: 0.5, h: 3.4, len: 3.4, draw(g, rng) {
-    g.cyl(0, 0, 0, 0.2, 3.4, 0x6b5a48); g.ball(0, 4.6, 0, 2.1, 0x8cc05a, 0.75, false); g.ball(0.8, 3.7, 0.3, 1.2, K.leaf, 1.3);
-    g.ball(-0.9, 3.5, -0.2, 1.1, 0x9acb62, 1.4); g.box(0, 0, 0, 1.2, 0.1, 1.2, K.stone2);
+    g.asset('broadB', 0, 0, 0, { h: 6.5, tint: 0x9cbb55 }); g.box(0, 0, 0, 1.2, 0.1, 1.2, K.stone2);
   } },
   lantern: { fp: [-0.3, 0.3, -0.3, 0.3], r: 0.35, h: 1.6, len: 0.9, draw(g) {   // stone garden lantern, warm lamp at night
     g.box(0, 0, 0, 0.5, 0.2, 0.5, K.stone2); g.cyl(0, 0.2, 0, 0.1, 0.7, K.stone); g.box(0, 0.9, 0, 0.36, 0.3, 0.36, 0xffd9a0, true);

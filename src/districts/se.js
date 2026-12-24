@@ -4,12 +4,13 @@
 // Merged into 3 meshes (solid, emissive, sign/mural atlas) => 3 draw calls. Placement always goes through kit.placeable + door lanes +
 // an own overlap grid; solids register colliders. Nothing depends on where river-adjacent roads run: only blocks and free ground.
 import * as THREE from 'three';
-import { Builder, Local, C, SIGN, fence, pipeRack, RACK_SPAN, yard, floodMast, truck, gatehouse, barrier, bayLines, boardwalk, reeds, birdHide, estuarySign, lampPost, benchP, paifang, lions, incenseBurner, incenseStall, lanternString, bagua, cypress, bambooClump, makeAtlas, signGeometry } from './se/parts.js';
+import { Builder, Local, C, SIGN, fence, pipeRack, RACK_SPAN, yard, floodMast, truck, gatehouse, barrier, bayLines, boardwalk, reeds, birdHide, estuarySign, lampPost, benchP, setAssets, paifang, lions, incenseBurner, incenseStall, lanternString, bagua, cypress, bambooClump, makeAtlas, signGeometry } from './se/parts.js';
 
 const PAD_Y = 0.1;
 
 export async function refine(kit) {
   const t0 = performance.now(), { ctx, plan, d, rng, group } = kit, rect = d.rect, river = plan.river;
+  setAssets(ctx.assets);
   const B = new Builder(), E = new Builder(), scr = [];
   const stats = { pos: { fence: [], rack: [], yard: [], wait: [] }, fences: 0, fenceM: 0, racks: 0, yards: 0, waits: 0, reeds: 0, boards: 0, hides: 0, signs: 0, temple: 0, tries: 0 }, ph = {};
   const lap = (n) => { ph[n] = +(performance.now() - t0).toFixed(1); };

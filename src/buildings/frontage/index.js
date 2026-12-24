@@ -1,6 +1,7 @@
 // Building-surroundings detail (SAMPLE): one residential compound block + one commercial block beside a station.
 // Everything else in the city is untouched, except that the sample hides the few compound-renderer details it replaces
-// (old car ramp / bike shed / trees and lamps that sit inside the new lanes) by collapsing their triangles / instances.
+// (old car ramp / bike shed / trees and lamps that sit inside the new lanes) by collapsing their triangles and
+// removing their shared-model objects (ctx.assets.removeIn).
 import * as THREE from 'three';
 import { emit, inter } from './kit.js';
 import { pickCompound, planCompoundSurroundings } from './compound.js';
@@ -35,24 +36,17 @@ function makeOccupancy(root, areas, extraPts = []) {
   return (r) => { for (let x = r.x0; x <= r.x1 + 0.25; x += 0.25) for (let z = r.z0; z <= r.z1 + 0.25; z += 0.25) if (cells.has(K(x, z))) return true; return false; };
 }
 
-/** collapse compound-renderer details (merged boxes / instanced trees / colliders) that sit inside the cull rects */
-function cullCompound(ctx, idx, cullRects, bounds) {
-  const root = ctx.layers.get('compounds'); if (!root) return { tris: 0, trees: 0, cols: 0 };
-  const grpMain = root.children[idx * 2], grpDet = root.children[idx * 2 + 1], out = { tris: 0, trees: 0, cols: 0 };
+/** remove compound-renderer details (merged boxes / colliders, shared-model trees / benches / lamps) that sit inside the cull rects */
+function cullCompound(ctx, idx, cullRects, bounds, block) {
+  const root = ctx.layers.get('compounds'); if (!root) return { tris: 0, trees: 0, props: 0, cols: 0 };
+  const grpMain = root.children[idx * 2], grpDet = root.children[idx * 2 + 1], out = { tris: 0, trees: 0, props: 0, cols: 0 };
   const inR = (x, z, c) => { const m = c.m ?? 0; return x >= c.r.x0 - m && x <= c.r.x1 + m && z >= c.r.z0 - m && z <= c.r.z1 + m; };
   const meshes = [];
   for (const g of [grpMain, grpDet]) if (g) g.traverse(o => { if (o.isMesh) meshes.push(o); });
-  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  // trees / furniture: only inside the compound's own block (street trees on the sidewalk stay)
+  const drop = (c, m, cls) => ctx.assets.removeIn(Math.max(c.r.x0 - m, block.minX), Math.min(c.r.x1 + m, block.maxX), Math.max(c.r.z0 - m, block.minZ), Math.min(c.r.z1 + m, block.maxZ), cls);
+  for (const c of cullRects) { out.trees += drop(c, 0.8, 'tree'); out.props += drop(c, c.m ?? 0, 'prop'); }
   for (const o of meshes) {
-    if (o.isInstancedMesh) {
-      const m = new THREE.Matrix4();
-      for (let i = 0; i < o.count; i++) {
-        o.getMatrixAt(i, m); const x = m.elements[12], z = m.elements[14];
-        if (x < bounds.x0 || x > bounds.x1 || z < bounds.z0 || z > bounds.z1) continue;
-        if (cullRects.some(c => inR(x, z, { r: c.r, m: 0.8 }))) { o.setMatrixAt(i, zero); out.trees++; }
-      }
-      o.instanceMatrix.needsUpdate = true; continue;
-    }
     const geo = o.geometry;
     if (!geo.attributes.aGlow || geo.index) continue;           // solid meshes only (not the facade mesh)
     const pa = geo.attributes.position.array, n = pa.length / 9;
@@ -87,11 +81,13 @@ export function buildFrontage(ctx) {
   const areas = [{ x0: cb.minX - 8, x1: cb.maxX + 8, z0: cb.minZ - 8, z1: cb.maxZ + 8 }, { x0: shop.b.minX - 8, x1: shop.b.maxX + 8, z0: shop.b.minZ - 8, z1: shop.b.maxZ + 8 }];
   // 1. plan the compound, hide what it replaces, then plan the shops against what is really on the ground
   const compoundPlan = planCompoundSurroundings(plan, cp);
-  const culled = cullCompound(ctx, cIdx, compoundPlan.ops.cull, areas[0]);
-  const occ = makeOccupancy(ctx.layers.get('props'), areas);
+  const culled = cullCompound(ctx, cIdx, compoundPlan.ops.cull, areas[0], cb);
+  // shared-model objects are not in any layer: add their positions to the occupancy (before the frontage adds its own)
+  const taken = ctx.assets.items.filter(i => !i.dead && i.y < 1 && areas.some(a => i.x > a.x0 && i.x < a.x1 && i.z > a.z0 && i.z < a.z1)).map(i => [i.x, i.z]);
+  const occ = makeOccupancy(ctx.layers.get('props'), areas, taken);
   const cPlan = planCompoundSurroundings(plan, cp, occ);
   const sPlan = planShops(plan, shop, occ);
-  const g1 = emit(THREE, cPlan.ops, ctx.colliders, 'frontage-compound'), g2 = emit(THREE, sPlan.ops, ctx.colliders, 'frontage-shops');
+  const g1 = emit(THREE, cPlan.ops, ctx.colliders, 'frontage-compound', ctx.assets), g2 = emit(THREE, sPlan.ops, ctx.colliders, 'frontage-shops', ctx.assets);
   const root = new THREE.Group();
   root.add(g1.group, g2.group);
   ctx.addLayer('frontage', root);

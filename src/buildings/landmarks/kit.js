@@ -1,5 +1,6 @@
 // Geometry kit for landmarks: writes quads/boxes into per-chunk, per-material
-// buckets (local landmark frame -> world), plus instanced cars/trees/vehicles.
+// buckets (local landmark frame -> world), plus instanced cars/vehicles. Trees and garden furniture are only
+// collected here (world space); landmarks.js hands them to the shared models (ctx.assets).
 import * as THREE from 'three';
 
 const CH = 960;
@@ -49,7 +50,8 @@ export class Kit {
     this.global = {};
     for (const n of GLOBAL_BUCKETS) this.global[n] = new Bucket();
     this.rng = seedRng;
-    this.inst = { car: [], patrol: [], truck: [], bus: [], tree: [] };
+    this.inst = { car: [], patrol: [], truck: [], bus: [] };
+    this.trees = []; this.props = []; // shared-model requests of the current landmark (world space)
     this.proxyRanges = new Map(); // hollow public buildings: tileKey -> [{ chunk, name, v0, v1 }] vertex ranges of the far-proxy mass (hidden while the hollow shell is live)
     this.pools = []; // ground light pools (additive), world space, grouped by chunk key
     this.signCells = new Map(); this.signList = [];
@@ -313,8 +315,16 @@ export class Kit {
     const h = hex ?? pal[Math.floor(this.rng() * pal.length)];
     this._inst(this.inst[type], x, y, z, ry, 1, 1, 1, h);
   }
+  /** s = 1 is about a 6 m tree; hex = leaf colour meaning (see assetTree in landmarks.js), null = any green */
   tree(x, z, s = 1, hex = null, y = 0.14) {
-    const g = [0x4f8a3c, 0x5a9444, 0x3f7a35, 0x6a9a3a, 0x477a3a, 0x588a48];
-    this._inst(this.inst.tree, x, y, z, this.rng() * 6.28, s, s * (0.85 + this.rng() * 0.3), s, hex ?? g[Math.floor(this.rng() * g.length)]);
+    const ry = this.rng() * 6.28 + this.rot, sy = 0.85 + this.rng() * 0.3;
+    if (hex == null) this.rng();   // (was the green picked from a palette: the rng sequence of the landmark stays the same)
+    const [wx, wz] = this.W(x, z);
+    this.trees.push({ x: wx, y, z: wz, ry, h: 6.2 * s * sy, hex });
+  }
+  /** shared furniture model; ry is local (0 = facing the landmark front) */
+  prop(kind, x, z, { y = 0.14, ry = 0, h = 0, s = 1 } = {}) {
+    const [wx, wz] = this.W(x, z);
+    this.props.push({ kind, x: wx, y, z: wz, ry: ry + this.rot, h, s });
   }
 }

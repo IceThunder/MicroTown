@@ -42,6 +42,10 @@ export async function refine(kit) { ... }
 
 区内的地块和地标数据：`plan.lots.filter(l => l.districtId === d.id)`、`plan.landmarks.filter(...)`。
 
+## 共用模型
+
+树、灌木、花草、长椅、公园灯等用 `ctx.assets.add()`（[src/assets/README.md](src/assets/README.md)），先过 `placeable()`，用 `kit.collider()` 登记碰撞，并传 `solid: false`。它们不计入本区的绘制调用。
+
 ## 规则
 
 1. **只改自己区的文件。** 需要共享能力时（例如新的 kit 方法、新材质、新数据），开 `needs:api` Issue，由维护者加到 `kit.js` 或 plan 中。

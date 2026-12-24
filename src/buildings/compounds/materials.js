@@ -56,6 +56,5 @@ export function makeMaterials() {
   patchGlow(solid);
   const facade = new THREE.MeshStandardMaterial({ map, emissiveMap: em, vertexColors: true, roughness: 0.8, metalness: 0, emissive: 0xffffff, emissiveIntensity: 0 });
   patchFacade(facade);
-  const tree = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true });
-  return { solid, facade, tree };
+  return { solid, facade };
 }

@@ -1,6 +1,6 @@
 // Civic & public-service landmarks: cityHall, government, policeHQ, policeBox, fireStation, hospital, postOffice, communityHall.
 import { bi, t as tx } from "../../core/i18n.js";
-import { PAD, ASPH, PAINT, C, pad, fence, fenceRect, treeRow, treeRect, bays, flagPole, lamp, AC, noRec, hollowMass } from "./helpers.js";
+import { PAD, ASPH, PAINT, C, pad, fence, fenceRect, treeRow, treeRect, bays, flagPole, gardenLamp, AC, noRec, hollowMass } from "./helpers.js";
 import { T } from "./kit.js";
 const POSTMARK = tx("sg.post");
 function T_SPH() { return T.sphere(); }
@@ -218,7 +218,7 @@ export function communityHall(k, L) {
   }
   // side car space, lamps, fence, trees
   bays(k, -w / 2 + 10, HO ? zf - 2 : bz + 22, 3, 1, 2.6, 5.2, 0.6, 0, { margin: 1 });
-  lamp(k, -10, HO ? zf + 32 : bz + 44); lamp(k, 10, HO ? zf + 32 : bz + 44);
+  gardenLamp(k, -10, HO ? zf + 32 : bz + 44); gardenLamp(k, 10, HO ? zf + 32 : bz + 44);
   fenceRect(k, -w / 2 + 2, -d / 2 + 2, w / 2 - 2, d / 2 - 2, 16, 0x8a8f8a, 1.1);
   treeRow(k, -w / 2 + 5, d / 2 - 5, w / 2 - 5, d / 2 - 5, 7, 0.9);
   treeRow(k, -w / 2 + 5, -d / 2 + 5, w / 2 - 5, -d / 2 + 5, 7, 1.0);

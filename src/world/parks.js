@@ -496,39 +496,14 @@ export function buildParks(ctx) {
     m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; m.name = `playground_${k}`;
     root.add(m); ctx.lod.register(m, { far: 700 });
   }
-  const treeMat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
-  // tree prototypes
-  const trunkC = C(0x6b4a30), trunkS = C(0x5a4034);
-  const crown = (r, y, sx, sy, sz, ox, oz, base, light, dark, detail = 1) =>
-    leafy(new THREE.IcosahedronGeometry(r, detail).applyMatrix4(mat4(ox, y, oz, 0, sx, sy, sz)), base, light, dark);
-  const decGeo = mergeGeometries([
-    prim(new THREE.CylinderGeometry(0.22, 0.34, 3.4, 6), trunkC, mat4(0, 1.7, 0)),
-    crown(2.9, 5.2, 1, 0.9, 1, 0, 0, C(0x4f8a3a), C(0x86b64e), C(0x2f5e2b)),
-    crown(1.9, 6.2, 1, 0.9, 1, 1.4, 0.7, C(0x4f8a3a), C(0x9bc457), C(0x356a2e), 0),
-  ].map(g => { g.deleteAttribute('uv'); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; }));
-  const sakGeo = mergeGeometries([
-    prim(new THREE.CylinderGeometry(0.2, 0.32, 3.0, 6), trunkS, mat4(0, 1.5, 0)),
-    crown(3.1, 4.9, 1.1, 0.8, 1.1, 0, 0, C(0xf1a9c0), C(0xffd9e5), C(0xd88aa8)),
-    crown(2.0, 5.9, 1, 0.85, 1, -1.5, 0.8, C(0xf4b5c8), C(0xffe3ec), C(0xdc93b0), 0),
-  ].map(g => { g.deleteAttribute('uv'); g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; }));
-  const pineParts = [prim(new THREE.CylinderGeometry(0.2, 0.3, 2.2, 6), trunkC, mat4(0, 1.1, 0))];
-  [[2.7, 3.2, 3.0], [2.1, 3.0, 4.9], [1.4, 2.8, 6.6]].forEach(([r, h, y], k) => {
-    const g = new THREE.ConeGeometry(r, h, 8, 1, true).applyMatrix4(mat4(0, y, 0));
-    pineParts.push(leafy(g, C(0x2f6b3c), C(0x4a8c4e), C(0x1f4a2c)));
-  });
-  const pineGeo = mergeGeometries(pineParts.map(g => { g = g.index ? g.toNonIndexed() : g; if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g; }));
-  const jitter = (c, t) => c.setScalar(0.88 + 0.22 * hash2(Math.round(t[0] * 3), Math.round(t[2] * 3), 9));
-  inst(decGeo, treeMat, trees.dec, 'treesDeciduous', 1600, TREE_TILE, true, jitter);
-  inst(sakGeo, treeMat, trees.sakura, 'treesSakura', 1600, TREE_TILE, true, jitter);
-  inst(pineGeo, treeMat, trees.pine, 'treesConifer', 1600, TREE_TILE, true, jitter);
-
-  // benches
-  const bw = C(0x8a6540), bm = C(0x3b3f44);
-  const benchGeo = mergeGeometries([
-    box(1.7, 0.07, 0.5, bw, 0, 0.45, 0), box(1.7, 0.4, 0.06, bw, 0, 0.72, -0.22, 0, -0.12),
-    box(0.07, 0.45, 0.45, bm, -0.75, 0.22, 0), box(0.07, 0.45, 0.45, bm, 0.75, 0.22, 0),
-  ].map(g => g.index ? g.toNonIndexed() : g));
-  inst(benchGeo, new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), benches, 'benches', 700, PROP_TILE, false);
+  // trees + benches: bundled models (src/assets); t = [x, y, z, yaw, scale]
+  const pickOf = (t, salt, n) => Math.floor(hash2(Math.round(t[0] * 3), Math.round(t[2] * 3), salt) * n) % n;
+  const DEC = [['broadA', 0x6f9f45], ['broadB', 0x5f9440], ['broadB', 0x7fab4c], ['birch', 0x86a84a], ['broadA', 0x568a3c]], SAK = [0xf3b3c8, 0xf7c6d6, 0xeea2bb];
+  const plant = (list, kindOf, h) => { for (const t of list) { const [kind, tint] = kindOf(t); ctx.assets.add(kind, t[0], t[1] ?? 0, t[2], { ry: t[3] ?? 0, h: h * (t[4] ?? 1), tint }); } };
+  plant(trees.dec, t => DEC[pickOf(t, 21, DEC.length)], 7.6);
+  plant(trees.sakura, t => ['broadB', SAK[pickOf(t, 22, SAK.length)]], 6.6);
+  plant(trees.pine, t => [pickOf(t, 23, 2) ? 'pineA' : 'pineB', 0xffffff], 8.2);
+  for (const t of benches) ctx.assets.add('bench', t[0], t[1] ?? 0, t[2], { ry: t[3] ?? 0, s: 1.15 * (t[4] ?? 1) });
 
   // stone lanterns
   const st = C(0x9a978c), stL = C(0xb4b1a4);

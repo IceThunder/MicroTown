@@ -56,7 +56,8 @@
 - **确定性。** 随机数用 `src/core/rng.js` 的 `mulberry32(seed)`，禁止使用 `Math.random()`。同样的种子必须生成同样的城市。
 - **文本与地区。** 用户能看到的文字一律通过 `src/core/i18n.js` 的 `t()`、`S(zh, en, ja)`、`nameOf()` 生成，默认简体中文。通行方向读 `getRegion().drivingSide`，不能写死。
 - **品牌。** 只用虚构品牌和名称，不出现真实商标。
-- **依赖。** 不加新的 npm 依赖，不使用外部资源或网络请求。贴图用 CanvasTexture 程序化生成。
+- **依赖。** 不加新的 npm 依赖，运行时不访问外部网络。贴图默认用 CanvasTexture 程序化生成。
+- **共用模型。** 树、灌木、花草、长椅、公园灯等一律用 `ctx.assets.add()`（[src/assets/README.md](src/assets/README.md)），不要自己再画一套。模型只收 CC0，来源登记在 `src/assets/CREDITS.md`。
 - **性能。** 遵守 B5 的预算，不能每帧分配内存，不能一个物体一个 Mesh。
 
 ---
@@ -101,6 +102,7 @@ export function buildX(ctx) { ... }   // may be async; registered in the pipelin
 - `ctx.roadQuery` (src/plan/roadQuery.js): the only sanctioned way to ask "what road surface / carriageway / lane is here?". See B4a.
 - `ctx.lod.register(obj, {far, near, center?, radius?})`: register chunked objects (~480 m tiles), never thousands of small ones.
 - `ctx.buildingRegistry`: masses of generic buildings, `{lotId, use, front, shopfront, roofY, supertall, boxes[{…role}], gf?, shopRow?}`. Signage attaches to these.
+- `ctx.assets` (src/assets/README.md): bundled CC0 trees, plants and street furniture. `add(kind, x, y, z, {ry, h|s, tint, solid})` before the `assets` pipeline step; `removeIn(rect)`.
 - `ctx.postfx = {bloom, enabled}`: bloom threshold 0.82. Scale daytime emissive by `nightFactor`.
 - `ctx.region = getRegion()` → `{lang, drivingSide}`.
 
@@ -196,6 +198,7 @@ No module may re-derive road geometry from the grid (`i % 4`, `ROAD_TYPES[type]`
 | core | src/main.js, src/core/** | pipeline, ctx, colliders, lod, signals, i18n, region, rng |
 | plan | src/plan/** | all city data |
 | world | src/world/** | terrain, water, parks |
+| assets | src/assets/**, scripts/assets/** | shared CC0 models: near instances, far impostors, their colliders |
 | roads | src/roads/** | roads, bridges, LRT viaducts / stations (`transit/`), metro tunnels / x-ray view (`underground/`), plazas |
 | buildings | src/buildings/**, src/signage/**, src/props/** | generic buildings + plinths, landmarks (`landmarks/`), compounds, facilities, frontage, entrances, signs, street props |
 | hollow | src/hollow/** | walk-in shells / interiors: shops, LRT, metro, public buildings, underground streets, basement links |
@@ -208,7 +211,7 @@ No module may re-derive road geometry from the grid (`i % 4`, `ROAD_TYPES[type]`
 Pipeline order (src/main.js):
 1. World: terrain, water, parks, roads, bridges, railway.
 2. Buildings: buildings, compounds, landmarks, entrances, facilities, streetProps, frontage, signage.
-3. Traffic and walk-in buildings: traffic, hollow, districts.
+3. Traffic and walk-in buildings: assetColliders, traffic, hollow, districts, assets.
 4. UI: hud, minimap, underground, undergroundToggle.
 5. Player and interiors: player, interior, interactables, openInterior, doorInteraction.
 6. Navigation UI: doorIcons, teleportList, cityMap.
