@@ -19,7 +19,7 @@ export function tree(a, col, x, z, y, sp, s, r) {
   col(x - 0.22, x + 0.22, z - 0.22, z + 0.22, y, y + 3.2);
 }
 export function lamp(a, col, x, z, y) {
-  ASSETS.add('lampPark', x, y, z, { ry: 0, solid: false });
+  ASSETS.add('lampPark', x, y, z, { ry: 0, solid: false, pool: false });
   col(x - 0.15, x + 0.15, z - 0.15, z + 0.15, y, y + 3.3);
 }
 export function bench(a, col, x, z, y, ew) {
