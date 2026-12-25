@@ -22,19 +22,21 @@ const inside = (P, u, v) => { let r = false; for (let i = 0, j = P.length - 1; i
 /**
  * Paint rule for private cars whose source has a light grey body. Outlines are traced on orthographic views, in source units:
  * side (z, y), wind (z, |x|) and rear (z, |x|) from above, back (|x|, y) = windows; lamp (|x|, y) = head lamp, copied from the better side; grille (|x|, y), roof (z, |x|) = unpainted parts, tail(c, |x|) = extra tail lamp area.
- * The windows need outlines because the source has bright reflections baked into them.
+ * front (|x|, y) = windscreen seen from the front, for upright ones. The windows need outlines because the source has bright reflections baked into them.
  */
-const carPaint = ({ body, ramp = 0.26, side, wind, rear, back, lamp, lampSide = 1, grille, tail = () => false, roof }) => (c) => {
+const carPaint = ({ body, ramp = 0.26, side, wind = [], rear = [], front, back, lamp, lampSide = 1, grille, tail = () => false, roof, sideMax = 0.37, tint = true }) => (c) => {
   const ax = Math.abs(c.x), n = c.n;
   if (c.wheel || c.h < 0.1) return [0, c.r, c.g, c.b];
   const red = c.r - c.g > 0.08;
   if (tail(c, ax) || (red && c.z < -0.6)) return [0, 0.62 + 0.25 * c.r, 0.05, 0.06];
-  if ((Math.abs(n[0]) > 0.4 && ax < 0.37 && inside(side, c.z, c.y)) || (n[1] > 0.1 && (inside(wind, c.z, ax) || inside(rear, c.z, ax))) || (n[2] < -0.15 && back && c.z < -0.5 && inside(back, ax, c.y)) || (c.h > 0.6 && c.r - c.b > 0.015 && c.r - c.g < 0.02)) return [0, 0.05 + c.r * 0.05, 0.055 + c.g * 0.055, 0.065 + c.b * 0.06];
+  if ((Math.abs(n[0]) > 0.4 && ax < sideMax && inside(side, c.z, c.y)) || (n[1] > 0.1 && (inside(wind, c.z, ax) || inside(rear, c.z, ax))) || (n[2] > 0.15 && front && c.z > 0.3 && inside(front, ax, c.y)) || (n[2] < -0.15 && back && c.z < -0.5 && inside(back, ax, c.y)) || (tint && c.h > 0.6 && c.r - c.b > 0.015 && c.r - c.g < 0.02)) return [0, 0.05 + c.r * 0.05, 0.055 + c.g * 0.055, 0.065 + c.b * 0.06];
   if (roof && n[1] > 0.6 && c.h > 0.85 && inside(roof, c.z, ax)) return [0, 0.045, 0.05, 0.06];
   if (c.z > 0.55 && lamp && inside(lamp, ax, c.y)) { const q = c.lamp(lampSide); return [0, ...q]; }
   if (c.z > 0.7 && grille && inside(grille, ax, c.y)) return [0, c.r * 0.6, c.g * 0.6, c.b * 0.62];
   const l = n[1] > 0.6 && c.h > 0.85 ? body : c.l, m = Math.min(1, Math.max(0, (l - ramp) / 0.14)); return m > 0 ? [m, ...grey(Math.min(1, l / body)).slice(1)] : [0, c.r, c.g, c.b];
 };
+const DARK = [0, 0.035, 0.04, 0.045], step = (a, b, v) => Math.min(1, Math.max(0, (v - a) / (b - a)));
+const glass = (c) => [0, 0.05 + c.r * 0.05, 0.055 + c.g * 0.055, 0.065 + c.b * 0.06];
 const MODELS = {
   sedan: {
     file: 'silver-sedan-car.glb', L: 4.7, wheels: [[0.597, 0.15], [-0.54, 0.15]], tris: [20000, 2400, 230],
@@ -87,17 +89,105 @@ const MODELS = {
     file: 'delivery-rider-on-scooter.glb', L: 1.9, wheels: [], tris: [20000, 2400, 260],
     paint(c) { const m = Math.min(1, Math.max(0, (c.r - Math.max(c.g, c.b) - 0.12) / 0.2)); return m > 0 ? [m, ...grey(Math.min(1, c.r / 0.95)).slice(1)] : [0, c.r, c.g, c.b]; },
   },
+  mpv: {
+    file: 'electric-minivan.glb', L: 4.9, wheels: [[0.64, 0.158], [-0.638, 0.158]], tris: [20000, 2400, 230],
+    paint: carPaint({
+      body: 0.9, ramp: 0.36, sideMax: 0.415,
+      side: [[0.707, 0.092], [0.617, 0.181], [0.452, 0.309], [0.35, 0.342], [-0.76, 0.342], [-0.85, 0.33], [-0.845, 0.096]],
+      front: [[-0.1, 0.345], [0.306, 0.345], [0.337, 0.09], [-0.1, 0.09]], back: [[-0.1, 0.35], [0.285, 0.35], [0.32, 0.09], [-0.1, 0.09]],
+      wind: [[0.3, -0.1], [0.3, 0.3], [0.7, 0.34], [0.78, -0.1]], lamp: [[-0.1, 0.012], [0.372, 0.014], [0.372, -0.032], [-0.1, -0.026]],
+    }),
+  },
+  cargoVan: {
+    file: 'compact-cargo-van.glb', L: 4.9, wheels: [[0.587, 0.16], [-0.635, 0.16]], tris: [20000, 2400, 240],
+    paint: carPaint({
+      body: 0.93, ramp: 0.42, sideMax: 0.42, tint: false,      // tint: warm grey = glass; here it is only shading on the panels
+      side: [[0.273, 0.112], [0.26, 0.232], [0.12, 0.372], [-0.122, 0.403], [-0.14, 0.117]],
+      front: [[-0.1, 0.41], [0.32, 0.41], [0.362, 0.125], [-0.1, 0.125]], wind: [[0.13, -0.1], [0.13, 0.32], [0.6, 0.37], [0.62, -0.1]],
+      lamp: [[0.225, 0.045], [0.36, 0.05], [0.385, -0.06], [0.31, -0.08], [0.25, -0.05]],
+    }),
+  },
+  parcel: {      // courier company van: the coloured lower half is the paint, the white upper half stays
+    file: 'electric-delivery-van.glb', L: 5.39, W: 2.1, body: 0.86, cap: 0.80, wheels: [[0.633, 0.15], [-0.607, 0.15]], tris: [20000, 2400, 240],
+    paint(c) { if (c.wheel) return [0, c.r, c.g, c.b]; const m = step(0.14, 0.34, c.sat) * (c.b > c.r + 0.06 && c.l > 0.2 ? 1 : 0); return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.6)).slice(1)] : [0, c.r, c.g, c.b]; },
+  },
+  boxTruck: {    // painted cab, white box; the source has no head lamps
+    file: 'white-box-truck.glb', turn: true, L: 7, W: 2.35, body: 0.70, cap: 0.36, wheels: [[0.6225, 0.133], [-0.4475, 0.133]], tris: [20000, 2400, 220],
+    paint(c) {
+      const ax = Math.abs(c.x), n = c.n;
+      if (c.wheel || c.z < 0.355) return [0, c.r, c.g, c.b];
+      if (Math.abs(n[0]) > 0.4 && ax < 0.36 && (inside([[0.415, 0.172], [0.56, 0.172], [0.56, 0.012], [0.415, 0.012]], c.z, c.y) || inside([[0.62, 0.172], [0.76, 0.172], [0.8, 0], [0.62, -0.005]], c.z, c.y))) return glass(c);
+      if (n[2] > 0.1 && c.z > 0.5 && inside([[-0.1, 0.178], [0.226, 0.178], [0.254, 0.012], [-0.1, 0.012]], ax, c.y)) return glass(c);
+      if (n[2] > 0.3 && c.z > 0.8 && inside([[0.17, -0.165], [0.29, -0.16], [0.29, -0.23], [0.17, -0.235]], ax, c.y)) return inside([[0.18, -0.173], [0.28, -0.169], [0.28, -0.221], [0.18, -0.226]], ax, c.y) ? [0, 0.93, 0.94, 0.95] : DARK;
+      if (n[2] > 0.3 && c.z > 0.8 && inside([[-0.1, -0.13], [0.15, -0.13], [0.15, -0.22], [-0.1, -0.22]], ax, c.y)) return DARK;
+      const m = step(0.36, 0.5, c.l) * (c.sat < 0.2 ? 1 : 0); return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.95)).slice(1)] : [0, c.r, c.g, c.b];
+    },
+  },
+  drinkTruck: {  // the red body is the paint; the crates on the shelves keep their colours
+    file: 'beverage-delivery-truck.glb', L: 7, wheels: [[0.574, 0.135], [-0.556, 0.135]], tris: [20000, 2400, 240],
+    paint(c) {
+      if (c.wheel || (c.y < -0.022 && c.y > -0.18 && [[0.33, 0], [-0.11, -0.39], [-0.475, -0.76]].some(([a, b]) => c.z < a && c.z > b))) return [0, c.r, c.g, c.b];
+      const m = step(0.12, 0.3, c.r - Math.max(c.g, c.b)) * (c.g < c.b + 0.12 ? 1 : 0); return m > 0 ? [m, ...grey(Math.min(1, c.r / 0.8)).slice(1)] : [0, c.r, c.g, c.b];
+    },
+  },
+  miniTruck: {   // painted cab, blue bed
+    file: 'mini-cargo-truck.glb', L: 5.04, wheels: [[0.5025, 0.158], [-0.515, 0.158]], tris: [20000, 2400, 250],
+    paint(c) {
+      const ax = Math.abs(c.x); if (c.wheel || c.z < 0.2) return [0, c.r, c.g, c.b];
+      if (c.n[2] > 0.2 && c.z > 0.7 && Math.hypot(ax - 0.267, c.y + 0.079) < 0.047) return [0, 0.6 + 0.35 * c.r, 0.6 + 0.35 * c.g, 0.6 + 0.35 * c.b];
+      const m = step(0.4, 0.55, c.l) * (c.sat < 0.18 ? 1 : 0); return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.92)).slice(1)] : [0, c.r, c.g, c.b];
+    },
+  },
+  semi: {        // cab-over tractor + container trailer from two sources; the container is the paint
+    L: 12.25, wheels: [], tris: [40000, 3000, 300], parts: [
+      { file: 'electric-semi-truck.glb', keep: () => true, map: (m) => { const s = 2.45 / m.span([-0.2, 0.2], 0); return ([x, y, z]) => [x * s, (y - m.lo[1]) * s, 6.125 + (z - m.hi[2]) * s]; } },
+      { file: 'container-truck.glb', keep: ([, y, z]) => z < 0.232 && !(y < -0.17 && z > -0.03), map: (m) => {
+        const s = 2.45 / 0.54, z0 = 0.232, z1 = m.lo[2], a = -0.65, b = -0.85, front = 3.05, end = -6.125, k = ((front - end) - (a - b) * s) / ((z0 - z1) - (a - b));   // round wheels, the rest stretched
+        const Z = (z) => front - (z > a ? (z0 - z) * k : z > b ? (z0 - a) * k + (a - z) * s : (z0 - a) * k + (a - b) * s + (b - z) * k);
+        return ([x, y, z]) => [x * s, (y - m.lo[1]) * s, Z(z)];
+      } },
+    ],
+    paint(c) {
+      const ax = Math.abs(c.x), n = c.n;
+      if (c.part === 1) { const m = c.y > -0.125 && c.z < 0.232 ? step(0.12, 0.3, c.b - c.r) : 0; return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.42)).slice(1)] : [0, c.r, c.g, c.b]; }
+      if (Math.abs(n[0]) > 0.4 && inside([[0.775, 0.275], [0.5375, 0.27], [0.4625, 0.13], [0.805, 0.0275]], c.z, c.y)) return glass(c);
+      if (n[2] > 0.1 && c.z > 0.5 && inside([[-0.1, 0.275], [0.309, 0.275], [0.3, -0.005], [-0.1, -0.005]], ax, c.y)) return glass(c);
+      const q = c.l > 0.5 ? 1.12 : 1; return [0, Math.min(1, c.r * q), Math.min(1, c.g * q), Math.min(1, c.b * q)];
+    },
+  },
 };
 
-async function load(file) {
+async function read(file) {
   const b = fs.readFileSync(file), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), bin = b.subarray(28 + n);
   const acc = (i) => { const a = j.accessors[i], v = j.bufferViews[a.bufferView], o = (v.byteOffset || 0) + (a.byteOffset || 0), c = { SCALAR: 1, VEC2: 2, VEC3: 3 }[a.type] * a.count, T = { 5126: Float32Array, 5125: Uint32Array, 5123: Uint16Array }[a.componentType]; return new T(bin.buffer.slice(bin.byteOffset + o, bin.byteOffset + o + c * T.BYTES_PER_ELEMENT)); };
   const p = j.meshes[0].primitives[0], m = j.materials[0];
   const img = (t) => { const v = j.bufferViews[j.images[j.textures[t.index].source].bufferView]; return Buffer.from(bin.subarray(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)); };
   return { pos: acc(p.attributes.POSITION), nor: acc(p.attributes.NORMAL), uv: acc(p.attributes.TEXCOORD_0), idx: new Uint32Array(acc(p.indices)), color: img(m.pbrMetallicRoughness.baseColorTexture), normal: img(m.normalTexture) };
 }
+/** one source file, or several put together (K.parts): textures side by side, positions already in metres */
+async function load(K) {
+  if (!K.parts) {
+    const m = await read(path.join(SRC, K.file));
+    if (K.turn) for (const a of [m.pos, m.nor]) for (let i = 0; i < a.length; i += 3) { a[i] = -a[i]; a[i + 2] = -a[i + 2]; }      // source faces backwards
+    return m;
+  }
+  const o = { pos: [], src: [], nor: [], uv: [], idx: [], part: [] }, N = K.parts.length, w = TEX / N, img = { color: [], normal: [] };
+  for (const [k, q] of K.parts.entries()) {
+    const m = await read(path.join(SRC, q.file)), P = m.pos, base = o.pos.length / 3; m.lo = [9, 9, 9]; m.hi = [-9, -9, -9];
+    for (let i = 0; i < P.length; i++) { m.lo[i % 3] = Math.min(m.lo[i % 3], P[i]); m.hi[i % 3] = Math.max(m.hi[i % 3], P[i]); }
+    m.span = ([a, b], axis) => { let l = 9, h = -9; for (let i = 0; i < P.length; i += 3) if (P[i + 1] > a && P[i + 1] < b) { l = Math.min(l, P[i + axis]); h = Math.max(h, P[i + axis]); } return h - l; };
+    const f = q.map(m);
+    for (let i = 0; i < P.length; i += 3) { const p = [P[i], P[i + 1], P[i + 2]]; o.pos.push(...f(p)); o.src.push(...p); o.nor.push(m.nor[i], m.nor[i + 1], m.nor[i + 2]); o.uv.push((k + Math.min(1, Math.max(0, m.uv[i / 3 * 2]))) / N, m.uv[i / 3 * 2 + 1]); o.part.push(k); }
+    for (let t = 0; t < m.idx.length; t += 3) { const c = [0, 1, 2].map(a => (P[m.idx[t] * 3 + a] + P[m.idx[t + 1] * 3 + a] + P[m.idx[t + 2] * 3 + a]) / 3); if (q.keep(c)) o.idx.push(base + m.idx[t], base + m.idx[t + 1], base + m.idx[t + 2]); }
+    for (const c of ['color', 'normal']) img[c].push({ input: await sharp(m[c]).removeAlpha().resize(w, TEX, { fit: 'fill' }).png().toBuffer(), left: k * w, top: 0 });
+  }
+  for (const c of ['color', 'normal']) o[c] = await sharp({ create: { width: TEX, height: TEX, channels: 3, background: '#888' } }).composite(img[c]).png().toBuffer();
+  let H = 0, W = 0; for (const i of o.idx) { H = Math.max(H, o.pos[i * 3 + 1]); W = Math.max(W, Math.abs(o.pos[i * 3]) * 2); }
+  return { ...o, pos: Float32Array.from(o.pos), src: Float32Array.from(o.src), nor: Float32Array.from(o.nor), uv: Float32Array.from(o.uv), idx: Uint32Array.from(o.idx), done: true, h: 1, y0: 0, H, W, L: K.L };
+}
 /** source units -> metres; long bodies are stretched only between / behind the wheels, so wheels stay round */
 function fit(m, K) {
+  if (m.done) return;
   let mn = [9, 9, 9], mx = [-9, -9, -9]; for (let i = 0; i < m.pos.length; i++) { mn[i % 3] = Math.min(mn[i % 3], m.pos[i]); mx[i % 3] = Math.max(mx[i % 3], m.pos[i]); }
   const s = K.W ? K.W / K.body : K.L / (mx[2] - mn[2]), cx = (mn[0] + mx[0]) / 2;
   let map = (z) => (z - (mn[2] + mx[2]) / 2) * s;
@@ -147,7 +237,7 @@ async function paintMap(m, K) {
   raster(m.idx, TEX, TEX, (i) => [m.uv[i * 2] * TEX, m.uv[i * 2 + 1] * TEX], (k, a, b, c, w0, w1, w2) => {
     const at = (o) => S[a * 3 + o] * w0 + S[b * 3 + o] * w1 + S[c * 3 + o] * w2, nn = [0, 1, 2].map(o => m.nor[a * 3 + o] * w0 + m.nor[b * 3 + o] * w1 + m.nor[c * 3 + o] * w2), r = raw[k * 3] / 255, g = raw[k * 3 + 1] / 255, bl = raw[k * 3 + 2] / 255, x = at(0), y = at(1), z = at(2), l = r * 0.3 + g * 0.59 + bl * 0.11, mx = Math.max(r, g, bl);
     const wheel = K.wheels.some(([wz, wr]) => Math.hypot(z - wz, y - m.y0 - wr * 0.93) < wr * 0.97);
-    const [mask, R, G, B] = K.paint({ r, g, b: bl, l, sat: mx ? (mx - Math.min(r, g, bl)) / mx : 0, x, y, z, h: (y - m.y0) / m.h, wheel, n: nn, lamp: (s) => front(Math.abs(x) * s, y) });
+    const [mask, R, G, B] = K.paint({ r, g, b: bl, l, sat: mx ? (mx - Math.min(r, g, bl)) / mx : 0, x, y, z, h: (y - m.y0) / m.h, wheel, n: nn, part: m.part ? m.part[a] : 0, lamp: (s) => front(Math.abs(x) * s, y) });
     out.set([R * 255, G * 255, B * 255, 255 - 127 * mask], k * 4); full[k] = 1;
   });
   dilate(out, full, TEX, TEX, 10);
@@ -220,7 +310,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const doc = new Document(), buf = doc.createBuffer(), scene = doc.createScene(); doc.createExtension(KHRMeshQuantization).setRequired(true);
 const png = (px, w, h) => sharp(Buffer.from(Uint8ClampedArray.from(px)), { raw: { width: w, height: h, channels: 4 } });
 for (const [c, name] of names.entries()) {
-  const K = MODELS[name], m = await load(path.join(SRC, K.file)); console.log(name); fit(m, K);
+  const K = MODELS[name], m = await load(K); console.log(name); fit(m, K);
   const tex = await paintMap(m, K), uvOf = bakeViews(m, tex, c, atlas, AW, AH);
   await png(tex, TEX, TEX).resize(TEX_OUT, TEX_OUT).webp({ quality: 84, alphaQuality: 100, exact: true }).toFile(path.join(OUT, name + '.webp'));
   await sharp(m.normal).resize(TEX_OUT, TEX_OUT).webp({ quality: 82 }).toFile(path.join(OUT, name + '_n.webp'));

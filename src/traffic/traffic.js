@@ -106,7 +106,8 @@ const K_MODEL = KD.map(k => k[1]);
 const K_SX = KD.map(k => k[2]), K_SY = KD.map(k => k[3]), K_SZ = KD.map(k => k[4]);
 // kinds drawn with a detailed model (vehicleModels.js, at the real size, no extra scaling); all others keep the box bodies below
 // (several models: vehicles of the kind take turns)
-const K_DETAIL = { kei: ['kei'], sedan: ['sedan'], suv: ['suv', 'suvEv'], taxi: ['sedan'], ride: ['sedan'], bus: ['bus'], courier: ['courier'] };
+const K_DETAIL = { kei: ['kei'], sedan: ['sedan'], suv: ['suv', 'suvEv'], taxi: ['sedan'], ride: ['sedan'], bus: ['bus'], courier: ['courier'],
+  van: ['mpv', 'cargoVan'], delivery: ['parcel'], truck: ['boxTruck', 'drinkTruck'], freight: ['miniTruck'], logistic: ['semi'] };
 const DETAIL = Object.keys(VEHICLE_MODELS), K_VIS = KD.map(k => (K_DETAIL[k[0]] || []).map(n => DETAIL.indexOf(n)));
 const HI_R = 28, HI_MAX = 16, MID_VR = 120, MID_CAP = 260;   // m / count: full models (all kinds together), then ~2400-triangle ones, then ~250-triangle ones
 const DIM = KD.map((k, i) => ({ L: BASE[k[1]][0] * k[4], W: BASE[k[1]][1] * k[2], lightY: k[5], spd: k[6] }));
@@ -1603,7 +1604,7 @@ export async function buildTraffic(ctx) {
     addBody(D.mid.geo, D.mid.mat, Math.min(all, MID_CAP), true);
     addBody(D.far.geo, D.far.mat, all, n !== 'courier');
   });
-  const LAMP = DETAIL.map(n => VEHICLE_MODELS[n].lamp);
+  const LAMP = DETAIL.map(n => VEHICLE_MODELS[n].lamp), ROOF_AT = DETAIL.map(n => VEHICLE_MODELS[n].roofY || 0);
   // full models go to the vehicles within hiR of the camera; the radius shrinks while more than HI_MAX of them are that close
   let hiR = HI_R, hiN = 0, hiWant = 0, hiMax = HI_MAX;
   /** draw target of vehicle i at squared camera distance d2 (dx, dz on the ground), or -1 when every pool is full; what the camera
@@ -1634,6 +1635,7 @@ export async function buildTraffic(ctx) {
   // Paint
   const tmpColor = new THREE.Color();
   const pick = (list) => list[Math.floor(rng() * list.length)];
+  const DELIVERY_LIVERY = detail ? [0x1f86b8, 0xd2432a, 0x2a9455, 0xe0a21c, 0x3a3f8f] : [0xf4f4f0];     // fictional courier companies
   const APP = [[0.15, 0.55, 1.0], [0.1, 0.95, 0.35], [1.0, 0.5, 0.1]];   // ride-hailing app roof lights
   for (let i = 0; i < N; i++) {
     const k = vKind[i];
@@ -1644,7 +1646,7 @@ export async function buildTraffic(ctx) {
       case BUS: hex = rng() < 0.85 ? 0xf2f2ee : 0xe9e4d4; break;
       case TAXI: hex = rng() < 0.7 ? 0xe9b824 : 0xf2f2ee; break;
       case RIDE: hex = rng() < 0.75 ? 0xf2f2ee : 0xc9ccd0; break;
-      case DELIVERY: hex = 0xf4f4f0; break;
+      case DELIVERY: hex = DELIVERY_LIVERY[i % DELIVERY_LIVERY.length]; break;     // colour of the lower half; the upper half is white
       case LOGI: hex = pick([0xdfe6ee, 0xdfe6ee, 0x3a64a8, 0xe8e3d6]); break;
       case FREIGHT: hex = pick([0xf4f4f0, 0xf4f4f0, 0xbfc2c6, 0x3c72b5]); break;
       case TRIKE: hex = pick([0xf5c518, 0x2a7de1, 0x2fae5a, 0xf2f2ee]); break;
@@ -2680,7 +2682,7 @@ export async function buildTraffic(ctx) {
         roofA[ro] = pC * rx; roofA[ro + 1] = 0; roofA[ro + 2] = -pS * rx; roofA[ro + 3] = 0;
         roofA[ro + 4] = 0; roofA[ro + 5] = ry; roofA[ro + 6] = 0; roofA[ro + 7] = 0;
         roofA[ro + 8] = pS * rz; roofA[ro + 9] = 0; roofA[ro + 10] = pC * rz; roofA[ro + 11] = 0;
-        roofA[ro + 12] = pX; roofA[ro + 13] = pY + K_ROOFY[kd]; roofA[ro + 14] = pZ; roofA[ro + 15] = 1;
+        roofA[ro + 12] = pX; roofA[ro + 13] = pY + (vz >= 0 && ROOF_AT[vz] || K_ROOFY[kd]); roofA[ro + 14] = pZ; roofA[ro + 15] = 1;
         roofCol[r3] = cr; roofCol[r3 + 1] = cg; roofCol[r3 + 2] = cb;
       }
     }
