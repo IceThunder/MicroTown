@@ -6,7 +6,7 @@
 
 export function createCarAudio() {
   let ac = null;
-  let muted = false;
+  let muted = false, base = 46, loud = 1;   // voice of the current vehicle; loud 0 = no engine (bicycles)
   let running = false;
   let osc1 = null, osc2 = null, filt = null, engGain = null;
 
@@ -25,7 +25,7 @@ export function createCarAudio() {
 
   function startEngine() {
     const ctx = ensure();
-    if (!ctx || running) return;
+    if (!ctx || running || loud === 0) return;
     running = true;
     osc1 = ctx.createOscillator();
     osc2 = ctx.createOscillator();
@@ -49,7 +49,7 @@ export function createCarAudio() {
 
     osc1.start();
     osc2.start();
-    engGain.gain.setTargetAtTime(0.032, ctx.currentTime, 0.12);
+    engGain.gain.setTargetAtTime(0.032 * loud, ctx.currentTime, 0.12);
   }
 
   function stopEngine() {
@@ -71,11 +71,11 @@ export function createCarAudio() {
     if (!running || !ac || muted || !osc1 || !osc2 || !filt || !engGain) return;
     const t = ac.currentTime;
     const norm = Math.min(1, speedAbs / 22);
-    const freq = 46 + norm * 88 + (throttle ? 14 : 0);
+    const freq = base * (1 + norm * 1.9) + (throttle ? 14 : 0);
     osc1.frequency.setTargetAtTime(freq, t, 0.08);
     osc2.frequency.setTargetAtTime(freq * 1.98, t, 0.08);
     filt.frequency.setTargetAtTime(160 + norm * 320 + (throttle ? 110 : 0), t, 0.08);
-    engGain.gain.setTargetAtTime(0.022 + norm * 0.028 + (throttle ? 0.012 : 0), t, 0.09);
+    engGain.gain.setTargetAtTime((0.022 + norm * 0.028 + (throttle ? 0.012 : 0)) * loud, t, 0.09);
   }
 
   function playDoor() {
@@ -146,6 +146,8 @@ export function createCarAudio() {
   return {
     get muted() { return muted; },
     setMuted,
+    /** voice: [idle Hz, loudness] or null for vehicles without an engine */
+    setVoice(v) { base = v ? v[0] : 46; loud = v ? v[1] : 0; if (!v) stopEngine(); },
     startEngine,
     stopEngine,
     updateEngine,

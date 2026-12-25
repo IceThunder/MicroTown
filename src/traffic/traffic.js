@@ -2740,6 +2740,8 @@ export async function buildTraffic(ctx) {
 
   ctx.traffic = {
     count: N,
+    /** detailed bodies by name (vehicleModels.js), null when they could not be loaded; shared with the player's vehicle */
+    vehicleModels: detail,
     kinds: KD.map((k, i) => ({ name: k[0], count: kindCount[i] })),
     /** where trips start / end: 'plan.facilities' or 'fallback' (derived from plan.lots) per facility category */
     facilitySource: facSource,
@@ -2794,6 +2796,7 @@ export async function buildTraffic(ctx) {
             bayIdx: b,
             carIdx: c,
             kindName: KD[kd][0],
+            model: vVis[c] >= 0 ? DETAIL[vVis[c]] : null,
             color: [vCol[c * 3], vCol[c * 3 + 1], vCol[c * 3 + 2]],
             x: bx,
             y: 0.21,
