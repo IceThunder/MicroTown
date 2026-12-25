@@ -71,7 +71,7 @@ export function buildFacilities(ctx) {
       const im = new THREE.InstancedMesh(geos[kind], inst, items.length);
       items.forEach((it, i) => { im.setMatrixAt(i, it.m); im.setColorAt(i, col.set(it.hex)); });
       im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; im.castShadow = false; im.receiveShadow = true;
-      im.computeBoundingSphere(); root.add(im); ctx.lod.register(im, { far: LOD_VEH });
+      im.computeBoundingSphere(); root.add(im); ctx.lod.register(im, { far: LOD_VEH, small: true });
     }
   }
   ctx.addLayer('facilities', root);

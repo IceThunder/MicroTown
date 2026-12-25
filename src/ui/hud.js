@@ -260,16 +260,19 @@ function trafficPanel(ctx) {
 }
 
 function qualityPanel(ctx) {
-  const PRESETS = [[S('低', 'Low', '低'), '', 0.6], [S('中', 'Medium', '中'), '', 1.0], [S('高', 'High', '高'), '', 1.5]];
-  const presetBtns = PRESETS.map(([label, sub, v]) => {
-    const b = h('button', { class: 'mt-btn', type: 'button', title: `LOD ×${v}` },
-      h('span', { text: label }), h('small', { text: sub }));
+  const Q = ctx.quality;
+  const PRESETS = [[S('自动', 'Auto', '自動'), 'auto'], [S('低', 'Low', '低'), 'low'], [S('中', 'Medium', '中'), 'medium'], [S('高', 'High', '高'), 'high']];
+  const presetBtns = PRESETS.map(([label, v]) => {
+    const b = h('button', { class: 'mt-btn', type: 'button' }, h('span', { text: label }), h('small', { text: '' }));
     b._v = v;
-    b.addEventListener('click', () => { ctx.lod.scale = v; ctx.lod.update(); refreshPresets(); });
+    b.addEventListener('click', () => { Q.set(v); refreshPresets(); });
     return b;
   });
   const refreshPresets = () => {
-    for (const b of presetBtns) b.classList.toggle('on', Math.abs(b._v - ctx.lod.scale) < 1e-6);
+    for (const b of presetBtns) {
+      b.classList.toggle('on', b._v === Q.mode);
+      if (b._v === 'auto') b.lastChild.textContent = Q.mode === 'auto' ? `${Q.step + 1}/${Q.steps}` : '';     // step the automatic mode has settled on
+    }
   };
 
   const bloomCb = h('input', { type: 'checkbox' });
@@ -318,7 +321,7 @@ function qualityPanel(ctx) {
   };
 
   const body = h('div', {},
-    h('span', { class: 'mt-label', text: S('细节距离', 'Detail distance', '描画距離') }),
+    h('span', { class: 'mt-label', text: S('画质档位', 'Quality level', '画質レベル') }),
     h('div', { class: 'mt-seg' }, presetBtns),
     h('label', { class: 'mt-check' }, bloomCb, h('span', { text: t('bloom') })),
     h('label', { class: 'mt-check' }, shadowCb, h('span', { text: S('阴影', 'Shadows', '影') })),

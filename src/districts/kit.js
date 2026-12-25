@@ -77,7 +77,7 @@ export function createDistrictKit(ctx, d) {
       if (boxes.length) col.addSet('district:' + d.key, boxes);
       if (group.children.length) {
         ctx.addLayer('district:' + d.key, group);
-        ctx.lod?.register(group, { far: 1400, center: new THREE.Vector3(d.cx, 10, d.cz), radius: Math.hypot(d.rect.maxX - d.rect.minX, d.rect.maxZ - d.rect.minZ) / 2 });
+        ctx.lod?.register(group, { far: 1400, small: true, center: new THREE.Vector3(d.cx, 10, d.cz), radius: Math.hypot(d.rect.maxX - d.rect.minX, d.rect.maxZ - d.rect.minZ) / 2 });
       }
       return { meshes: group.children.length, colliders: boxes.length };
     },
