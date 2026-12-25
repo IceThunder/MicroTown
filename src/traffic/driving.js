@@ -499,7 +499,7 @@ export function buildDriving(ctx) {
     const v = driveVehicle(id); if (!isDriving || Math.abs(speed) > 1) return false;
     const old = { L: carL, W: carW, H: carH };
     let spot = null;
-    if (v.L > old.L + 0.6 || v.W > old.W + 0.3) {
+    if (v.L > old.L || v.W > old.W || v.H > old.H) {
       carL = v.L; carW = v.W; carH = v.H;
       const inBay = reservedBay || claimed || claimedLandmark, onRoad = ctx.roadQuery?.onCarriageway(carX, carZ, 0, carY);
       const fits = !(isLarge(v) && inBay && !onRoad) && !hitsStaticOrWater(carX, carZ, carHeading, carY) && !hitsTraffic(carX, carZ, carHeading);
