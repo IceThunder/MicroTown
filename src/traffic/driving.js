@@ -8,6 +8,7 @@
 //  ever gridlocking thanks to automated carriageway clearance.
 // =====================================================================
 import { S, nameOf } from '../core/i18n.js';
+import { createServices } from './services.js';
 import { getRegion } from '../core/region.js';
 import { mulberry32 } from '../core/rng.js';
 import { createWorldQuery } from '../player/collision.js';
@@ -528,6 +529,7 @@ export function buildDriving(ctx) {
     return true;
   }
   function notice(text) { policeNoticeText = text; policeNoticeT = 4.5; }
+  const services = createServices(ctx, notice);
 
   function releaseReservedBay() {
     if (reservedBay) ctx.traffic?.releaseBay?.(reservedBay);
@@ -1271,7 +1273,7 @@ export function buildDriving(ctx) {
 
     if (isDriving) {
       if (!ctx.player?.enabled) { exitCar(true); return; }
-      stepPhysics(dt, elapsed);
+      stepPhysics(dt, elapsed); services(dt, carX, carY, carZ, speed);
       if (tooBigT > 0) { if (tooBigT === 1 && Math.abs(speed) < 3) notice(S('停车楼限高 3.7 米、限长 9 米', 'Car park limit: 3.7 m high, 9 m long', '駐車場の制限：高さ3.7m・長さ9m')); tooBigT = Math.max(0, tooBigT - dt * 0.5); }
       updateDrivingCamera(dt);
       refreshUI();

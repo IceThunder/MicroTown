@@ -133,7 +133,7 @@ export function buildLandmarks(ctx) {
     kit.rng = mulberry32(lot.seed ^ 0x9e3779b9);
     kit.setFrame(lot.x, lot.z, rot);
     kit.rec = lot.use === 'parkingLot' ? null : [];
-    try { if (lot.facilityType === 'parking_garage') pad(kit, L, 0xbbb8ae); else fn(kit, L); } catch (e) { console.error('[landmarks]', lot.use, lot.id, e); }
+    try { if (/^(parking_garage|fuel_station|ev_swap)$/.test(lot.facilityType || '')) pad(kit, L, 0xbbb8ae); else fn(kit, L); } catch (e) { console.error('[landmarks]', lot.use, lot.id, e); }
     // trees / furniture go out now that the buildings are known (a hollow building records no boxes: use its footprint)
     const walls = (kit.rec || []).filter(b => b.y1 > 3.5);
     if (L.hollow) {

@@ -77,6 +77,7 @@ export function placeGarages(ctx, PKG, col) {
   for (const u of plan.transit?.underground?.stations || []) for (const k of u.basementLinks || []) { const l = plan.lots[k.lotId]; if (l) take({ minX: l.minX, maxX: l.maxX, minZ: l.minZ, maxZ: l.maxZ }); }
   // small facilities standing on open ground (chargers, lockers, bike sheds ...)
   for (const f of plan.facilities || []) if (!/^parking_|_hub$/.test(f.type)) { const r = f.type === 'ev_charging' || f.type === 'ev_swap' ? 8.5 : 6; take({ minX: f.x - r, maxX: f.x + r, minZ: f.z - r, maxZ: f.z + r }); }
+  for (const g of ctx.driveways || []) take(g);
   for (const c of ctx.carParks || []) take(c.gate);      // gates of the multi-storey car parks
   for (const s of PKG.sites) if (s.vis) take(rect(s.mx, s.mz, s.nx, s.nz, -8, 8, 4));
 
