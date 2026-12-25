@@ -5,6 +5,8 @@
 //   _hi  the full source mesh (~20k triangles), original UVs + 1024 px colour and normal maps
 //   _mid / _far  few triangles, UVs projected from 5 sides (left, right, top, front, back) into one atlas shared by every model
 // Colour textures carry the paint mask in alpha: 255 = keep the colour, 128 = paint, where rgb is the shading to multiply the instance colour with.
+import v8 from 'node:v8';
+import { fork } from 'node:child_process';
 import fs from 'node:fs'; import path from 'node:path';
 import { createRequire } from 'node:module';
 const req = createRequire(path.join(process.cwd(), 'x.js'));
@@ -13,7 +15,7 @@ const { KHRMeshQuantization } = req('@gltf-transform/extensions');
 const { MeshoptSimplifier: M } = await import(path.join(process.cwd(), 'node_modules/meshoptimizer/index.js'));
 const sharp = req('sharp'); await M.ready;
 const [SRC, OUT] = process.argv.slice(2);
-const TEX = 2048, TEX_OUT = 1024, CELL_W = 1024, CELL_H = 512, FAR_COLS = 2;
+const TEX = 2048, TEX_OUT = 1024, CELL_W = 1024, CELL_H = 512, FAR_COLS = 4;
 
 // ---- per model: size in metres, wheels in source units (z, radius; used for the paint mask and to keep wheels round), triangle targets
 // paint(c): c = {r,g,b 0..1, l, sat, x, y, z in source units, h 0..1 of the height, n normal, wheel, lamp(side)} -> [mask 0..1, r, g, b]
@@ -37,6 +39,15 @@ const carPaint = ({ body, ramp = 0.26, side, wind = [], rear = [], front, back, 
 };
 const DARK = [0, 0.035, 0.04, 0.045], step = (a, b, v) => Math.min(1, Math.max(0, (v - a) / (b - a)));
 const glass = (c) => [0, 0.05 + c.r * 0.05, 0.055 + c.g * 0.055, 0.065 + c.b * 0.06];
+// The delivery rider without the box, in everyday clothes: the scooter is the paint, jacket and helmet have fixed colours.
+const commuter = (jacket, helmet) => ({
+  file: 'delivery-rider-on-scooter.glb', L: 1.89, wheels: [], tris: [20000, 2400, 250], cut: ([, y, z]) => z < -0.395 && y > -0.062,
+  paint(c) {
+    const m = Math.min(1, Math.max(0, (c.r - Math.max(c.g, c.b) - 0.12) / 0.2)), l = Math.min(1, c.r / 0.95); if (m === 0) return [0, c.r, c.g, c.b];
+    if (c.z < 0.3 && c.y > 0.02) { const k = c.y > 0.56 ? helmet : jacket; return [0, ...[c.r, c.g, c.b].map((v, i) => v * (1 - m) + k[i] * l * m)]; }
+    return [m, ...grey(l).slice(1)];
+  },
+});
 const MODELS = {
   sedan: {
     file: 'silver-sedan-car.glb', L: 4.7, wheels: [[0.597, 0.15], [-0.54, 0.15]], tris: [20000, 2400, 230],
@@ -155,6 +166,39 @@ const MODELS = {
       const q = c.l > 0.5 ? 1.12 : 1; return [0, Math.min(1, c.r * q), Math.min(1, c.g * q), Math.min(1, c.b * q)];
     },
   },
+  ebike: commuter([0.16, 0.22, 0.34], [0.86, 0.87, 0.88]),
+  ebikeB: commuter([0.72, 0.62, 0.5], [0.93, 0.72, 0.16]),
+  cityBike: {    // the mint frame is the paint
+    file: 'woman-riding-a-bicycle.glb', L: 1.71, wheels: [], tris: [20000, 2400, 240],
+    paint(c) { const m = c.y < 0.02 || c.z < 0.3 ? step(0.05, 0.13, Math.min(c.g - c.r, c.g - c.b + 0.05)) : 0; return m > 0 ? [m, ...grey(Math.min(1, c.g / 0.87)).slice(1)] : [0, c.r, c.g, c.b]; },
+  },
+  roadBike: {    // the jersey is the paint
+    file: 'cyclist-riding-road-bike.glb', L: 1.71, wheels: [], tris: [20000, 2400, 240],
+    paint(c) { const m = step(0.35, 0.55, c.r - Math.max(c.g, c.b)); return m > 0 ? [m, ...grey(Math.min(1, c.r / 0.95)).slice(1)] : [0, c.r, c.g, c.b]; },
+  },
+  trike: {       // cargo tricycle + a rider taken from another source; tank and mudguard are the paint
+    L: 2.6, wheels: [], tris: [30000, 2800, 260], parts: [
+      { file: 'cargo-motor-tricycle.glb', keep: () => true, map: (m) => { const s = 2.6 / (m.hi[2] - m.lo[2]), zc = (m.hi[2] + m.lo[2]) / 2; return ([x, y, z]) => [x * s * 0.88, (y - m.lo[1]) * s * 0.92, (z - zc) * s]; } },
+      { file: 'motorcycle-taxi-with-rider.glb', keep: ([x, y, z]) => (y > 0.0 && z < 0.12 && z > -0.36) || (y > 0.2 && z >= 0.12 && z < 0.42 && Math.abs(x) > 0.1) || (y <= 0.0 && Math.abs(x) > 0.165 && z > -0.33 && z < 0.16), map: () => {
+        const a = -0.2, ca = Math.cos(a), sa = Math.sin(a);       // lean back about the hip, shorter below it
+        return ([x, y, z]) => { const v = y < 0 ? y * 0.72 : y, w = z + 0.13; return [x * 0.95, 0.8 + (v * ca - w * sa) * 0.95, -0.1 + (v * sa + w * ca) * 0.95]; };
+      } },
+    ],
+    paint(c) { const m = c.part === 0 ? step(0.12, 0.25, c.b - c.r) : 0; return m > 0 ? [m, ...grey(Math.min(1, c.b / 0.75)).slice(1)] : [0, c.r, c.g, c.b]; },
+  },
+  garbage: {     // green body = paint, white cab; head lamps added
+    file: 'green-garbage-truck.glb', turn: true, L: 7.35, W: 2.6, body: 0.72, cap: 0.4, wheels: [[0.604, 0.16], [-0.126, 0.16], [-0.462, 0.16]], tris: [20000, 2400, 250],
+    paint(c) {
+      const ax = Math.abs(c.x), n = c.n; if (c.wheel) return [0, c.r, c.g, c.b];
+      if (n[2] > 0.1 && c.z > 0.6 && inside([[-0.1, 0.345], [0.285, 0.345], [0.305, 0.045], [-0.1, 0.045]], ax, c.y)) return glass(c);
+      if (n[2] > 0.3 && c.z > 0.8 && inside([[0.19, -0.185], [0.3, -0.185], [0.3, -0.25], [0.19, -0.25]], ax, c.y)) return [0, 0.93, 0.94, 0.95];
+      const m = c.z < 0.42 ? step(0.05, 0.14, c.g - Math.max(c.r, c.b)) : 0; return m > 0 ? [m, ...grey(Math.min(1, c.g / 0.5)).slice(1)] : [0, c.r, c.g, c.b];
+    },
+  },
+  sweeper: {     // white cab, painted hopper
+    file: 'street-sweeper-truck.glb', L: 5.95, W: 2.1, body: 0.856, cap: 0.62, wheels: [[0.283, 0.16], [-0.494, 0.16]], tris: [20000, 2400, 250],
+    paint(c) { const m = !c.wheel && c.z < -0.005 && c.y > -0.46 ? step(0.45, 0.6, c.l) * (c.sat < 0.18 ? 1 : 0) : 0; return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.93)).slice(1)] : [0, c.r, c.g, c.b]; },
+  },
 };
 
 async function read(file) {
@@ -168,6 +212,7 @@ async function read(file) {
 async function load(K) {
   if (!K.parts) {
     const m = await read(path.join(SRC, K.file));
+    if (K.cut) { const P = m.pos, o = []; for (let t = 0; t < m.idx.length; t += 3) { const c = [0, 1, 2].map(a => (P[m.idx[t] * 3 + a] + P[m.idx[t + 1] * 3 + a] + P[m.idx[t + 2] * 3 + a]) / 3); if (!K.cut(c)) o.push(m.idx[t], m.idx[t + 1], m.idx[t + 2]); } m.idx = Uint32Array.from(o); }   // drop a part of the source
     if (K.turn) for (const a of [m.pos, m.nor]) for (let i = 0; i < a.length; i += 3) { a[i] = -a[i]; a[i + 2] = -a[i + 2]; }      // source faces backwards
     return m;
   }
@@ -309,12 +354,31 @@ for (let i = 0; i < atlas.length; i += 4) atlas.set([18, 19, 21], i);
 fs.mkdirSync(OUT, { recursive: true });
 const doc = new Document(), buf = doc.createBuffer(), scene = doc.createScene(); doc.createExtension(KHRMeshQuantization).setRequired(true);
 const png = (px, w, h) => sharp(Buffer.from(Uint8ClampedArray.from(px)), { raw: { width: w, height: h, channels: 4 } });
-for (const [c, name] of names.entries()) {
-  const K = MODELS[name], m = await load(K); console.log(name); fit(m, K);
+/** one model: writes its two textures, returns the three meshes and its atlas cell */
+async function convert(c) {
+  const name = names[c], K = MODELS[name], log = [name], m = await load(K); fit(m, K);
   const tex = await paintMap(m, K), uvOf = bakeViews(m, tex, c, atlas, AW, AH);
   await png(tex, TEX, TEX).resize(TEX_OUT, TEX_OUT).webp({ quality: 84, alphaQuality: 100, exact: true }).toFile(path.join(OUT, name + '.webp'));
   await sharp(m.normal).resize(TEX_OUT, TEX_OUT).webp({ quality: 82 }).toFile(path.join(OUT, name + '_n.webp'));
   const lods = [high(m, K.tris[0]), light(m, K.tris[1], uvOf), light(m, K.tris[2], uvOf)];
+  log.push(`  size ${m.L.toFixed(2)} x ${m.W.toFixed(2)} (with mirrors) x ${m.H.toFixed(2)} m`);
+  const x0 = (c % FAR_COLS) * CELL_W * 4, y0 = Math.floor(c / FAR_COLS) * CELL_H, cell = new Uint8ClampedArray(CELL_W * CELL_H * 4);
+  for (let y = 0; y < CELL_H; y++) cell.set(atlas.subarray((y0 + y) * AW * 4 + x0, (y0 + y) * AW * 4 + x0 + CELL_W * 4), y * CELL_W * 4);
+  return { name, log, lods, cell };
+}
+if (process.env.ONE) { process.send(v8.serialize(await convert(+process.env.ONE)).toString('base64'), () => process.exit(0)); await new Promise(() => {}); }
+// one child process per model, a few at a time
+const done = [], queue = names.map((_, i) => i);
+await Promise.all(Array.from({ length: 5 }, async () => {
+  for (let c; (c = queue.shift()) !== undefined;) done[c] = await new Promise((ok, no) => {
+    const p = fork(process.argv[1], process.argv.slice(2), { env: { ...process.env, ONE: String(c) } }); let r;
+    p.on('message', (d) => { r = v8.deserialize(Buffer.from(d, 'base64')); }).on('exit', () => (r ? ok(r) : no(new Error(names[c] + ' failed'))));
+  });
+}));
+for (const [c, { name, log, lods, cell }] of done.entries()) {
+  console.log(log.join('\n'));
+  const x0 = (c % FAR_COLS) * CELL_W * 4, y0 = Math.floor(c / FAR_COLS) * CELL_H;
+  for (let y = 0; y < CELL_H; y++) atlas.set(cell.subarray(y * CELL_W * 4, (y + 1) * CELL_W * 4), (y0 + y) * AW * 4 + x0);
   lods.forEach((o, l) => {
     const R = 2 ** Math.ceil(Math.log2(Math.max(...o.p.map(Math.abs)))), A = (t, a) => doc.createAccessor().setType(t).setArray(a).setBuffer(buf), q4 = (v) => { const r = new Int16Array(v.length / 3 * 4); for (let i = 0; i < v.length; i++) r[(i / 3 | 0) * 4 + i % 3] = Math.round(v[i] / R * 32767); return r; };
     const p = doc.createPrimitive().setIndices(A('SCALAR', new Uint16Array(o.i))).setAttribute('POSITION', A('VEC3', q4(o.p).filter((_, i) => i % 4 < 3)).setNormalized(true))
@@ -322,7 +386,6 @@ for (const [c, name] of names.entries()) {
     const nm = name + ['_hi', '_mid', '_far'][l]; scene.addChild(doc.createNode(nm).setMesh(doc.createMesh(nm).addPrimitive(p)).setScale([R, R, R]));
     console.log(' ', nm, 'tris', o.i.length / 3, 'verts', o.p.length / 3, 'err', (o.err * 100).toFixed(2) + '%');
   });
-  console.log(`  size ${m.L.toFixed(2)} x ${m.W.toFixed(2)} (with mirrors) x ${m.H.toFixed(2)} m`);
 }
 await png(atlas, AW, AH).webp({ quality: 86, alphaQuality: 100, exact: true }).toFile(path.join(OUT, 'far.webp'));
 await new NodeIO().registerExtensions([KHRMeshQuantization]).write(path.join(OUT, 'vehicles.glb'), doc);
