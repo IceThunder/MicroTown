@@ -33,6 +33,7 @@ import { buildSignage } from './signage/signage.js';
 import { buildTraffic } from './traffic/traffic.js';
 import { buildParkedVehicles } from './traffic/parkedVehicles.js';
 import { buildDriving } from './traffic/driving.js';
+import { createLoading, warmUp } from './ui/loading.js';
 import { buildHUD } from './ui/hud.js';
 import { buildMinimap } from './ui/minimap.js';
 import { buildPlayer } from './player/player.js';
@@ -221,17 +222,21 @@ const pipeline = [
 ctx.assets = createAssets(ctx);
 const buildReport = [];
 async function build() {
+  const loading = createLoading(pipeline.map((p) => p[0]));
   for (const [name, fn] of pipeline) {
+    await loading.begin(name);
     const t0 = performance.now();
     try { await fn(ctx); buildReport.push([name, 'ok', +(performance.now() - t0).toFixed(0)]); }
     catch (e) { console.error(`[build:${name}]`, e); buildReport.push([name, 'ERROR ' + e.message, 0]); }
+    loading.end(name);
   }
   console.table(buildReport);
   window.__buildReport = buildReport;
   applyTime();
   ctx.lod.update();
-  const ld = document.getElementById('loading');
-  ld.style.opacity = 0; setTimeout(() => ld.remove(), 700);
+  // headless tools (?shot) skip the preparation: they look at one place only
+  if (!params.has('shot') && !params.has('nowarm')) await warmUp(ctx, loading, { render: () => (ctx.postfx.enabled ? composer.render(0) : renderer.render(scene, camera)), target: () => (ctx.postfx.enabled ? composer.readBuffer : null) });
+  loading.close(); clock.getDelta();
   window.__ready = true;
 }
 
