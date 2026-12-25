@@ -94,7 +94,7 @@ export async function refine(kit) {
         const gate = Math.round((t - 8) / SEG) % 8 === 4;
         const mx = ox + dir[0] * (t + SEG / 2), mz = oz + dir[1] * (t + SEG / 2);
         const bb = { minX: Math.min(ox + dir[0] * t, ox + dir[0] * (t + SEG)) - 0.4, maxX: Math.max(ox + dir[0] * t, ox + dir[0] * (t + SEG)) + 0.4, minZ: Math.min(oz + dir[1] * t, oz + dir[1] * (t + SEG)) - 0.4, maxZ: Math.max(oz + dir[1] * t, oz + dir[1] * (t + SEG)) + 0.4 };
-        const okSeg = !gate && kit.placeable(mx, mz, 0.7) && !nearDoor(bb, 3) && !mineHit(bb, 0.1);
+        const okSeg = !gate && [-2, 0, 2].every((q) => kit.placeable(mx + dir[0] * q, mz + dir[1] * q, 0.7)) && !nearDoor(bb, 3) && !mineHit(bb, 0.1);
         if (okSeg) { if (runStart < 0) runStart = t; } else flush(t);
       }
       flush(len - 8 - ((len - 16) % SEG));

@@ -46,6 +46,7 @@ export function createFillWorld(ctx) {
     const L = 20, hw = 4.5, nx = s.nx || 0, nz = s.nz || 0;
     const x1 = s.mx + nx * L, z1 = s.mz + nz * L;
     drives.push({ minX: Math.min(s.mx, x1) - (nx ? 0 : hw), maxX: Math.max(s.mx, x1) + (nx ? 0 : hw), minZ: Math.min(s.mz, z1) - (nz ? 0 : hw), maxZ: Math.max(s.mz, z1) + (nz ? 0 : hw) });
+    for (const p of s.portal || []) drives.push(p.rect);
     if (s.ix !== undefined) drives.push({ minX: s.ix - hw, maxX: s.ix + hw, minZ: s.iz - hw, maxZ: s.iz + hw });
   }
   // facilities standing on generic lots / free ground
