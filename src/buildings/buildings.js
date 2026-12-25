@@ -991,10 +991,10 @@ function makeAtlas(style, seed) {
 }
 
 /** window material: emissive map gated per building by aNight = (lit density, warmth) */
-function windowMaterial(atlas, glass) {
+function windowMaterial(atlas, glass, haze) {
   const m = new THREE.MeshStandardMaterial({
     map: atlas.map, emissiveMap: atlas.em, emissive: 0xffffff, emissiveIntensity: 0,
-    vertexColors: true, roughness: glass ? 0.28 : 0.8, metalness: glass ? 0.35 : 0.0,
+    vertexColors: true, roughness: glass ? 0.21 : 0.8, metalness: glass ? 0.35 : 0.0,
   });
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
@@ -1010,7 +1010,21 @@ function windowMaterial(atlas, glass) {
         vec3 nTint = mix( vec3( 0.74, 0.88, 1.0 ), vec3( 1.0, 0.70, 0.36 ), vNight.y );
         float cellB = mix( 0.55, 1.0, fract( cellRnd * 13.7 ) );
         totalEmissiveRadiance *= emTex.rgb * nTint * lit * mix( cellB, 0.8, mipK );`);
+    if (glass) {
+      // Only the window mask reflects the sky. Preserve mullions and night emission.
+      sh.uniforms.cityHaze = { value: haze };
+      sh.fragmentShader = 'uniform vec3 cityHaze;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', `
+        vec3 V = normalize(vViewPosition);
+        vec3 reflected = inverseTransformDirection(reflect(-V, normal), viewMatrix);
+        float fresnel = pow(1.0 - clamp(dot(normal, V), 0.0, 1.0), 4.0);
+        float pane = smoothstep(0.03, 0.5, emTex.r);
+        float skyMix = smoothstep(-0.32, 0.32, reflected.y);
+        vec3 env = cityHaze * mix(vec3(0.09,0.13,0.18), vec3(0.84,0.96,1.0), skyMix);
+        outgoingLight += env * pane * (0.24 + 0.56 * fresnel);
+        #include <opaque_fragment>`);
+    }
   };
+  m.customProgramCacheKey = () => glass ? 'city-glass' : 'city-wall';
   return m;
 }
 
@@ -1095,7 +1109,7 @@ export function buildBuildings(ctx) {
   const mats = {};
   const winMats = [];
   for (const k of ['glass', 'apt', 'house', 'fact', 'prox']) {
-    const m = windowMaterial(atlases[k], k === 'glass');
+    const m = windowMaterial(atlases[k], k === 'glass', ctx.scene.fog.color);
     mats[k] = m; winMats.push(m);
   }
   mats.solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.0 });
