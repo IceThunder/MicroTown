@@ -2716,15 +2716,16 @@ export async function buildTraffic(ctx) {
   ctx.addLayer('traffic', group);
   // Inside any interior (room or open) the city traffic is hidden and frozen; on exit the vehicles that sit in the
   // interior's footprint are switched off and rejoin later on a free spot outside the drawn range (never teleported into view).
-  let hiddenForInterior = false, prevVis = true;
+  let hiddenForInterior = false, groupHidden = false, prevVis = true;
   ctx.onUpdate((dt) => {
     if (ctx.interior?.isInside || ctx.openInterior?.isInside) {
-      if (!hiddenForInterior) { hiddenForInterior = true; prevVis = group.visible; }
-      group.visible = false;
+      // a room (ctx.interior) hides and restores every city layer itself, before this runs: only an open interior is hidden here
+      if (ctx.openInterior?.isInside && !ctx.interior?.isInside && !groupHidden) { groupHidden = true; prevVis = group.visible; group.visible = false; }
+      hiddenForInterior = true;
       return;
     }
     if (hiddenForInterior) {
-      hiddenForInterior = false; group.visible = prevVis;
+      hiddenForInterior = false; if (groupHidden) { groupHidden = false; group.visible = prevVis; }
       const f = ctx.openInterior?.lastFootprint;
       if (f) for (let i = 0; i < N; i++) {
         if (vAct[i] && qX[i] > f.minX && qX[i] < f.maxX && qZ[i] > f.minZ && qZ[i] < f.maxZ) {
