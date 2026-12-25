@@ -1,5 +1,5 @@
 // Spatial grid over ctx.buildingRegistry boxes + ground-surface helpers for the player.
-import { distToRiver, lakeNorm } from '../plan/cityPlan.js';
+import { inRiver, lakeNorm } from '../plan/cityPlan.js';
 import { getColliders } from '../core/colliders.js';
 import { createRoadQuery } from '../plan/roadQuery.js';
 
@@ -26,7 +26,7 @@ export function createWorldQuery(ctx) {
   }
   function waterAt(x, z, yHint) {
     if (Math.abs(x) > HALF || Math.abs(z) > HALF) return true; // world edge
-    if (lakeNorm(x, z) >= 1 && distToRiver(x, z) >= plan.river.halfWidth) return false;
+    if (lakeNorm(x, z) >= 1 && !inRiver(x, z)) return false;
     return !onBridge(x, z, yHint);
   }
   /** a ramp / slip-road railing that sits in the middle of the carriageway of the deck the player stands on (the ramp nose is cut into
