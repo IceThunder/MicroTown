@@ -136,25 +136,42 @@ function distToSegment(px, pz, a, b) {
   return Math.hypot(px - x, pz - z);
 }
 
+// Per 60 m cell: the segments (and every 8th point, as i < 0) that can be nearest to some place in the cell. Filled on first use.
+const NEAR_CELL = 60, nearRiver = new Map(), DRY = 1e9;
+const nearKey = (x, z) => (Math.floor(x / NEAR_CELL) + 5000) * 10000 + Math.floor(z / NEAR_CELL) + 5000, wetCells = new Map();
+function riverCandidates(cx, cz) {
+  const x = (cx + 0.5) * NEAR_CELL, z = (cz + 0.5) * NEAR_CELL, d = [];
+  let best = Infinity;
+  for (let i = 0; i < riverPoints.length - 1; i++) { d.push(distToSegment(x, z, riverPoints[i], riverPoints[i + 1])); best = Math.min(best, d[i]); }
+  const reach = best + NEAR_CELL * Math.SQRT2 + 1, out = [];      // 2 x half the cell diagonal, 1 m to spare
+  for (let i = 0; i < riverPoints.length; i += 8) if (Math.hypot(riverPoints[i].x - x, riverPoints[i].z - z) <= reach) out.push(-1 - i);
+  d.forEach((v, i) => { if (v <= reach) out.push(i); });
+  return Int32Array.from(out);
+}
+
 /** Distance (m) from point to the river centre line. */
 export function distToRiver(x, z) {
-  // coarse upper bound from every 8th point, then exact search with pruning
+  const key = nearKey(x, z);
+  let near = nearRiver.get(key);
+  if (!near) nearRiver.set(key, near = riverCandidates(Math.floor(x / NEAR_CELL), Math.floor(z / NEAR_CELL)));
   let best = Infinity;
-  for (let i = 0; i < riverPoints.length; i += 8) {
-    const p = riverPoints[i];
-    const d = Math.hypot(p.x - x, p.z - z);
-    if (d < best) best = d;
-  }
-  for (let i = 0; i < riverPoints.length - 1; i++) {
-    const a = riverPoints[i];
-    // cheap reject
-    // segments are ~10 m long, so |dx| or |dz| beyond best+15 cannot improve
-    if (Math.abs(a.x - x) > best + 15 || Math.abs(a.z - z) > best + 15) continue;
-    const d = distToSegment(x, z, a, riverPoints[i + 1]);
+  for (let k = 0; k < near.length; k++) {
+    const i = near[k], a = riverPoints[i < 0 ? -1 - i : i];
+    if (Math.abs(a.x - x) > best + 15 || Math.abs(a.z - z) > best + 15) continue;     // segments are ~10 m long: cannot improve
+    const d = i < 0 ? Math.hypot(a.x - x, a.z - z) : distToSegment(x, z, a, riverPoints[i + 1]);
     if (d < best) best = d;
   }
   return best;
 }
+
+/** distToRiver(), or a huge number when the whole 60 m cell around the point is clear of the river: enough for every "is it in the river" question */
+function riverReach(x, z) {
+  const key = nearKey(x, z);
+  let wet = wetCells.get(key);
+  if (wet === undefined) wetCells.set(key, wet = distToRiver((Math.floor(x / NEAR_CELL) + 0.5) * NEAR_CELL, (Math.floor(z / NEAR_CELL) + 0.5) * NEAR_CELL) < RIVER.halfWidth + NEAR_CELL * Math.SQRT1_2 + 1);
+  return wet ? distToRiver(x, z) : DRY;
+}
+export const inRiver = (x, z) => riverReach(x, z) < RIVER.halfWidth;
 
 /** Which side of the river a point is on (+1 / -1). */
 export function riverSide(x, z) {
@@ -177,7 +194,7 @@ export function lakeNorm(x, z) {
 }
 
 export function isWater(x, z) {
-  return distToRiver(x, z) < RIVER.halfWidth || lakeNorm(x, z) < 1;
+  return inRiver(x, z) || lakeNorm(x, z) < 1;
 }
 
 /**
@@ -186,7 +203,7 @@ export function isWater(x, z) {
  */
 export function terrainHeight(x, z) {
   let h = LEVELS.ground;
-  const dr = distToRiver(x, z);
+  const dr = riverReach(x, z);
   const hw = RIVER.halfWidth;
   if (dr < hw) {
     const inner = hw - RIVER.bankSlope;
