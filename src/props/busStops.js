@@ -25,9 +25,7 @@ const ADS = [
   [N('云岭便利店', 'YUNLING SHOP', '雲嶺ストア'), N('24 小时陪你', 'Here for you 24 hours', '24時間営業'), '#d3610f', '#fff3d6'],
   [N('微町公交', 'MICROTOWN BUS', '微町バス'), N('绿色出行每一天', 'Ride green every day', '毎日エコ移動'), '#1565a8', '#bff0ff'],
 ];
-const ROUTES = [['3', '18', '205'], ['7', '26', 'K1'], ['12', '31', '309'], ['5', '22', 'K2']];
-const TERM = [N('中央站', 'Central Stn', '中央駅'), N('滨河公园', 'Riverside', '川辺公園'), N('镜湖', 'Mirror Lake', '鏡湖'), N('东镇', 'East Town', '東町'), N('西镇', 'West Town', '西町')];
-const AW = 1024, NAME_Y = 832;
+const AW = 1024, NAME_Y = 384, BOARD = 256;
 
 function atlas(names) {
   const h = NAME_Y + Math.ceil(names.length / 4) * 48, cv = document.createElement('canvas'); cv.width = AW; cv.height = h;
@@ -42,24 +40,12 @@ function atlas(names) {
     if (i === 3) { g.fillRect(x + 34, 165, 188, 88); g.fillStyle = bg; for (let k = 0; k < 4; k++) g.fillRect(x + 46 + k * 43, 178, 34, 32); g.fillStyle = '#10202c'; for (const k of [74, 182]) { g.beginPath(); g.arc(x + k, 256, 17, 0, 7); g.fill(); } }
     g.restore(); text(pick(a), x + 128, 46, 40, '#ffffff'); text(pick(b), x + 128, 335, 25, fg);
   });
-  ROUTES.forEach((rs, i) => {      // 256 x 256, white route board
-    const x = i * 256, y = 384; g.fillStyle = '#f4f6f7'; g.fillRect(x, y, 256, 256); g.fillStyle = '#1f6fb2'; g.fillRect(x, y, 256, 30); text(pick(N('公交线路', 'BUS ROUTES', 'バス路線')), x + 128, y + 16, 19, '#fff');
-    rs.forEach((n, k) => {
-      const yy = y + 38 + k * 72; g.fillStyle = ['#d8442f', '#1c8a56', '#b0701a'][k]; g.fillRect(x + 8, yy, 54, 30); text(n, x + 35, yy + 16, 22, '#fff', 'center', 50);
-      text(`${pick(TERM[(i + k) % 5])} — ${pick(TERM[(i + k * 2 + 2) % 5])}`, x + 70, yy + 10, 16, '#1b242c', 'left', 178); text('6:00 – 22:30', x + 70, yy + 26, 12, '#5a6670', 'left', 178, 'normal');
-      g.fillStyle = '#8b98a3'; g.fillRect(x + 14, yy + 45, 228, 3); for (let q = 0; q < 9; q++) { g.fillStyle = q === 3 + i % 4 ? '#d8442f' : '#ffffff'; g.strokeStyle = '#5a6670'; g.lineWidth = 2; g.beginPath(); g.arc(x + 18 + q * 27.5, yy + 46, 5, 0, 7); g.fill(); g.stroke(); }
-    });
-  });
-  ROUTES.forEach((rs, i) => {      // 512 x 96, arrival display
-    const x = (i % 2) * 512, y = 640 + (i >> 1) * 96; g.fillStyle = '#0b0e10'; g.fillRect(x, y, 512, 96);
-    rs.slice(0, 2).forEach((n, k) => { const m = 2 + (i * 3 + k * 4) % 9; text(pick(N(`${n} 路`, `Bus ${n}`, `${n} 系統`)), x + 18, y + 26 + k * 44, 34, '#ffb02e', 'left', 190); text(pick(N(`约 ${m} 分钟`, `${m} min`, `約 ${m} 分`)), x + 494, y + 26 + k * 44, 34, k ? '#ffb02e' : '#5dff8a', 'right', 270); });
-  });
   names.forEach((n, i) => {      // 256 x 48, name of the stop
     const x = (i % 4) * 256, y = NAME_Y + (i >> 2) * 48, [a, b] = pair(n); g.fillStyle = '#1f6fb2'; g.fillRect(x, y, 256, 48); text(a, x + 128, y + (b && b !== a ? 18 : 25), 27, '#fff', 'center', 246); if (b && b !== a) text(b, x + 128, y + 39, 13, '#d5e8f6', 'center', 246, 'normal');
   });
   const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.generateMipmaps = true;
   const R = (x, y, w, q) => [x / AW + 0.001, 1 - (y + q) / h + 0.001, (x + w) / AW - 0.001, 1 - y / h - 0.001];
-  return { map, ad: (i) => R(i % 4 * 256, 0, 256, 384), board: (i) => R(i % 4 * 256, 384, 256, 256), led: (i) => R(i % 2 * 512, 640 + (i % 4 >> 1) * 96, 512, 96), name: (i) => R(i % 4 * 256, NAME_Y + (i >> 2) * 48, 256, 48) };
+  return { map, ad: (i) => R(i % 4 * 256, 0, 256, 384), name: (i) => R(i % 4 * 256, NAME_Y + (i >> 2) * 48, 256, 48) };
 }
 
 // made-up crossing names for stops without a landmark worth naming
@@ -83,8 +69,9 @@ class Mesh3 {      // non-indexed triangles in world space
 }
 const FACES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], col = new THREE.Color();
 
-function build(st, i, A, out, colliders) {
-  const { solid, glow, glass, tex } = out, W = (u, y, v) => [st.x + st.tx * u + st.ix * v, st.y + y, st.z + st.tz * u + st.iz * v], flip = st.tx * st.iz - st.tz * st.ix < 0;      // flip: (u, y, v) is a left-handed frame here
+/** drawing helpers in the local frame of a stop */
+function frameOf(st, { solid, tex }) {
+  const W = (u, y, v) => [st.x + st.tx * u + st.ix * v, st.y + y, st.z + st.tz * u + st.iz * v], flip = st.tx * st.iz - st.tz * st.ix < 0;      // flip: (u, y, v) is a left-handed frame here
   const quad = (b, a, n, hex, uv) => {      // a: four corners, counter-clockwise seen from the tip of n in a right-handed frame
     const o = flip ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3], w = W(...n), nx = w[0] - st.x, nz = w[2] - st.z; col.set(hex);
     for (const k of o) { b.p.push(...W(...a[k])); b.n.push(nx, n[1], nz); if (b.c) b.c.push(col.r, col.g, col.b); if (uv) b.u.push(uv[k][0], uv[k][1]); }
@@ -100,6 +87,11 @@ function build(st, i, A, out, colliders) {
     const [u0, v0, u1, v1] = uv, m = f * (flip ? -1 : 1), a = u - w / 2 * f, b = u + w / 2 * f, L = m * f > 0;      // L: the reader's left is the low-u side for f = 1
     const x0 = L ? u0 : u1, x1 = L ? u1 : u0; quad(tex, [[a, y, v], [b, y, v], [b, y + h, v], [a, y + h, v]], [0, 0, f], 0xffffff, f > 0 ? [[x0, v0], [x1, v0], [x1, v1], [x0, v1]] : [[x1, v0], [x0, v0], [x0, v1], [x1, v1]].map((q) => [u0 + u1 - q[0], q[1]]));
   };
+  return { W, quad, box, picture };
+}
+const LED_AT = [0.1, 2.04, 1.6, 0.3], POLE_U = -LEN / 2 - 0.42, POLE_V = 1.02;
+function build(st, i, A, out, colliders) {
+  const { glow, glass } = out, { W, box, picture } = frameOf(st, out);
   const hit = (u, v, w, d, h) => { const n = Math.max(1, Math.round(w / 0.7)); for (let k = 0; k < n; k++) { const c = W(u - w / 2 + w * (k + 0.5) / n, 0, v), e = Math.abs(st.tx) * w / n / 2 + Math.abs(st.ix) * d / 2, f = Math.abs(st.tz) * w / n / 2 + Math.abs(st.iz) * d / 2; colliders.push({ minX: c[0] - e, maxX: c[0] + e, minZ: c[2] - f, maxZ: c[2] + f, y0: st.y, y1: st.y + h, role: 'prop' }); } };
   const h2 = LEN / 2;
   // frame and roof
@@ -110,15 +102,15 @@ function build(st, i, A, out, colliders) {
   // light box at the downstream end, glass and route board beside it
   const au = h2 - 0.95; box(au, 0.22, BACK, 1.38, 2.02, 0.17, DARK); picture(au, 0.3, BACK + 0.092, 1.24, 1.86, A.ad(i)); picture(au, 0.3, BACK - 0.092, 1.24, 1.86, A.ad(i + 1), -1); hit(au, BACK, 1.4, 0.2, 2.3);
   const g0 = -h2 + 0.25, g1 = au - 0.72; box((g0 + g1) / 2, 0.42, BACK, g1 - g0, 1.75, 0.02, 0xffffff, glass); box((g0 + g1) / 2, 0.38, BACK, g1 - g0, 0.05, 0.06, STEEL); box((g0 + g1) / 2, 2.17, BACK, g1 - g0, 0.05, 0.06, STEEL); box((g0 + g1) / 2, 1.2, BACK, g1 - g0, 0.09, 0.024, 0xeef3f5); hit((g0 + g1) / 2, BACK, g1 - g0, 0.12, 2.2);
-  box(-2.0, 0.98, BACK + 0.04, 1.02, 1.02, 0.04, STEEL); picture(-2.0, 1.02, BACK + 0.066, 0.94, 0.94, A.board(i));
-  box(0.1, 2.02, 0.32, 1.66, 0.34, 0.1, DARK); for (const u of [-0.6, 0.8]) box(u, 2.36, 0.32, 0.03, H - 2.36, 0.03, STEEL); picture(0.1, 2.04, 0.375, 1.6, 0.3, A.led(i)); picture(0.1, 2.04, 0.265, 1.6, 0.3, A.led(i), -1);
+  box(-2.0, 0.98, BACK + 0.04, 1.02, 1.02, 0.04, STEEL);
+  box(0.1, 2.02, 0.32, 1.66, 0.34, 0.1, DARK); for (const u of [-0.6, 0.8]) box(u, 2.36, 0.32, 0.03, H - 2.36, 0.03, STEEL);
   // seats with arm rests
   for (let k = 0; k < 3; k++) box(-0.05, 0.44, BACK + 0.2 + k * 0.13, 2.5, 0.04, 0.11, SEAT); for (const u of [-1.2, -0.05, 1.1]) { box(u, 0, BACK + 0.33, 0.06, 0.44, 0.3, DARK); box(u, 0.48, BACK + 0.33, 0.04, 0.18, 0.34, DARK); } hit(-0.05, BACK + 0.33, 2.5, 0.42, 0.5);
   // tactile strip and waiting line
   box(0, 0.002, 1.05, LEN + 1, 0.012, 0.32, TACT);
   // stop pole at the upstream end, waste bin
-  const pu = -h2 - 0.42, PV = 1.02; box(pu, 0, PV, 0.07, 2.75, 0.07, STEEL); box(pu, 0, PV, 0.3, 0.05, 0.3, DARK); box(pu, 2.1, PV, 0.74, 0.62, 0.05, BLUE); box(pu, 1.2, PV, 0.52, 0.8, 0.04, DARK); hit(pu, PV, 0.14, 0.14, 2.7);
-  for (const f of [1, -1]) { picture(pu, 2.52, PV + f * 0.028, 0.72, 0.16, A.name(i), f); picture(pu, 1.24, PV + f * 0.024, 0.48, 0.72, A.board(i), f); box(pu, 2.18, PV + f * 0.028, 0.34, 0.24, 0.012, 0xffffff); box(pu, 2.27, PV + f * 0.036, 0.27, 0.1, 0.01, BLUE); for (const w of [-0.09, 0.09]) box(pu + w, 2.13, PV + f * 0.03, 0.06, 0.06, 0.014, 0xffffff); }
+  const pu = POLE_U, PV = POLE_V; box(pu, 0, PV, 0.07, 2.75, 0.07, STEEL); box(pu, 0, PV, 0.3, 0.05, 0.3, DARK); box(pu, 2.1, PV, 0.74, 0.62, 0.05, BLUE); box(pu, 1.2, PV, 0.52, 0.8, 0.04, DARK); hit(pu, PV, 0.14, 0.14, 2.7);
+  for (const f of [1, -1]) { picture(pu, 2.52, PV + f * 0.028, 0.72, 0.16, A.name(i), f); box(pu, 2.18, PV + f * 0.028, 0.34, 0.24, 0.012, 0xffffff); box(pu, 2.27, PV + f * 0.036, 0.27, 0.1, 0.01, BLUE); for (const w of [-0.09, 0.09]) box(pu + w, 2.13, PV + f * 0.03, 0.06, 0.06, 0.014, 0xffffff); }
   box(h2 + 0.3, 0, BACK + 0.1, 0.42, 0.85, 0.36, 0x3f6b52); box(h2 + 0.3, 0.85, BACK + 0.1, 0.46, 0.05, 0.4, DARK); box(h2 + 0.3, 0.62, BACK + 0.285, 0.26, 0.09, 0.012, DARK); hit(h2 + 0.3, BACK + 0.1, 0.42, 0.36, 0.9);
 }
 
@@ -138,6 +130,45 @@ export function drawBusStops(ctx) {
   for (const t of tiles.values()) for (const k in t) {
     const m = new THREE.Mesh(t[k].geo(), M[k]); m.matrixAutoUpdate = false; m.castShadow = k === 'solid'; m.receiveShadow = k !== 'glow'; m.userData.noCollide = true; root.add(m); ctx.lod.register(m, { far: k === 'solid' || k === 'tex' ? FAR : 300 });
   }
-  ctx.addLayer('busStops', root);
+  ctx.addLayer('busStops', root); ctx.busStopsRoot = root;
   ctx.onTimeChange((c) => { const n = c.nightFactor ?? 0; M.tex.emissiveIntensity = 0.12 + 0.68 * n; M.glow.color.setScalar(0.6 + 0.4 * n); });
+}
+
+/** route boards with the lines that really stop there; lines are known only after the traffic has been built. One picture per set of lines and directions. */
+export function drawBusBoards(ctx, serving, towards) {
+  const stops = ctx.busStops, root = ctx.busStopsRoot; if (!root) return;
+  const sets = new Map(), of = serving.map((ls, s) => { const a = ls.slice(0, 5).map((L) => ({ L, to: towards(L, s) })), k = a.map((q) => q.L.id + '>' + q.to).join(); if (!sets.has(k)) sets.set(k, { n: sets.size, a }); return sets.get(k).n; });
+  const cols = 8, rows = Math.ceil(sets.size / cols), cv = document.createElement('canvas'); cv.width = cols * BOARD; cv.height = rows * BOARD;
+  const g = cv.getContext('2d'), F = cjkFont(), text = (s, x, y, size, c, al, max, w = 'bold') => { g.font = `${w} ${size}px ${F}`; g.fillStyle = c; g.textAlign = al; g.fillText(s, x, y, max); }; g.textBaseline = 'middle';
+  for (const { n, a } of sets.values()) {
+    const x = n % cols * BOARD, y = Math.floor(n / cols) * BOARD; g.fillStyle = '#f4f6f7'; g.fillRect(x, y, BOARD, BOARD); g.fillStyle = '#1f6fb2'; g.fillRect(x, y, BOARD, 32); text(pick(N('公交线路', 'BUS ROUTES', 'バス路線')), x + 128, y + 17, 20, '#fff', 'center', 240);
+    if (!a.length) { text(pick(N('本站暂停使用', 'Stop not in use', '休止中')), x + 128, y + 136, 26, '#8a4a30', 'center', 236); continue; }
+    const h = Math.min(72, 216 / a.length);
+    a.forEach(({ L, to }, k) => { const yy = y + 38 + k * h; g.fillStyle = L.color; g.fillRect(x + 8, yy + 2, 54, h - 10); text(L.no, x + 35, yy + h / 2 - 2, 28, '#fff', 'center', 50); text(pick(N('开往 ', 'To ', '行先 ')) + pick(stops[to].name), x + 70, yy + h / 2 - (h > 50 ? 12 : 2), 20, '#1b242c', 'left', 180); if (h > 50) text(pick(N('全天运营', 'All day', '終日運行')), x + 70, yy + h / 2 + 14, 14, '#5a6670', 'left', 178, 'normal'); });
+  }
+  const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; const mat = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.12, roughness: 0.4 }), tiles = new Map();
+  stops.forEach((st, i) => {
+    const k = Math.floor(st.x / TILE) + ',' + Math.floor(st.z / TILE); if (!tiles.has(k)) tiles.set(k, new Mesh3(true));
+    const x = of[i] % cols, y = Math.floor(of[i] / cols), e = 0.002, uv = [x / cols + e, 1 - (y + 1) / rows + e, (x + 1) / cols - e, 1 - y / rows - e], { picture } = frameOf(st, { tex: tiles.get(k) });
+    picture(-2.0, 1.02, BACK + 0.066, 0.94, 0.94, uv); for (const f of [1, -1]) picture(POLE_U, 1.24, POLE_V + f * 0.024, 0.48, 0.72, uv, f);
+  });
+  for (const t of tiles.values()) { const m = new THREE.Mesh(t.geo(), mat); m.matrixAutoUpdate = false; m.userData.noCollide = true; root.add(m); ctx.lod.register(m, { far: 160 }); }      // unreadable from farther away
+  ctx.onTimeChange((c) => { mat.emissiveIntensity = 0.12 + 0.68 * (c.nightFactor ?? 0); });
+}
+
+/** live arrivals on the display of the shelter the player stands at (one mesh, moved from stop to stop); show(-1) hides it */
+export function createStopDisplay(ctx) {
+  const cv = document.createElement('canvas'); cv.width = 768; cv.height = 144; const g = cv.getContext('2d'), map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+  const mat = new THREE.MeshBasicMaterial({ map, toneMapped: false }), mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat); mesh.visible = false; mesh.userData.noCollide = true; mesh.matrixAutoUpdate = false; ctx.busStopsRoot?.add(mesh);
+  let cur = -1, key = '';
+  return { show(i, rows = []) {
+    if (i < 0) { if (cur >= 0) { cur = -1; mesh.visible = false; } return; }
+    if (i !== cur) { cur = i; const b = new Mesh3(true), { picture } = frameOf(ctx.busStops[i], { tex: b }), [u, y, w, h] = LED_AT; picture(u, y, 0.375, w, h, [0, 0, 1, 1]); picture(u, y, 0.265, w, h, [0, 0, 1, 1], -1); mesh.geometry.dispose(); mesh.geometry = b.geo(); mesh.visible = true; key = ''; }
+    const k = rows.map((r) => r.no + r.to + r.text).join('|') || '-'; if (k === key) return; key = k;
+    const F = cjkFont(); g.fillStyle = '#0b0e10'; g.fillRect(0, 0, 768, 144); g.textBaseline = 'middle';
+    const t = (s, x, y, c, al, max) => { g.font = `bold 40px ${F}`; g.fillStyle = c; g.textAlign = al; g.fillText(s, x, y, max); };
+    if (!rows.length) t(pick(N('本站暂无线路', 'No service', '運行なし')), 384, 74, '#ffb02e', 'center', 740);
+    rows.slice(0, 2).forEach((r, n) => { const y = 40 + n * 66; t(r.no, 20, y, '#ffb02e', 'left', 70); t(r.to, 100, y, '#ffb02e', 'left', 300); t(r.text, 750, y, r.here ? '#5dff8a' : '#ffb02e', 'right', 330); });
+    map.needsUpdate = true;
+  } };
 }

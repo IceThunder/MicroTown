@@ -113,7 +113,7 @@ export function buildDoorInteraction(ctx) {
   // Door whose prompt is shown (or would be) at x,z right now. Fresh, not the 10 Hz cache.
   // Never while driving (the player stays enabled while the car is driven).
   function reachAt(x, z) {
-    if (!ctx.player?.enabled || busy || inside() || ctx.driving?.isDriving) return null;
+    if (!ctx.player?.enabled || busy || inside() || ctx.driving?.isDriving || ctx.busRide?.ownsE) return null;
     return nearestTo(x, z);
   }
 
@@ -121,7 +121,7 @@ export function buildDoorInteraction(ctx) {
     const P = ctx.player;
     if (!P) return;
     if (active && !inside() && !busy) { afterExit(); return; }
-    if (inside() || busy || !P.enabled || ctx.driving?.isDriving) { if (cur) { cur = null; el.style.display = 'none'; } return; }
+    if (inside() || busy || !P.enabled || ctx.driving?.isDriving || ctx.busRide?.ownsE) { if (cur) { cur = null; el.style.display = 'none'; } return; }
     acc += dt; if (acc < 1 / HZ) return; acc = 0;
     const d = nearestTo(P.position.x, P.position.z);
     if (d !== cur) {
