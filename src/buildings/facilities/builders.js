@@ -15,9 +15,6 @@ function canopy(k, x, z, w, d, y, hex = 0xe8e8e4, band = null) {
   if (band != null) { k.box(x, y + 0.02, z + d / 2, w, 0.42, 0.1, band); k.box(x, y + 0.02, z - d / 2, w, 0.42, 0.1, band); }
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(x + sx * (w / 2 - 0.35), 0, z + sz * (d / 2 - 0.35), 0.28, y, 0.28, 0xd8d8d4);
 }
-function bayRow(k, x0, cols, z, pitch, y, fill, ry) {
-  for (let c = 0; c < cols; c++) if (k.rng() < fill) k.inst('car', x0 + c * pitch + rnd(k, -0.12, 0.12), y, z + rnd(k, -0.2, 0.2), ry);
-}
 function lines(k, x0, cols, z, pitch, dz, y) { // bay dividers for one row (centre z)
   for (let c = 0; c <= cols; c++) k.box(x0 + (c - 0.5) * pitch, y, z, 0.12, 0.02, dz, LINE);
 }
@@ -44,71 +41,26 @@ export function parkingSurface(k, L) {
   return bays;
 }
 
-// ------------------------------------------------------------------ 2 multi-storey garage
-export function garage(k, L, full = true) {
-  const { w, d } = L;
-  if (!full) { // existing garage building: add roof pylon + front sign only (on the facade, above the vehicles using the driveway)
-    k.sign('garage', 0, 3.4, d / 2 - 2.7, Math.min(10, w * 0.4), 2.2); pylonSign(k, 'P', w / 2 - 2, d / 2 - 1.2, 9, 3.2, 1.6); return; }
-  const fl = 4 + Math.floor(k.rng() * 3), fh = 3.0, bw = w - 6, bd = d - 6;
-  slab(k, L, 0xbbb8ae);
-  const cols = Math.floor((bw - 8) / 2.5), x0 = -(cols - 1) * 1.25 - 2, zr = Math.min(6.2, bd / 2 - 3.4);
-  for (let i = 0; i <= fl; i++) {
-    const y = B + i * fh;
-    k.box(0, y, 0, bw, 0.35, bd, 0xd8d4c8);
-    if (i < fl) {
-      for (const sz of [-1, 1]) k.box(0, y + 0.35, sz * (bd / 2 - 0.15), bw, 0.9, 0.3, i % 2 ? 0xd8d4c8 : 0xcfcabb);
-      for (const sx of [-1, 1]) k.box(sx * (bw / 2 - 0.15), y + 0.35, 0, 0.3, 0.9, bd, 0xd8d4c8);
-      for (let c = 0; c <= Math.round(bw / 9); c++) for (const sz of [-1, 1]) k.box(-bw / 2 + 0.4 + c * (bw - 0.8) / Math.round(bw / 9), y + 0.35, sz * (bd / 2 - 0.4), 0.5, fh - 0.35, 0.5, 0xa9a69c);
-      k.box(0, y + 0.35, 0, bw - 1, fh - 0.35, 0.3, 0x6c6e6f); // dark back wall in the void gives depth
-      for (const s of [-1, 1]) { bayRow(k, x0, cols, s * zr, 2.5, y + 0.35, 0.6, s > 0 ? Math.PI : 0); }
-      // ramp, zig-zag between floors
-      const len = bd - 7, tilt = Math.atan2(fh, len);
-      k.box(bw / 2 - 3, y + 0.35, 0, 4.2, 0.3, len, 0x9d9a90, { rx: i % 2 ? tilt : -tilt });
-    }
-  }
-  const ty = B + fl * fh + 0.35;
-  for (const s of [-1, 1]) { bayRow(k, x0, cols, s * zr, 2.5, ty, 0.5, s > 0 ? Math.PI : 0); lines(k, x0, cols, s * zr, 2.5, 4.6, ty); }
-  for (const sz of [-1, 1]) k.box(0, ty, sz * (bd / 2 - 0.15), bw, 0.9, 0.3, 0xd8d4c8);
-  for (const sx of [-1, 1]) k.box(sx * (bw / 2 - 0.15), ty, 0, 0.3, 0.9, bd, 0xd8d4c8);
-  k.box(-bw / 2 + 2, ty, -bd / 2 + 2, 3.4, 3.2, 3.4, 0xcfcabb); k.box(-bw / 2 + 3.72, ty + 0.6, -bd / 2 + 2, 0.05, 1.8, 2.4, 0xffe9a8, { glow: true });
-  k.sign('garage', 0, B + fl * fh - 2.4, bd / 2 + 0.2, Math.min(11, bw * 0.5), 2.4);
-  pylonSign(k, 'P', bw / 2 - 1.5, bd / 2 + 1, B + fl * fh + 5, 3.4, 1.7);
-  for (const lx of [-bw / 3, bw / 3]) lamp(k, lx, 0, 4.5);
-}
+// 2 multi-storey car parks: src/buildings/carPark.js
 
-// ------------------------------------------------------------------ 3 e-bike parking
-export function ebikeParking(k, L) {
-  const { w, d } = L; slab(k, L, 0xcfcbc0, 1);
-  const y = L.free ? B : 0.14, rw = w - 1.2, n = Math.floor(rw / 0.75), x0 = -(n - 1) * 0.375;
-  canopy(k, 0, 0, w - 0.4, d - 0.6, 2.7, 0xdfe6ec, 0x2a74c8);
-  k.box(0, y, -d / 2 + 0.5, w - 1, 1.3, 0.12, 0x3b4046); // back charging panel
-  for (let i = 0; i < Math.floor(w / 1.4); i++) k.box(-w / 2 + 1 + i * 1.4, y + 0.9, -d / 2 + 0.58, 0.18, 0.12, 0.05, LED[i % 3], { glow: true });
-  for (const z of [-0.5, 0.9]) {
-    k.box(0, y, z, rw, 0.12, 0.08, 0x777c82);
-    for (let c = 0; c < n; c++) if (k.rng() < 0.72) k.inst('bike', x0 + c * 0.75, y, z, Math.PI / 2 + (k.rng() < 0.5 ? Math.PI : 0));
-  }
-  k.sign('ebike', 0, 2.1, d / 2 - 0.35, 3.4, 0.62);
-}
+// 3 two-wheeler sheds: bikeShed.js
 
 // ------------------------------------------------------------------ 4 EV charging
-export function evCharging(k, L, mode = 'centre') {
-  const { w, d } = L, cap = L.cap || 12, n = Math.max(4, Math.min(6, Math.round(cap / 3)));
-  const pitch = Math.min(2.8, (w - 2) / n), x0 = -(n - 1) * pitch / 2, ring = mode === 'ring';
-  const zc = ring ? d / 2 - 1.6 : -1.7; const y = ring ? 0.14 : (L.free ? B : 0.215);
-  if (!ring) { slab(k, L, 0xb9b6ac); if (!L.free) asphPatch(k, L, n * pitch + 2, 7.4, 0, 0.4); canopy(k, 0, -0.1, n * pitch + 1.6, 5.6, 3.7, 0xe8ede9, 0x17a05a); }
+export function evCharging(k, L) {
+  const { w } = L, cap = L.cap || 12, n = Math.max(4, Math.min(6, Math.round(cap / 3)));
+  const pitch = Math.min(2.8, (w - 2) / n), x0 = -(n - 1) * pitch / 2, zc = -1.7, y = L.free ? B : 0.215;
+  slab(k, L, 0xb9b6ac); if (!L.free) asphPatch(k, L, n * pitch + 2, 7.4, 0, 0.4); canopy(k, 0, -0.1, n * pitch + 1.6, 5.6, 3.7, 0xe8ede9, 0x17a05a);
   for (let i = 0; i < n; i++) {
     const x = x0 + i * pitch;
     k.box(x, y, zc, 0.5, 1.7, 0.4, 0xf0f2f2); k.box(x, y + 1.7, zc, 0.5, 0.14, 0.4, 0x17a05a);
     k.box(x, y + 1.0, zc + 0.21, 0.34, 0.4, 0.04, 0x66e0ff, { glow: true });
     k.box(x, y + 1.65, zc + 0.21, 0.4, 0.05, 0.04, LED[i % 2 ? 0 : 1], { glow: true });
     k.box(x + 0.3, y + 0.5, zc, 0.1, 0.4, 0.36, 0x2b2f34);
-    if (!ring) {
-      k.box(x - pitch / 2, 0.215, zc + 2.6, 0.1, 0.02, 4.6, LINE);
-      if (k.rng() < 0.6) k.inst('car', x, 0.22, zc + 2.6, Math.PI);
-    }
+    k.box(x - pitch / 2, 0.215, zc + 2.6, 0.1, 0.02, 4.6, LINE);
+    if (k.rng() < 0.6) k.inst('car', x, 0.22, zc + 2.6, Math.PI);
   }
-  if (!ring) k.box(x0 + n * pitch - pitch / 2, 0.215, zc + 2.6, 0.1, 0.02, 4.6, LINE);
-  k.sign('ev', ring ? w / 2 - 6 : 0, ring ? 0.5 : 3.95, ring ? d / 2 - 0.5 : 2.6, 3.0, 0.75);
+  k.box(x0 + n * pitch - pitch / 2, 0.215, zc + 2.6, 0.1, 0.02, 4.6, LINE);
+  k.sign('ev', 0, 3.95, 2.6, 3.0, 0.75);
 }
 
 // ------------------------------------------------------------------ 5 battery swap cabinet
@@ -125,7 +77,7 @@ export function batterySwap(k, L) {
   }
   k.box(cw / 2 - 0.4, y + 0.0, -d / 2 + 2.3, 0.8, 1.1, 0.5, 0xe9e7df); k.box(cw / 2 - 0.4, y + 0.7, -d / 2 + 2.56, 0.5, 0.3, 0.03, 0x66e0ff, { glow: true });
   k.sign('swap', 0, y + 2.55, -d / 2 + 1.1, 3.4, 0.85);
-  k.inst('bike', -1.2, y, 0.6, Math.PI / 2); k.inst('bike', 0.3, y, 0.9, Math.PI / 2 + 0.2);
+  k.inst('scooter', -1.2, y, 0.6, Math.PI / 2); k.inst('scooter', 0.75, y, 0.9, Math.PI / 2);
 }
 
 // ------------------------------------------------------------------ 6 EV swap / charging bays

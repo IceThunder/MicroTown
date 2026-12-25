@@ -11,6 +11,7 @@ import { S, nameOf } from '../core/i18n.js';
 import { getRegion } from '../core/region.js';
 import { mulberry32 } from '../core/rng.js';
 import { createWorldQuery } from '../player/collision.js';
+import { getDecks } from '../buildings/decks.js';
 import { obbGap } from './footprint.js';
 import { createDriveableCar } from './carModel.js';
 import { createCarAudio } from './carAudio.js';
@@ -180,6 +181,7 @@ export function buildDriving(ctx) {
       }
       if (ramp && deck > -Infinity) g = deck;
     }
+    g = Math.max(g, getDecks(ctx).groundAt(x, z, yHint));      // car park ramps
     const sup = world.supportY(x, z, yHint, 0.85);
     if (sup > g && sup - yHint <= 0.9) g = sup;
     // Surface parking lot asphalt pads sit at y = 0.21 (matching traffic.js renderParked)
@@ -202,11 +204,16 @@ export function buildDriving(ctx) {
     return g;
   }
 
+  let tooBigT = 0;
   function hitsStaticOrWater(x, z, heading, y) {
     const H = plan.HALF - 1;   // outermost roads sit at +-1920 (inner lanes +-1917.25); world.waterAt handles the edge
     if (x < -H || x > H || z < -H || z > H) return true;
     const sh = Math.sin(heading), ch = Math.cos(heading);
-    const hl = carL * 0.46, hw = carW * 0.44;
+    const R = 0.34, hl = carL * 0.5 + 0.06 - R, hw = Math.max(0, carW * 0.5 + 0.06 - R);      // probes reach 6 cm beyond the body, so a car can leave a full row of bays
+    for (let m = -1; m <= 1; m += 2) {      // too tall or too long for a car park
+      const a = getDecks(ctx).areaAt(x + sh * hl * m, z + ch * hl * m);
+      if (a && (carH > a.maxH || carL > a.maxL)) { tooBigT = 1; return true; }
+    }
     // three points (middle and both sides) every ~2.2 m along the vehicle
     const rows = Math.max(2, Math.ceil(hl * 2 / 2.2)), top = Math.max(1.25, carH * 0.8);
     for (let k = 0; k <= rows; k++) {
@@ -216,7 +223,7 @@ export function buildDriving(ctx) {
         const wx = x + ch * lx + sh * lz;
         const wz = z - sh * lx + ch * lz;
         if (world.waterAt(wx, wz, y)) return true;
-        if (world.hitBox(wx, wz, 0.34, y + 0.22, top, 0.55)) return true;
+        if (world.hitBox(wx, wz, R, y + 0.22, top, 0.55)) return true;
       }
     }
     return false;
@@ -609,7 +616,7 @@ export function buildDriving(ctx) {
 
     // Garage cars and upstairs landmark cars start at a driveway mouth; find the spot before changing anything.
     let start = null;
-    const upstairs = cand.source === 'landmark' && !!cand.entry
+    const upstairs = cand.source === 'landmark' && !!cand.entry && !getDecks(ctx).areaAt(cand.entry.x, cand.entry.z)      // car parks have ramps
       && cand.entry.y - sampleGroundY(cand.entry.x, cand.entry.z, 0.5) > UPSTAIRS_DY;
     if (upstairs || cand.source === 'garage') {
       const site = upstairs ? mouthSiteFor(cand.entry) : ctx.traffic?.parking?.sites?.[cand.siteId];
@@ -965,25 +972,6 @@ export function buildDriving(ctx) {
     return collided;
   }
 
-  // Garage buildings have no colliders (only their stair tower), so the chase camera has to be told about them:
-  // distance along the ray to the nearest facade, Infinity when none is hit or the ray starts inside one.
-  const garageBoxes = plan.lots.filter((l) => l.use === 'parkingGarage')
-    .map((l) => ({ minX: l.minX + 3, maxX: l.maxX - 3, minZ: l.minZ + 3, maxZ: l.maxZ - 3, y1: Math.max(3, Math.min(8, l.floors || 6)) * 3 + 1 }));
-  function rayGarages(o, d) {
-    let best = Infinity;
-    for (let i = 0; i < garageBoxes.length; i++) {
-      const b = garageBoxes[i];
-      const ix = 1 / (d.x || 1e-9), iy = 1 / (d.y || 1e-9), iz = 1 / (d.z || 1e-9);
-      const x0 = (b.minX - o.x) * ix, x1 = (b.maxX - o.x) * ix;
-      const y0 = -o.y * iy, y1 = (b.y1 - o.y) * iy;
-      const z0 = (b.minZ - o.z) * iz, z1 = (b.maxZ - o.z) * iz;
-      const near = Math.max(Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1));
-      const far = Math.min(Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1));
-      if (near > 0 && near <= far && near < best) best = near;
-    }
-    return best;
-  }
-
   function updateDrivingCamera(dt) {
     // Capture mouse look deltas accumulated by player.js
     const curPYaw = ctx.player.getYaw();
@@ -1052,8 +1040,7 @@ export function buildDriving(ctx) {
 
     const baseDist = 2.2 + carL * 1.06 + Math.min(2.2, Math.abs(speed) * 0.085);
     let wantDist = baseDist;
-    const rayHit = Math.min(world.rayBoxes(_camTargetS.x, _camTargetS.y, _camTargetS.z, _camDir.x, _camDir.y, _camDir.z, wantDist + 0.5),
-      rayGarages(_camTargetS, _camDir));
+    const rayHit = world.rayBoxes(_camTargetS.x, _camTargetS.y, _camTargetS.z, _camDir.x, _camDir.y, _camDir.z, wantDist + 0.5);
     if (rayHit < wantDist + 0.5) wantDist = Math.max(2.6, rayHit - 0.5);
     if (snapCam || wantDist < camDist) camDist = wantDist;
     else camDist += (wantDist - camDist) * (1 - Math.exp(-dt * 5.5));
@@ -1285,6 +1272,7 @@ export function buildDriving(ctx) {
     if (isDriving) {
       if (!ctx.player?.enabled) { exitCar(true); return; }
       stepPhysics(dt, elapsed);
+      if (tooBigT > 0) { if (tooBigT === 1 && Math.abs(speed) < 3) notice(S('停车楼限高 3.7 米、限长 9 米', 'Car park limit: 3.7 m high, 9 m long', '駐車場の制限：高さ3.7m・長さ9m')); tooBigT = Math.max(0, tooBigT - dt * 0.5); }
       updateDrivingCamera(dt);
       refreshUI();
       return;
@@ -1375,8 +1363,10 @@ export function buildDriving(ctx) {
       };
     },
     _car: car,
+    /** test hook: would the driven vehicle fit there? */
+    _fits: (x, z, heading, y) => !hitsStaticOrWater(x, z, heading, sampleGroundY(x, z, y)),
     /** test hook: put the driven vehicle somewhere */
-    _place(x, z, heading) { carX = x; carZ = z; carY = sampleGroundY(x, z, 0.5); carHeading = heading; speed = steer = 0; snapCam = true; updateCarTransform(0, 0); syncObstacle(); },
+    _place(x, z, heading, y = 0.5) { carX = x; carZ = z; carY = sampleGroundY(x, z, y); carHeading = heading; speed = steer = 0; snapCam = true; updateCarTransform(0, 0); syncObstacle(); },
   };
   ctx.driving = api;
   return api;

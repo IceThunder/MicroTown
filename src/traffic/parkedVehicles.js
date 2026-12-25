@@ -16,9 +16,10 @@ function createList(ctx) {
     items, dirty: true,
     /**
      * kind: a name of driveCatalog.js, or 'car' / 'van' (any of several, chosen by position); y = ground; ry: 0 = facing +z; hex = paint.
+     * body: another model of vehicleModels.js to show while it stands (two-wheelers without their rider).
      * solid: false when the caller has its own collider. Returns null when the place is on a carriageway or taken by another vehicle.
      */
-    add(kind, x, y, z, ry = 0, hex = 0xf2f2f0, { solid = true } = {}) {
+    add(kind, x, y, z, ry = 0, hex = 0xf2f2f0, { solid = true, body = null } = {}) {
       const n = Math.abs(Math.round(x * 7.3) * 31 + Math.round(z * 5.1) * 17), v = driveVehicle(kind === 'car' ? CARS[n % CARS.length] : kind === 'van' ? VANS[n % VANS.length] : kind);
       const hx = Math.sin(ry), hz = Math.cos(ry), id = 'parked:' + items.length; col.set(hex);
       const ex = (Math.abs(hx) * v.L + Math.abs(hz) * v.W) / 2, ez = (Math.abs(hz) * v.L + Math.abs(hx) * v.W) / 2;
@@ -26,7 +27,7 @@ function createList(ctx) {
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of cells.get(cell(x + i * 16, z + j * 16)) || []) {
         if (Math.abs(o.y - y) < 2 && Math.abs(o.x - x) < o.ex + ex - 0.25 && Math.abs(o.z - z) < o.ez + ez - 0.25) return null;
       }
-      const it = { v, x, y, z, hx, hz, ex, ez, color: [col.r, col.g, col.b], hidden: false,
+      const it = { v, body: body || v.id, x, y, z, hx, hz, ex, ez, color: [col.r, col.g, col.b], hidden: false,
         /** taken away by the player / put back */
         hide(h) { it.hidden = h; list.dirty = true; if (solid) { if (h) getColliders(ctx).removeSet(id); else block(); } } };
       const block = () => getColliders(ctx).addSet(id, boxesOf(it));
@@ -35,6 +36,8 @@ function createList(ctx) {
       return it;
     },
   };
+  /** a bicycle or scooter without rider: type 'scooter' | 'bike' | 'ebike' */
+  list.addTwo = (type, x, y, z, ry, hex, opt) => list.add(type === 'bike' ? 'cityBike' : 'ebike', x, y, z, ry, hex, { ...opt, body: type + 'P' });
   return list;
 }
 /** colliders: one box when it stands along an axis, else a chain of small ones */
@@ -54,10 +57,10 @@ export function buildParkedVehicles(ctx) {
     m.castShadow = cast; m.receiveShadow = true; m.frustumCulled = false; m.count = 0; m.visible = false; m.userData.noCollide = true; group.add(m);
     const p = { m, cap, n: 0, mat: m.instanceMatrix.array, col: m.instanceColor.array }; pools.push(p); return p;
   };
-  for (const it of items) { let k = byKind.get(it.v.id); if (!k) { byKind.set(it.v.id, k = { v: it.v, n: 0 }); kinds.push(k); } k.n++; it.k = k; }
+  for (const it of items) { let k = byKind.get(it.body); if (!k) { byKind.set(it.body, k = { v: it.v, body: it.body, n: 0 }); kinds.push(k); } k.n++; it.k = k; }
   const box = models ? null : new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), boxMat = models ? null : new THREE.MeshStandardMaterial({ roughness: 0.5 });
   for (const k of kinds) {
-    const D = models?.[k.v.id];
+    const D = models?.[k.body];
     if (!D) { k.far = pool(box || new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), boxMat || new THREE.MeshStandardMaterial(), k.n, true); k.sx = k.v.W; k.sy = k.v.H * 0.85; k.sz = k.v.L; continue; }
     k.sx = k.sy = k.sz = 1;
     k.hi = pool(D.hi.geo, D.hi.mat, Math.min(k.n, HI_MAX), true); k.mid = pool(D.mid.geo, D.mid.mat, Math.min(k.n, MID_CAP), true); k.far = pool(D.far.geo, D.far.mat, k.n, false);
@@ -88,5 +91,5 @@ export function buildParkedVehicles(ctx) {
     }
   }
   ctx.addLayer('parkedVehicles', group); update(); ctx.onUpdate(update);
-  console.info('[parkedVehicles]', items.length, kinds.map((k) => k.v.id + ' ' + k.n).join(', '));
+  console.info('[parkedVehicles]', items.length, kinds.map((k) => k.body + ' ' + k.n).join(', '));
 }

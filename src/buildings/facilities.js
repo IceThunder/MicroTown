@@ -1,8 +1,11 @@
 // Transport / municipal / logistics facilities (plan.facilities), drawn as merged chunks + instanced vehicles.
 import { parkedVehicles } from '../traffic/parkedVehicles.js';
 import * as THREE from 'three';
+import { getRegion } from '../core/region.js';
 import { FKit, CH, INST_GEO, signAtlas } from './facilities/kit.js';
 import * as F from './facilities/builders.js';
+import { bikeShed } from './facilities/bikeShed.js';
+import { carParkLayout, buildCarPark, carParkNight } from './carPark.js';
 
 const FRONT_ROT = { south: 0, east: Math.PI / 2, north: Math.PI, west: -Math.PI / 2 };
 const SIZE = { ebike_parking: [10, 4], ev_charging: [14, 6], battery_swap: [6, 5], ev_swap: [18, 10], express_point: [6, 5],
@@ -10,10 +13,22 @@ const SIZE = { ebike_parking: [10, 4], ev_charging: [14, 6], battery_swap: [6, 5
 const mulberry = (a) => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 const LOD_BUILD = 1800, LOD_VEH = 1200;
 
+/** lane of a car park ramp that goes up: +1 = the one on the +v side. Drivers keep to their side: the right of +u is n = (-uz, ux) */
+function driveUpSide({ F }) { const right = -F.uz * F.vx + F.ux * F.vz > 0 ? 1 : -1; return getRegion().drivingSide === 'left' ? -right : right; }
+
+/** light of the lamps under the two-wheeler sheds on the ground at night (one draw call) */
+function shedLights(ctx, at) {
+  const { THREE } = ctx, c = document.createElement('canvas'); c.width = 128; c.height = 64;
+  const g = c.getContext('2d'); g.setTransform(1, 0, 0, 0.5, 0, 0); const q = g.createRadialGradient(64, 64, 6, 64, 64, 64); q.addColorStop(0, '#cbbf9c'); q.addColorStop(0.5, '#6a6350'); q.addColorStop(1, '#000'); g.fillStyle = q; g.fillRect(0, 0, 128, 128);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(14, 8).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }), at.length), M = new THREE.Matrix4();
+  at.forEach(([x, z, y], i) => m.setMatrixAt(i, M.makeTranslation(x, y + 0.2, z))); m.computeBoundingSphere(); m.userData.noCollide = true; m.matrixAutoUpdate = false; return m;
+}
+
 export function buildFacilities(ctx) {
   const { plan } = ctx, root = new THREE.Group(), kit = new FKit(mulberry(4242));
   kit.parked = parkedVehicles(ctx);
-  let nBuilt = 0;
+  let nBuilt = 0, nPark = 0; const parkMeshes = [], sheds = [];
   for (const f of plan.facilities || []) {
     const lot = f.lotId != null ? plan.lots[f.lotId] : null;
     let L, rot, cx = f.x, cz = f.z;
@@ -29,6 +44,7 @@ export function buildFacilities(ctx) {
     } else {
       const s = SIZE[f.type] || [10, 6];
       rot = (f.facing === 'north' || f.facing === 'west') ? Math.PI : 0;
+      if (f.type === 'ebike_parking') sheds.push([cx, cz, Math.max(0, ctx.terrainHeight(cx, cz))]);
       L = { w: s[0], d: s[1], use: 'free', free: true };
     }
     L.cap = f.capacity;
@@ -38,9 +54,14 @@ export function buildFacilities(ctx) {
       const u = L.use;
       switch (f.type) {
         case 'parking_surface': F.parkingSurface(k, L); break;
-        case 'parking_garage': F.garage(k, L, u !== 'parkingGarage'); break;
-        case 'ebike_parking': F.ebikeParking(k, L); break;
-        case 'ev_charging': F.evCharging(k, L, u === 'parkingGarage' ? 'ring' : 'centre'); break;
+        case 'parking_garage': {
+          const C = lot && carParkLayout(ctx, lot, plan.landmarks?.[lot.landmarkId]?.faces || lot.frontage || f.facing, u === 'parkingGarage' ? 5 : 4);
+          if (!C) { console.warn('[facilities] no room for a car park on lot', f.lotId); break; }
+          C.driveUp = driveUpSide(C); parkMeshes.push(buildCarPark(ctx, C, { rng: k.rng, parked: kit.parked, index: nPark++ }));
+          break;
+        }
+        case 'ebike_parking': bikeShed(k, L); break;
+        case 'ev_charging': if (u !== 'parkingGarage') F.evCharging(k, L); break;      // car parks have their own chargers inside
         case 'battery_swap': F.batterySwap(k, L); break;
         case 'ev_swap': F.evSwap(k, L); break;
         case 'fuel_station': F.fuelStation(k, L); break;
@@ -54,6 +75,7 @@ export function buildFacilities(ctx) {
     } catch (e) { console.error('[facilities]', f.type, f.id, e); }
   }
 
+  (ctx.colliders ||= []).push(...kit.colliders);
   const atlas = signAtlas();
   const solid = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.0 });
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
@@ -76,9 +98,19 @@ export function buildFacilities(ctx) {
       im.computeBoundingSphere(); root.add(im); ctx.lod.register(im, { far: LOD_VEH, small: true });
     }
   }
+  const shedLight = shedLights(ctx, sheds); root.add(shedLight);
+  for (const m of parkMeshes) { root.add(m); ctx.lod.register(m, { far: 2200 }); }
   ctx.addLayer('facilities', root);
+  // inside a car park at night the lamps light the cars as well: more ambient light while the camera is in there
+  let boost = 1, shown = 1;
+  ctx.onUpdate((dt) => {
+    const c = ctx.camera.position, a = ctx.decks?.areaAt(c.x, c.z), want = a && c.y < a.roofY + 1 ? 1 + 5.5 * (ctx.nightFactor || 0) : 1;
+    boost += (want - boost) * (1 - Math.exp(-dt * 4)); if (Math.abs(boost - want) < 0.01) boost = want;
+    if (boost !== shown) { ctx.hemi.intensity *= boost / shown; shown = boost; }
+  });
+  ctx.onTimeChange(() => { ctx.hemi.intensity *= shown; });
   ctx.onTimeChange(c => {
-    const nf = c.nightFactor ?? 0;
+    const nf = c.nightFactor ?? 0; carParkNight(nf); shedLight.material.opacity = 0.75 * nf; shedLight.visible = nf > 0.05;
     glow.color.setScalar(0.62 + 0.38 * nf);
     sign.color.setScalar(0.72 + 0.28 * nf);
   });
