@@ -23,7 +23,7 @@ function driveway(ctx, k, L, x, half) {
   let reach = 15; const z = L.d / 2;
   for (const o of [-half, 0, half]) { let q = 0; for (; q < 15; q += 0.25) { const [a, b] = k.world(x + o, z + q); if (ctx.roadQuery.onCarriageway(a, b, 0)) break; } reach = Math.min(reach, q); }
   if (reach >= 15) return;
-  k.box(x, 0.14, z + reach / 2 - 0.4, half * 2, 0.07, reach + 0.6, 0x4a4d52); for (const s of [-1, 1]) k.box(x + s * half, 0.14, z + reach / 2 - 0.4, 0.14, 0.09, reach + 0.6, 0xb9b6ad);
+  k.box(x, 0.14, z + reach / 2 - 0.4, half * 2, 0.07, reach + 0.6, 0x4a4d52); k.solid(x, 0, z + reach / 2 - 0.4, half * 2, 0.21, reach + 0.6, 'floor'); for (const s of [-1, 1]) k.box(x + s * half, 0.14, z + reach / 2 - 0.4, 0.14, 0.09, reach + 0.6, 0xb9b6ad);
   const p = k.world(x - half - 0.4, z - 5), q = k.world(x + half + 0.4, z + reach), g = { minX: Math.min(p[0], q[0]), maxX: Math.max(p[0], q[0]), minZ: Math.min(p[1], q[1]), maxZ: Math.max(p[1], q[1]) };
   (ctx.driveways ||= []).push(g); ctx.assets?.removeIn(g.minX, g.maxX, g.minZ, g.maxZ);
 }
@@ -121,10 +121,10 @@ export async function buildFacilities(ctx) {
   ctx.addLayer('facilities', root);
   // inside a car park at night the lamps light the cars as well: more ambient light while the camera is in there
   // (less under the roof of a filling or charging station)
-  const pts = ctx.energyPoints || [], nearStation = (c) => { let d = 26; for (let i = 0; i < pts.length; i++) { const e = Math.hypot(c.x - pts[i].x, c.z - pts[i].z, (c.y - pts[i].y) * 1.5); if (e < d) d = e; } return 4.5 * Math.min(1, (26 - d) / 14); };
+  const pts = ctx.energyPoints || [], nearStation = (c) => { let d = 26; for (let i = 0; i < pts.length; i++) { const e = Math.hypot(c.x - pts[i].x, c.z - pts[i].z, (c.y - pts[i].y) * 1.5); if (e < d) d = e; } return Math.min(1, (26 - d) / 14); };
   let boost = 1, shown = 1;
   ctx.onUpdate((dt) => {
-    const c = ctx.camera.position, a = ctx.decks?.areaAt(c.x, c.z), want = 1 + (a && c.y < a.roofY + 1 ? 5.5 : nearStation(c)) * (ctx.nightFactor || 0);
+    const c = ctx.camera.position, a = ctx.decks?.areaAt(c.x, c.z), want = 1 + (a && c.y < a.roofY + 1 ? 1.4 : nearStation(c)) * (ctx.nightFactor || 0);
     boost += (want - boost) * (1 - Math.exp(-dt * 4)); if (Math.abs(boost - want) < 0.01) boost = want;
     if (boost !== shown) { ctx.hemi.intensity *= boost / shown; shown = boost; }
   });

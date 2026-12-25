@@ -3,7 +3,7 @@
 const G = 0.2, ASPH = 0x3b3d41, CONC = 0xc3c0b7, WHITE = 0xf3f3ef, LINE = 0xf2f2f0, STEEL = 0x9aa2a8, DARK = 0x2c3137, ORANGE = 0xf07a1a, NAVY = 0x17325c, TEAL = 0x12806a, GREEN = 0x2f7f5c;
 const GOODS = [0xd8433b, 0xf0b429, 0x3a8fd0, 0x45a35c, 0xf2efe6, 0xe87f3a, 0x8a5fb0, 0x5fc0c8], LIT = 0xfff4da;
 
-const pave = (k, w, d, x = 0, z = 0) => k.box(x, 0.14, z, w, G - 0.14, d, ASPH);
+const pave = (k, w, d) => { k.box(0, 0.14, 0, w, G - 0.14, d, ASPH); k.solid(0, 0, 0, w, G, d, 'floor'); };
 const post = (k, x, z, h, s = 0.24, y = 0) => { k.box(x, y, z, s, h, s, WHITE); k.solid(x, 0, z, s + 0.06, h, s + 0.06); };
 function hedge(k, x0, x1, z) {
   if (x1 - x0 < 1.5) return; k.box((x0 + x1) / 2, 0.14, z, x1 - x0, 0.26, 1.1, CONC); k.solid((x0 + x1) / 2, 0, z, x1 - x0, 0.7, 1.1);
@@ -69,7 +69,7 @@ function solarRoof(k, xc, len, z, sides) {
   for (const s of sides) {
     const zc = z + s * D / 2, y = H + 0.38; k.box(xc, y, zc, len, 0.07, D, 0xd5dadc, { rx: -s * tilt }); k.box(xc, y - 0.04, zc, len - 0.2, 0.03, D - 0.2, 0x7c7c74, { glow: true, rx: -s * tilt });
     const m = Math.round(len / 1.7); for (let i = 0; i < m; i++) for (const q of [-1, 1]) k.box(xc - len / 2 + len * (i + 0.5) / m, y + 0.075 - q * s * tilt * -D / 4, zc + q * D / 4, len / m - 0.08, 0.03, D / 2 - 0.1, 0x14284a, { rx: -s * tilt });
-    k.box(xc, H + 0.3 + tilt * D * 0.35, z + s * D * 0.36, len - 0.6, 0.05, 0.14, LIT, { glow: true });
+    k.box(xc, H + 0.2, z + s * D * 0.36, len - 0.6, 0.05, 0.14, LIT, { glow: true });
   }
 }
 function powerCabinet(k, x, z, n = 2) {
@@ -84,7 +84,7 @@ export function fuelStation(k, L) {
   k.box(cx, H, cz, cw, 0.95, cd, WHITE); k.box(cx, H + 0.28, cz, cw + 0.08, 0.34, cd + 0.08, ORANGE); k.box(cx, H + 0.1, cz, cw + 0.06, 0.1, cd + 0.06, NAVY); k.box(cx, H - 0.02, cz, cw - 0.3, 0.02, cd - 0.3, 0x8f8f86, { glow: true });
   k.sign('oil', cx - cw / 2 + 4, H + 0.06, cz + cd / 2 + 0.08, 6, 0.84); k.sign('oil', cx, H + 0.06, cz - cd / 2 - 0.08, 6, 0.84);
   for (let r = 0; r < rows; r++) {
-    const z = cz + (r - (rows - 1) / 2) * gap, len = np * 7.4 - 2; k.box(cx, G, z, len, 0.18, 1.3, 0xb5b2a9);
+    const z = cz + (r - (rows - 1) / 2) * gap, len = np * 7.4 - 2; k.box(cx, G, z, len, 0.18, 1.3, 0xb5b2a9); k.solid(cx, 0, z, len, G + 0.18, 1.3, 'floor');
     for (const s of [-1, 1]) { for (let q = 0; q < 3; q++) k.box(cx + s * (len / 2 - 0.12 - q * 0.24), G + 0.01, z, 0.24, 0.18, 1.32, q % 2 ? DARK : 0xf2c230); bollard(k, cx + s * (len / 2 + 0.35), z); }
     for (let p = 0; p < np; p++) {
       const x = cx + (p - (np - 1) / 2) * 7.4; for (const s of [-1, 1]) { k.prop('pump', x, G + 0.18, z + s * 0.29, s > 0 ? 0 : Math.PI); L.serve('fuel', x, z + s * 2, 2.4); } k.solid(x, 0, z, 1.5, 2.3, 1.25);
@@ -137,7 +137,7 @@ export function evSwap(k, L) {
 export function evCharging(k, L) {
   const { w, d } = L, cap = L.cap || 12;
   if (L.free) {
-    k.box(0, 0, 0, w, G - 0.01, d, CONC); const n = 5; chargeRow(k, L, -5.4, n, 2.7, -d / 2 + 0.9, 1, { cars: 0.55 }); solarRoof(k, 0, 13.9, -d / 2 + 0.45, [1]); k.sign('evq', 0, 3.86, 2.75, 4.2, 0.75); L.light(0, 0.5, 21, 12); return;
+    k.box(0, 0, 0, w, G - 0.01, d, CONC); k.solid(0, 0, 0, w, G, d, 'floor'); const n = 5; chargeRow(k, L, -5.4, n, 2.7, -d / 2 + 0.9, 1, { cars: 0.55 }); solarRoof(k, 0, 13.9, -d / 2 + 0.45, [1]); k.sign('evq', 0, 3.86, 2.75, 4.2, 0.75); L.light(0, 0.5, 21, 12); return;
   }
   const row = -d / 2 + 13, deep = row + 10.4 <= d / 2 - 9;      // same rule as layoutSurface(): one double row or more
   if (deep) {
@@ -152,7 +152,7 @@ export function evCharging(k, L) {
 
 /** cabinet with charged scooter batteries */
 export function batterySwap(k, L) {
-  const { w, d } = L, y = 0.12, z = -d / 2 + 0.95, cols = 5, cw = cols * 0.82 + 0.5; k.box(0, 0, 0, w, y, d, 0xc4c1b7);
+  const { w, d } = L, y = 0.12, z = -d / 2 + 0.95, cols = 5, cw = cols * 0.82 + 0.5; k.box(0, 0, 0, w, y, d, 0xc4c1b7); k.solid(0, 0, 0, w, y, d, 'floor');
   k.box(0, y, z, cw, 2.15, 0.85, 0x323d49); k.solid(0, 0, z, cw, 2.3, 0.9); k.box(0, y + 2.15, z, cw + 0.05, 0.4, 0.9, ORANGE); k.sign('swap', 0, y + 2.6, z, 2.4, 0.7);
   for (let r = 0; r < 4; r++) for (let c = 0; c < cols; c++) {
     if (r > 1 && c === 2) continue; const x = (c - 2) * 0.82, yy = y + 0.12 + r * 0.5, q = k.rng(); k.box(x, yy, z + 0.43, 0.74, 0.43, 0.03, 0x46535f); k.box(x, yy + 0.16, z + 0.45, 0.2, 0.1, 0.02, 0x1b2127);
