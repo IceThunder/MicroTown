@@ -5,7 +5,8 @@
 // =====================================================================
 import * as THREE from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
-import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { createContactAO } from './world/contactAO.js';
+import { CityAA, createCitySky, lightCity } from './world/cityLighting.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -85,25 +86,23 @@ controls.screenSpacePanning = false;
 // ---------- Post-processing: bloom (night glow of windows, neon, LED screens) ----------
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
+const ao = createContactAO(composer, camera);
+composer.addPass(ao);
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.6, 0.35, 0.86);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+const cityAA = new CityAA();
+composer.addPass(cityAA);
 
 
 // ---------- Sky & lights ----------
-const sky = new Sky();
-sky.scale.setScalar(18000);
-// Always draw the sky first and never let it occlude distant geometry (its box is only 9 km).
-sky.material.depthTest = false; sky.material.depthWrite = false; sky.renderOrder = -1000; sky.frustumCulled = false;
+const sky = createCitySky(scene.fog);
 scene.add(sky);
-const skyU = sky.material.uniforms;
-skyU.turbidity.value = 6; skyU.rayleigh.value = 1.6;
-skyU.mieCoefficient.value = 0.005; skyU.mieDirectionalG.value = 0.8;
 
 // Horizon disk: sits below the river bed (hidden under the city), extends past the
 // terrain edge so the far distance always dissolves into fog instead of showing sky below.
 const horizon = new THREE.Mesh(new THREE.CircleGeometry(19000, 48).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ color: 0x55603f }));
+  new THREE.MeshBasicMaterial({ color: 0x596e74 }));
 horizon.position.y = -8; horizon.matrixAutoUpdate = false; horizon.updateMatrix();
 scene.add(horizon);
 
@@ -114,8 +113,8 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
 const sc = sun.shadow.camera;
 sc.left = -700; sc.right = 700; sc.top = 700; sc.bottom = -700; sc.near = 10; sc.far = 4000;
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.6;
+sun.shadow.bias = -0.000045;
+sun.shadow.normalBias = 0.25;
 scene.add(sun, sun.target);
 
 // ---------- Context shared with all modules ----------
@@ -136,7 +135,7 @@ const ctx = {
   lod: createLOD(camera),
   /** registry of generic building masses, filled by buildings.js (see AGENTS.md) */
   buildingRegistry: [],
-  /** post FX: ctx.postfx.bloom (UnrealBloomPass), ctx.postfx.enabled toggles the composer */
+  /** The HUD's bloom preference is independent of city AO and antialiasing. */
   postfx: { bloom, enabled: !params.has('nobloom') },
   sun, hemi,
   /** 0..24 hours */
@@ -173,21 +172,11 @@ function applyTime() {
   const ang = ((t - 6) / 12) * Math.PI; // 0 at sunrise, PI at sunset
   const elev = Math.sin(ang);
   const azim = ang;
-  sunDir.set(Math.cos(azim) * 0.8, Math.max(-0.3, elev), -0.45 + Math.sin(azim) * 0.1).normalize();
-  skyU.sunPosition.value.copy(sunDir);
-  const day = THREE.MathUtils.smoothstep(elev, -0.12, 0.25);
-  ctx.nightFactor = 1 - day;
-  sun.intensity = 2.4 * day;
-  sun.color.setHSL(0.09 + 0.05 * day, 0.6 - 0.45 * day, 0.6 + 0.3 * day);
-  hemi.intensity = 0.25 + 0.75 * day;
-  hemi.color.setHSL(0.6, 0.4, 0.35 + 0.5 * day);
-  renderer.toneMappingExposure = 0.55 + 0.4 * day;
-  const fogC = new THREE.Color().setHSL(0.6, 0.3, 0.07 + 0.72 * day, THREE.SRGBColorSpace);
-  scene.fog.color.copy(fogC);
-  bloom.strength = 0.6 * ctx.nightFactor + 0.08;
+  sunDir.set(Math.cos(azim) * 0.8, Math.max(-0.3, elev * 0.72), -0.45 + Math.sin(azim) * 0.1).normalize();
+  lightCity(ctx, sky, sunDir, elev);
   // No sunlight at night -> skip the shadow pass entirely (saves ~250 draw calls).
   // Toggling autoUpdate (not castShadow) avoids recompiling every material at dusk.
-  sunUp = day > 0.02;
+  sunUp = ctx.nightFactor < 0.98;
   if (sunUp !== wasUp) { wasUp = sunUp; renderer.shadowMap.autoUpdate = sunUp; renderer.shadowMap.needsUpdate = true; }
   for (const fn of timeListeners) fn(ctx);
 }
@@ -198,7 +187,15 @@ function updateSunFollow() {
   sun.target.position.copy(tg);
   sun.position.copy(tg).addScaledVector(sunDir, 2000);
   const dist = camera.position.distanceTo(tg);
-  const ext = THREE.MathUtils.clamp(dist * 0.9, 250, 1400);
+  // Pull haze back for the aerial map. Underground mode temporarily disables fog.
+  if (sky.visible) {
+    const offset = Math.max(0, dist - 650);
+    scene.fog.near = 145 + 0.94 * offset;
+    scene.fog.far = 2750 + 1.32 * offset;
+  }
+  const ext = THREE.MathUtils.clamp(dist * 0.88, 155, 1400);
+  // Scale the receiver offset with the world-space shadow texel footprint.
+  sun.shadow.normalBias = THREE.MathUtils.clamp(1.6 * ext / sun.shadow.mapSize.x, 0.09, 1.25);
   if (Math.abs(sc.right - ext) > 20) {
     sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix();
   }
@@ -235,7 +232,13 @@ async function build() {
   applyTime();
   ctx.lod.update();
   // headless tools (?shot) skip the preparation: they look at one place only
-  if (!params.has('shot') && !params.has('nowarm')) await warmUp(ctx, loading, { render: () => (ctx.postfx.enabled ? composer.render(0) : renderer.render(scene, camera)), target: () => (ctx.postfx.enabled ? composer.readBuffer : null) });
+  if (!params.has('shot') && !params.has('nowarm')) {
+    const useComposer = updateCityEffects();
+    await warmUp(ctx, loading, {
+      render: () => useComposer ? composer.render(0) : renderer.render(scene, camera),
+      target: () => useComposer ? composer.readBuffer : null,
+    });
+  }
   loading.close(); clock.getDelta();
   window.__ready = true;
 }
@@ -258,6 +261,15 @@ ctx.debugStep = (dt = 1 / 30, n = 1) => {
   }
   controls.update(); updateSunFollow(); ctx.lod.aim(); ctx.lod.update();
 };
+function updateCityEffects() {
+  ctx.quality.frame(performance.now(), sunUp);
+  bloom.enabled = bloom.enabled && ctx.postfx.enabled;
+  cityAA.enabled = ctx.quality.step >= 2;
+  ao.enabled = cityAA.enabled && sky.visible && !params.has('noao') &&
+    camera.position.distanceToSquared(controls.target) < 1500 ** 2;
+  return bloom.enabled || cityAA.enabled;
+}
+
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
   elapsed += dt;
@@ -268,10 +280,10 @@ function frame() {
   updateSunFollow();
   ctx.lod.tick();
   for (const fn of updaters) { try { fn(dt, elapsed); } catch (e) { console.error(e); } }
-  ctx.quality.frame(performance.now(), sunUp);
+  const useComposer = updateCityEffects();
   // Inside a room the interior manager renders its own scene and the city is skipped.
   if (ctx.interior?.render(dt)) { /* handled */ }
-  else if (ctx.postfx.enabled) composer.render(dt); else renderer.render(scene, camera);
+  else if (useComposer) composer.render(dt); else renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 window.addEventListener('resize', () => {

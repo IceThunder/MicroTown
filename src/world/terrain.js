@@ -1,5 +1,6 @@
 // Ground, river channel with concrete revetment + riverside path, lake basin, block pads.
 import * as THREE from 'three';
+import { addOutskirts } from './outskirts.js';
 import { getRoadGreen } from './roadGreen.js';
 import { Acc, extendedRiver, riverFrames, grassTex, pavingTex, revetTex } from './common.js';
 
@@ -184,5 +185,6 @@ export function buildTerrain(ctx) {
   mk(grass, grassTex(), 'ground');
   mk(paving, pavingTex(), 'paving');
   mk(revet, revetTex(), 'revetment');
+  addOutskirts(ctx, root);
   ctx.addLayer('terrain', root);
 }
