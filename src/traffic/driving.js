@@ -99,8 +99,7 @@ export function buildDriving(ctx) {
   let carLotName = '';
   let claimed = null;          // { siteId, bayIdx, carIdx, ... } from ctx.traffic.claimParkedCar
   let reservedBay = null;      // { siteId, bayIdx } from ctx.traffic.reserveBay
-  let claimedLandmark = null;  // entry from ctx.landmarkParkedCars hidden while player drives it
-  const _zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+  let claimedLandmark = null;  // entry of ctx.parkedVehicles hidden while player drives it
   let lightsOn = false;
   let manualLights = false;
   let nightFactor = ctx.nightFactor || 0;
@@ -362,12 +361,12 @@ export function buildDriving(ctx) {
   }
 
   function findLandmarkParkedCar(px, py, pz) {
-    const list = ctx.landmarkParkedCars;
+    const list = ctx.parkedVehicles?.items;
     if (!list || !list.length) return null;
     let best = null, bestD2 = HIGHLIGHT_DIST * HIGHLIGHT_DIST;
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
-      if (c === claimedLandmark) continue;
+      if (c === claimedLandmark || c.hidden) continue;
       if (Math.abs(c.y - py) > 2.2) continue;
       const dx = c.x - px, dz = c.z - pz, d2 = dx * dx + dz * dz;
       if (d2 >= bestD2) continue;
@@ -376,15 +375,15 @@ export function buildDriving(ctx) {
         source: 'landmark',
         entry: c,
         siteName: S('路边停车场', 'Parking Lot', '駐車場'),
-        kindName: 'sedan',
+        kindName: c.v.id,
         color: c.color,
         x: c.x,
         y: c.y,
         z: c.z,
         hx: c.hx,
         hz: c.hz,
-        L: 4.66,
-        W: 1.84,
+        L: c.v.L,
+        W: c.v.W,
         dist: Math.sqrt(d2),
       };
     }
@@ -535,8 +534,7 @@ export function buildDriving(ctx) {
     claimed = null;
     releaseReservedBay();
     if (claimedLandmark) {
-      claimedLandmark.im.setMatrixAt(claimedLandmark.index, claimedLandmark.m);
-      claimedLandmark.im.instanceMatrix.needsUpdate = true;
+      claimedLandmark.hide(false);
       claimedLandmark = null;
     }
   }
@@ -636,8 +634,7 @@ export function buildDriving(ctx) {
     } else if (cand.source === 'landmark' && cand.entry) {
       releaseClaimedCar();
       claimedLandmark = cand.entry;
-      claimedLandmark.im.setMatrixAt(claimedLandmark.index, _zeroMat);
-      claimedLandmark.im.instanceMatrix.needsUpdate = true;
+      claimedLandmark.hide(true);
       carKind = cand.kindName || 'sedan';
       carColor = cand.color || [0.9, 0.91, 0.93];
       carL = cand.L || 4.66;

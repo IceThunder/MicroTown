@@ -177,6 +177,7 @@ export function createFillWorld(ctx) {
       if (!l) return;
       (painted.get(l.blockId) || painted.set(l.blockId, []).get(l.blockId)).push({ minX: x0, maxX: x1, minZ: z0, maxZ: z1, m });
     };
+    for (const q of ctx.parkedVehicles?.items || []) add(q.x - q.ex, q.x + q.ex, q.z - q.ez, q.z + q.ez, 0.1);
     const root = ctx.layers?.get('landmarks'); if (!root) return;
     const v = { x: 0, y: 0, z: 0 };
     root.traverse((o) => {

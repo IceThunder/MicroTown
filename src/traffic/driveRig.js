@@ -66,7 +66,7 @@ export function createDetailRig(THREE, mats) {
       if (!cache.has(spec.id)) cache.set(spec.id, build(spec, { ...src.hi, lamp: src.lamp }));
       cur = cache.get(spec.id); attach(true);
       for (const p of cur.parts) { p.setColorAt(0, tint); p.instanceColor.needsUpdate = true; }
-      const l = cur.lamp, W = spec.W, single = spec.view === 'ride' && spec.id !== 'trike', w = single ? 0.07 : 0.2, xh = W * l.w * 0.34, xt = W * l.tw * 0.34;
+      const l = cur.lamp, W = spec.W, single = !!spec.lean, w = single ? 0.07 : 0.2, xh = W * l.w * 0.34, xt = W * l.tw * 0.34;
       place('head', xh, l.y, l.z + 0.02, w * Math.min(1.2, W / 1.84 + (single ? 1 : 0)), 0.12);
       place('tail', xt, l.ty, -l.tz - 0.02, w, single ? 0.06 : 0.12);
       place('rev', xt * 0.62, l.ty - 0.02, -l.tz - 0.02, w * 0.5, 0.07);

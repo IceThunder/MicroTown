@@ -3,8 +3,9 @@
 // (牌坊, incense burner, taiji paving, incense stalls, red lantern strings, cypress and bamboo; Chinese only, no Japanese elements).
 // Merged into 3 meshes (solid, emissive, sign/mural atlas) => 3 draw calls. Placement always goes through kit.placeable + door lanes +
 // an own overlap grid; solids register colliders. Nothing depends on where river-adjacent roads run: only blocks and free ground.
+import { parkedVehicles } from '../traffic/parkedVehicles.js';
 import * as THREE from 'three';
-import { Builder, Local, C, SIGN, fence, pipeRack, RACK_SPAN, yard, floodMast, truck, gatehouse, barrier, bayLines, boardwalk, reeds, birdHide, estuarySign, lampPost, benchP, setAssets, paifang, lions, incenseBurner, incenseStall, lanternString, bagua, cypress, bambooClump, makeAtlas, signGeometry } from './se/parts.js';
+import { Builder, Local, C, SIGN, fence, pipeRack, RACK_SPAN, yard, floodMast, gatehouse, barrier, bayLines, boardwalk, reeds, birdHide, estuarySign, lampPost, benchP, setAssets, paifang, lions, incenseBurner, incenseStall, lanternString, bagua, cypress, bambooClump, makeAtlas, signGeometry } from './se/parts.js';
 
 const PAD_Y = 0.1;
 
@@ -132,7 +133,7 @@ export async function refine(kit) {
     const { L } = sp, [px, pz] = L.w(0, D / 2 - 1);
     B.add(BOX, px, PAD_Y + 0.03, pz, C.asphalt, 0, sp.ry, 0, W, 0.06, D + 2);
     bayLines(new Local(B, E, scr, px, PAD_Y + 0.07, pz, sp.ry), W - 2, D - 2, 4);
-    for (let i = 0; i < 3; i++) if (rng() < 0.85) truck(new Local(B, E, scr, ...L.w(-W / 2 + 3.4 + i * 5, 6), PAD_Y + 0.06, 0, sp.ry), 0, 0, ['#c0392b', '#2b6cb0', '#e07b1f', '#2f855a'][i]);
+    for (let i = 0; i < 3; i++) if (rng() < 0.85) { const [tx, tz] = L.w(-W / 2 + 3.4 + i * 5, 6); parkedVehicles(ctx).add('semi', tx, PAD_Y + 0.06, tz, sp.ry, [0xc0392b, 0x2b6cb0, 0xe07b1f, 0x2f855a][i]); }
     const GL = new Local(B, E, scr, ...L.w(W / 2 - 1.7, -0.3), PAD_Y + 0.06, 0, sp.ry); gatehouse(GL);
     { const gb = GL.aabb([-1.6, 1.6, -1.6, 1.6]); kit.collider({ ...gb, y0: PAD_Y, y1: PAD_Y + 2.9 }); }
     const SL = new Local(B, E, scr, ...L.w(-W / 2 + 0.6, -1.6), PAD_Y, 0, sp.ry); SL.box(0, 0, 0, 0.12, 3.2, 0.12, C.steel); SL.sign(0, 0.1, 2.6, 2.2, 1.1, SIGN.wait); SL.sign(0, -0.1, 2.6, 2.2, 1.1, SIGN.wait, true);

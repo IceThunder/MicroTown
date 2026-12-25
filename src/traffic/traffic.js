@@ -109,7 +109,7 @@ const K_SX = KD.map(k => k[2]), K_SY = KD.map(k => k[3]), K_SZ = KD.map(k => k[4
 const K_DETAIL = { kei: ['kei'], sedan: ['sedan'], suv: ['suv', 'suvEv'], taxi: ['sedan'], ride: ['sedan', 'mpv'], bus: ['bus'], courier: ['courier'],
   van: ['mpv', 'cargoVan'], delivery: ['parcel'], truck: ['boxTruck', 'drinkTruck'], freight: ['miniTruck'], logistic: ['semi'],
   ebike: ['ebike', 'ebikeB'], bicycle: ['cityBike', 'roadBike'], trike: ['trike'], garbage: ['garbage'], cleaning: ['sweeper'] };
-const DETAIL = Object.keys(VEHICLE_MODELS), K_VIS = KD.map(k => (K_DETAIL[k[0]] || []).map(n => DETAIL.indexOf(n)));
+const DETAIL = Object.keys(VEHICLE_MODELS).filter(n => !VEHICLE_MODELS[n].parked), K_VIS = KD.map(k => (K_DETAIL[k[0]] || []).map(n => DETAIL.indexOf(n)));
 const HI_R = 28, HI_MAX = 16, MID_VR = 120, MID_CAP = 260;   // m / count: full models (all kinds together), then ~2400-triangle ones, then ~250-triangle ones
 const DIM = KD.map((k, i) => ({ L: BASE[k[1]][0] * k[4], W: BASE[k[1]][1] * k[2], lightY: k[5], spd: k[6] }));
 const FLEET_SCALE = 1.3;   // 6000 -> ~9000 vehicles: the extra fleet is what fills the density bubble around the viewer

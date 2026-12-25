@@ -152,13 +152,6 @@ export function yard(L, nx, nz, rnd) {
   return hmax * 2.66 + 0.1;
 }
 export function floodMast(L, lx, lz) { L.box(lx, lz, 0, 0.3, 11, 0.3, C.steel); L.box(lx, lz, 10.6, 1.6, 0.5, 0.5, C.glowW, true); L.box(lx, lz, 10.5, 1.8, 0.15, 0.7, '#333'); }
-/** truck waiting area parts: tractor + 13 m trailer (heading +z) */
-export function truck(L, lx, lz, col) {
-  L.box(lx, lz + 6.5, 0.5, 2.5, 2.4, 2.2, col); L.box(lx, lz + 7.2, 1.7, 2.3, 1.1, 1.1, '#bcd2e0'); L.box(lx, lz + 5.5, 0.45, 2.5, 0.4, 2.0, '#222');
-  L.box(lx, lz - 1.3, 0.6, 2.5, 2.9, 13, '#e8e8e2'); L.box(lx, lz - 1.3, 0.35, 2.4, 0.3, 11, '#333');
-  for (const dz of [-5.5, -4.2, 5.9]) for (const dx of [-1.1, 1.1]) L.cyl(lx + dx, lz + dz, 0, 0.5, 0.3, '#1a1a1a');
-  L.box(lx, lz + 7.62, 0.8, 1.6, 0.3, 0.1, C.glowW, true);
-}
 export function gatehouse(L) { L.box(0, 0, 0, 3, 2.8, 3, '#dcdad2'); L.box(0, 0, 2.8, 3.8, 0.2, 3.8, C.red); L.box(0, 1.55, 1.2, 2.2, 1.0, 0.05, '#8fc0e0'); L.box(0, 1.5, 0, 3.2, 0.2, 0.05, C.glowW, true); }
 export function barrier(L, w) { L.box(-w / 2, 0, 0, 0.3, 1.1, 0.3, C.dark); L.box(0, 0, 1.0, w, 0.1, 0.1, '#e8e8e2'); for (let i = 0; i < w; i += 1.2) L.box(-w / 2 + 0.6 + i, 0, 1.0, 0.6, 0.11, 0.11, C.red); }
 export function bayLines(L, w, d, n) {          // white stall lines on an asphalt apron

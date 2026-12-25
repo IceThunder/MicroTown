@@ -1,4 +1,5 @@
 // Transport / municipal / logistics facilities (plan.facilities), drawn as merged chunks + instanced vehicles.
+import { parkedVehicles } from '../traffic/parkedVehicles.js';
 import * as THREE from 'three';
 import { FKit, CH, INST_GEO, signAtlas } from './facilities/kit.js';
 import * as F from './facilities/builders.js';
@@ -11,6 +12,7 @@ const LOD_BUILD = 1800, LOD_VEH = 1200;
 
 export function buildFacilities(ctx) {
   const { plan } = ctx, root = new THREE.Group(), kit = new FKit(mulberry(4242));
+  kit.parked = parkedVehicles(ctx);
   let nBuilt = 0;
   for (const f of plan.facilities || []) {
     const lot = f.lotId != null ? plan.lots[f.lotId] : null;

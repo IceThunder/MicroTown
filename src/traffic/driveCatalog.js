@@ -9,6 +9,7 @@ export const DRIVE_GROUPS = [
   { id: 'car', name: () => S('轿车和 SUV', 'Cars', '乗用車') },
   { id: 'two', name: () => S('两轮和三轮', 'Two and three wheels', '二輪・三輪') },
   { id: 'van', name: () => S('面包车和小货车', 'Vans', 'バン・小型トラック') },
+  { id: 'svc', name: () => S('公共服务', 'Public service', '公共サービス') },
   { id: 'big', name: () => S('大车', 'Large vehicles', '大型車') },
 ];
 export const DRIVE_VEHICLES = [
@@ -31,6 +32,11 @@ export const DRIVE_VEHICLES = [
   V('garbage', 'big', () => S('环卫车', 'Garbage truck', 'ごみ収集車'), { L: 7.35, W: 2.5, H: 3.56, wb: 3.5, vmax: 14, acc: 3.8, brake: 11, wheels: [[2.6, 0.55], [-0.25, 0.55], [-1.5, 0.55]], eye: [0.6, 2.35, 2.6], view: 'cab', voice: [31, 1.5], color: [0.12, 0.42, 0.24] }),
   V('sweeper', 'big', () => S('清扫车', 'Street sweeper', '清掃車'), { L: 5.95, W: 2.3, H: 3.0, wb: 2.56, vmax: 10, acc: 3.6, brake: 10, wheels: [[1.08, 0.37], [-1.48, 0.37]], eye: [0.5, 1.95, 1.25], view: 'cab', voice: [36, 1.3], color: [0.1, 0.55, 0.28] }),
   V('semi', 'big', () => S('集装箱车', 'Container truck', 'コンテナ車'), { L: 12.25, W: 2.5, H: 3.45, wb: 7.4, vmax: 15, acc: 3, brake: 9, lock: 0.75, wheels: [[5.02, 0.49], [1.0, 0.49], [-4.88, 0.43]], eye: [0.6, 2.4, 4.9], view: 'cab', voice: [27, 1.7], color: [0.2, 0.36, 0.62] }),
+  V('coach', 'big', () => S('旅游大巴', 'Coach', '観光バス'), { L: 11.5, W: 2.5, H: 4.01, wb: 5.77, vmax: 18, acc: 3.4, brake: 10, lock: 0.72, wheels: [[3.1, 0.6], [-2.68, 0.6]], eye: [0.7, 2.25, 4.8], view: 'cab', voice: [28, 1.5] }),
+  V('police', 'svc', () => S('警车', 'Police car', 'パトカー'), { L: 4.8, W: 1.85, H: 1.82, wb: 2.78, vmax: 26, acc: 10, wheels: [[1.48, 0.37], [-1.3, 0.37]], eye: [0.4, 1.2, -0.1], view: 'car', voice: [44, 1.1] }),
+  V('ambulance', 'svc', () => S('救护车', 'Ambulance', '救急車'), { L: 5.2, W: 2.3, H: 2.88, wb: 3.15, vmax: 21, acc: 6.6, wheels: [[1.73, 0.44], [-1.42, 0.44]], eye: [0.48, 1.72, 0.9], view: 'cab', voice: [40, 1.2] }),
+  V('fireEngine', 'svc', () => S('消防车', 'Fire engine', '消防車'), { L: 8.6, W: 2.6, H: 3.8, wb: 4.35, vmax: 18, acc: 4.2, brake: 12, wheels: [[2.24, 0.6], [-2.1, 0.6]], eye: [0.6, 2.35, 2.9], view: 'cab', voice: [30, 1.5] }),
+  V('forklift', 'svc', () => S('叉车', 'Forklift', 'フォークリフト'), { L: 3.4, W: 1.3, H: 2.54, wb: 1.48, vmax: 5, acc: 2.6, brake: 8, lock: 0.95, wheels: [[0.14, 0.29], [-1.34, 0.27]], eye: [0, 1.75, -0.75], view: 'ride', voice: [66, 0.8], color: [0.75, 0.3, 0.07] }),
 ];
 export const driveVehicle = (id) => DRIVE_VEHICLES.find((v) => v.id === id) || DRIVE_VEHICLES[0];
 /** too long for a parking bay: such vehicles start on the road and are taken away instead of being parked */
