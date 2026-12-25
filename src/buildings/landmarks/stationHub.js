@@ -88,7 +88,7 @@ function coachStation(k, L) {
   for (let i = 0; i < 8; i++) {
     if (i % 3 === 1) continue;
     const x = (i - 3.5) * 5.4 + shear / 2 - 0.6, z = hb - bayD / 2 - 0.5;
-    k._inst(k.inst.bus, x, 0.18, z, ang, 1, 1, 1.15, [0xffffff, 0x2f7a4a, 0x2f4f8f, 0xe8c84a, 0xa02828][i % 5]);
+    k.car(x, z, ang, [0xffffff, 0x2f7a4a, 0x2f4f8f, 0xe8c84a, 0xa02828][i % 5], 'coach');
   }
   k.tree(-w / 2 + 3, -d / 2 + 3, 0.8); k.tree(w / 2 - 3, -d / 2 + 3, 0.8);
   treeRow(k, -w / 2 + 3, -d / 2 + 3, w / 2 - 3, -d / 2 + 3, 9, 0.9);

@@ -107,47 +107,5 @@ export function makeMaterials() {
     });
   }
   m.sign = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0, emissive: 0xffffff, emissiveIntensity: 0 });
-  m.inst = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.1 });
   return m;
-}
-
-// ---- instanced vehicle geometries
-function build(fn) {
-  const k = new Kit(Math.random);
-  k.setFrame(0, 0, 0);
-  fn(k);
-  const bk = [...k.chunks.values()][0].solid;
-  return bk.geometry();
-}
-export function makeInstGeos() {
-  const car = build(k => {
-    k.box(0, 0.35, 0, 1.7, 0.6, 4.0, 0xffffff);
-    k.box(0, 0.95, -0.15, 1.55, 0.5, 2.3, 0x28323a, 0, 0xffffff);
-    k.box(0, 1.45, -0.15, 1.4, 0.08, 2.0, 0xffffff);
-    for (const sx of [-0.85, 0.85]) for (const sz of [-1.3, 1.3]) k.box(sx, 0.0, sz, 0.22, 0.6, 0.62, 0x15171a);
-  });
-  const patrol = build(k => {
-    k.box(0, 0.35, 0, 1.7, 0.38, 4.1, 0x15171a);
-    k.box(0, 0.73, 0, 1.7, 0.3, 4.1, 0xffffff);
-    k.box(0, 1.03, -0.15, 1.55, 0.5, 2.3, 0x28323a, 0, 0xffffff);
-    k.box(0, 1.53, -0.15, 1.4, 0.08, 2.0, 0xffffff);
-    k.box(0, 1.6, -0.15, 1.2, 0.14, 0.35, 0xe02020);
-    for (const sx of [-0.85, 0.85]) for (const sz of [-1.3, 1.3]) k.box(sx, 0.0, sz, 0.22, 0.6, 0.62, 0x15171a);
-  });
-  const truck = build(k => {
-    k.box(0, 0.5, -0.8, 2.5, 2.5, 7.0, 0xd02424);
-    k.box(0, 0.5, 3.4, 2.5, 2.0, 2.0, 0xd02424);
-    k.box(0, 1.9, 4.05, 2.2, 0.7, 0.1, 0x28323a);
-    k.box(0, 1.2, -0.8, 2.52, 0.3, 7.0, 0xf2f2f2);
-    k.box(0, 3.0, -0.8, 0.9, 0.35, 6.0, 0xb8bcc4);
-    k.box(0, 2.5, 3.2, 1.2, 0.15, 0.3, 0xe02020);
-    for (const sx of [-1.1, 1.1]) for (const sz of [-3, 0, 3.2]) k.box(sx, 0.0, sz, 0.3, 1.0, 1.0, 0x15171a);
-  });
-  const bus = build(k => {
-    k.box(0, 0.45, 0, 2.5, 3.0, 10.5, 0xffffff);
-    k.box(0, 1.4, 0, 2.52, 1.0, 9.6, 0x28323a);
-    k.box(0, 0.45, 0, 2.52, 0.5, 10.5, 0x2f7a4a);
-    for (const sx of [-1.15, 1.15]) for (const sz of [-3.4, 3.4]) k.box(sx, 0.0, sz, 0.3, 0.9, 1.0, 0x15171a);
-  });
-  return { car, patrol, truck, bus };
 }

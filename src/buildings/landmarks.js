@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import { LANDMARK_USES } from '../plan/cityPlan.js';
 import { mulberry32, hash2 } from '../core/rng.js';
 import { Kit } from './landmarks/kit.js';
-import { makeMaterials, makeInstGeos, buildSignAtlas } from './landmarks/assets.js';
+import { parkedVehicles } from '../traffic/parkedVehicles.js';
+import { makeMaterials, buildSignAtlas } from './landmarks/assets.js';
 import { makeGlowMaterial, makeNeonMaterial, setNeon, makeLedMaterial } from './landmarks/fx.js';
 import { pair } from '../core/i18n.js';
 import * as StationHub from './landmarks/stationHub.js';
@@ -29,7 +30,7 @@ const BUILDERS = {
   transitStation: TR.transitStation, parkHouse: Recreation.parkHouse, communityHall: Civic.communityHall,
 };
 const FRONT_ROT = { south: 0, east: Math.PI / 2, north: Math.PI, west: -Math.PI / 2 };
-const LOD_SMALL = 1000, LOD_VEHICLE = 1200, LOD_POOL = 1500;
+const LOD_SMALL = 1000, LOD_POOL = 1500;
 
 // [kind, leaf tint] for trees without a colour of their own
 const GREEN_TREES = [['broadA', 0x6f9f45], ['broadA', 0x5c8f3e], ['broadB', 0x639444], ['maple', 0x7ba044], ['broadA', 0x86a648]];
@@ -102,6 +103,7 @@ function stadiumStands(kit) {
 export function buildLandmarks(ctx) {
   const { plan } = ctx;
   const kit = new Kit(mulberry32(777));
+  kit.parked = parkedVehicles(ctx);
   const root = new THREE.Group();
   let treeCount = 0, propCount = 0;
   const HP = hollowPublicLots(plan);   // hollow public buildings (schools, libraries ...): the main mass is drawn as a far proxy only (see below)
@@ -200,42 +202,7 @@ export function buildLandmarks(ctx) {
     });
   }
 
-  // instanced vehicles, one mesh per chunk and type so LOD can cull them
-  const geos = makeInstGeos();
   const col = new THREE.Color();
-  const landmarkParkedCars = [];
-  for (const key of Object.keys(kit.inst)) {
-    for (const items of byKey(kit.inst[key]).values()) {
-      const im = new THREE.InstancedMesh(geos[key], mats.inst, items.length);
-      items.forEach((it, i) => {
-        im.setMatrixAt(i, it.m);
-        col.set(it.hex ?? 0xffffff);
-        im.setColorAt(i, col);
-        if (key === 'car') {
-          const e = it.m.elements;
-          const hl = Math.hypot(e[8], e[10]) || 1;
-          landmarkParkedCars.push({
-            im,
-            index: i,
-            m: it.m.clone(),
-            x: e[12],
-            y: e[13],
-            z: e[14],
-            hx: e[8] / hl,
-            hz: e[10] / hl,
-            color: [col.r, col.g, col.b],
-          });
-        }
-      });
-      im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
-      im.castShadow = true; im.receiveShadow = true;
-      im.computeBoundingSphere();
-      root.add(im);
-      ctx.lod.register(im, { far: LOD_VEHICLE, small: true });
-    }
-  }
-  ctx.landmarkParkedCars = landmarkParkedCars;
-
   // ground light pools (stadium floods, station canopy, shrine/temple lanterns, school masts)
   for (const items of byKey(kit.pools).values()) {
     const im = new THREE.InstancedMesh(poolGeo, glow, items.length);
@@ -263,5 +230,5 @@ export function buildLandmarks(ctx) {
     glow.opacity = 0.95 * nf;
   });
   console.info('[landmarks] built', plan.landmarks.length, 'landmarks; signs:', kit.signList.length,
-    'cars', kit.inst.car.length, 'trees', treeCount, 'props', propCount, 'pools', kit.pools.length);
+    'cars', kit.cars, 'trees', treeCount, 'props', propCount, 'pools', kit.pools.length);
 }

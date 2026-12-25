@@ -49,5 +49,6 @@ ctx.assets.add(kind, x, y, z, { ry, h | s, tint, solid });
 - 加一款车：在 `scripts/assets/vehicles.mjs` 的 `MODELS` 写尺寸、车轮位置和 `paint` 规则并重新生成；在 `vehicleModels.js` 的 `VEHICLE_MODELS` 写车灯位置；在 `traffic.js` 的 `K_DETAIL` 指定哪些车种使用。一个车种可以列多款，车辆轮流使用。私家车的玻璃、车灯、格栅用 `carPaint` 的轮廓划分，轮廓在正视图上量，单位是原模型坐标。车长要等于 `BASE` 里的碰撞长度。
 - 原文件车头朝后的写 `turn: true`；一款车由几个源文件拼成的写 `parts`（见 `semi`）。车比旧方块车高、又有顶灯的，在 `VEHICLE_MODELS` 写 `roofY`。
 - `cut` 去掉源模型的一部分（电动车 = 外卖骑手去掉箱子）。脚本每款车一个子进程，20 款约 1 分钟。
+- 只停不动的车（警车、消防车、大巴、叉车，以及地标、设施、空地上的停放车）用 `parkedVehicles(ctx).add(kind, x, y, z, ry, hex)` 登记（`src/traffic/parkedVehicles.js`），自带碰撞，玩家可以直接开走。不要再自己画方块车。
 - 玩家可开的车列在 `src/traffic/driveCatalog.js`（尺寸、车轮、速度、镜头、声音），车身就是这里的 `_hi` 模型，由 `driveRig.js` 按车轮位置切开。
 - 加载失败时自动退回方块车；`?boxcars` 强制用方块车，便于对比。

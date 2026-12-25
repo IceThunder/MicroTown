@@ -68,7 +68,7 @@ export function policeHQ(k, L) {
   k.sign(bi('公安', 'POLICE', '警察')[0], 'POLICE', 'navy', -8, 36.5, 0.2, 18, 2.2, 0, false);
   // patrol car lot
   k.flat(24, 42 - 12, 44, 22, ASPH, C.asph);
-  for (let c = 0; c < 8; c++) { k.car(8 + c * 4.6, 40, 0, 0xffffff, 'patrol'); if (c < 6) k.car(8 + c * 4.6, 28, Math.PI, 0xffffff, 'patrol'); }
+  for (let c = 0; c < 8; c++) { k.car(8 + c * 4.6, 40, 0, 0xffffff, 'police'); if (c < 6) k.car(8 + c * 4.6, 28, Math.PI, 0xffffff, 'police'); }
   bays(k, -38, 34, 7, 1, 2.5, 5, 0.7, 0);
   for (let i = 0; i < 3; i++) flagPole(k, -40 + i * 10, 20, 10);
   treeRect(k, -w / 2 + 3, -d / 2 + 3, w / 2 - 3, d / 2 - 3, 8, 0.9);
@@ -83,7 +83,7 @@ export function policeBox(k, L) {
   k.box(0, PAD, 3.6, 7, 3, 0.5, 0x214a8a);
   k.cyl(-3.6, PAD, 4.2, 0.1, 4.2, 0x444444, 5); k.ball(-3.6, PAD + 4.5, 4.2, 0.55, 0xff2a1a);
   k.sign(bi('警务亭', 'POLICE', '交番')[0], 'POLICE', 'navy', 0, 5.5, 3.3, 5.6, 0.7, 0, false);
-  k.flat(0, 8.5, 12, 3.5, ASPH, 0x6a6c70); k.car(5, 9, Math.PI / 2, 0xffffff, 'patrol');
+  k.flat(0, 8.5, 12, 3.5, ASPH, 0x6a6c70); k.car(5, 9, Math.PI / 2, 0xffffff, 'police');
   k.tree(-w / 2 + 3, -d / 2 + 3, 0.7); k.tree(w / 2 - 3, -d / 2 + 3, 0.7);
 }
 
@@ -99,7 +99,7 @@ export function fireStation(k, L) {
   for (let i = 0; i < 4; i++) {
     k.box(-22.5 + i * 15, PAD, 7.1, 9.5, 5.2, 0.35, 0xd8d8d8); // bay shutter
     k.box(-22.5 + i * 15, PAD + 0.6, 7.3, 8.8, 0.15, 0.1, 0xb0b0b0); k.box(-22.5 + i * 15, PAD + 2.4, 7.3, 8.8, 0.15, 0.1, 0xb0b0b0);
-    k.car(-22.5 + i * 15, 16 + (i % 2) * 3, 0, 0xffffff, i === 3 ? 'car' : 'truck');
+    k.car(-22.5 + i * 15, 16 + (i % 2) * 3, 0, i === 3 ? 0xa01c20 : 0xffffff, i === 3 ? 'suv' : 'fireEngine');
   }
   // drill / hose tower with stripes
   for (let i = 0; i < 5; i++) k.box(-w / 2 + 12, PAD + i * 4.5, -26, 7, 4.5, 7, i % 2 ? 0xf5f2ec : 0xc4161c);
@@ -151,7 +151,7 @@ export function hospital(k, L) {
   }
   // ambulance bay & parking
   k.flat(0, 26, 40, 12, ASPH, C.asph);
-  k.car(-8, 28, 0, 0xffffff); k.car(8, 28, 0, 0xffffff, 'car');
+  k.car(-8, 28, 0, 0xffffff, 'ambulance'); k.car(8, 28, 0, 0xffffff, 'ambulance');
   bays(k, -38, 34, 6, 2, 2.5, 5, 0.75, 0.3);
   bays(k, 26, 34, 8, 2, 2.5, 5, 0.75, 0.3);
   treeRect(k, -w / 2 + 3, -d / 2 + 3, w / 2 - 3, d / 2 - 3, 8, 0.9);
@@ -169,7 +169,7 @@ export function postOffice(k, L) {
   k.sign(POSTMARK + ' ' + L.jp, 'POST OFFICE', 'post', 0, 3.4, -d / 2 + bd + 2.15, Math.min(bw, 14), Math.min(bw, 14) / 8, 0, false);
   k.flat(0, d / 2 - 5, w - 4, 10, ASPH, C.asph);
   k.box(-w / 2 + 4, PAD, d / 2 - 11, 0.9, 1.4, 0.9, 0xd9101c);
-  k.car(w / 2 - 6, d / 2 - 5, Math.PI / 2, 0xf2f2f2); k.car(w / 2 - 12, d / 2 - 5, Math.PI / 2, 0xd9101c);
+  k.car(w / 2 - 6, d / 2 - 5, Math.PI / 2, 0xf2f2f2, 'cargoVan'); k.car(w / 2 - 12, d / 2 - 5, Math.PI / 2, 0xd9101c, 'parcel');
   k.tree(-w / 2 + 3, -d / 2 + 3, 0.7);
 }
 

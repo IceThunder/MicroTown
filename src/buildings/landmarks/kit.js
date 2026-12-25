@@ -50,7 +50,7 @@ export class Kit {
     this.global = {};
     for (const n of GLOBAL_BUCKETS) this.global[n] = new Bucket();
     this.rng = seedRng;
-    this.inst = { car: [], patrol: [], truck: [], bus: [] };
+    this.cars = 0;
     this.trees = []; this.props = []; // shared-model requests of the current landmark (world space)
     this.proxyRanges = new Map(); // hollow public buildings: tileKey -> [{ chunk, name, v0, v1 }] vertex ranges of the far-proxy mass (hidden while the hollow shell is live)
     this.pools = []; // ground light pools (additive), world space, grouped by chunk key
@@ -303,17 +303,12 @@ export class Kit {
     }
   }
 
-  // ---- instances
-  _inst(list, x, y, z, ry, sx, sy, sz, hex) {
-    const m = this._m.makeRotationY(ry + this.rot).scale(this._v.set(sx, sy, sz));
-    const [wx, wz] = this.W(x, z);
-    m.setPosition(wx, y, wz);
-    list.push({ m: m.clone(), hex, key: this.curKey });
-  }
+  // ---- parked vehicles; type: see src/traffic/parkedVehicles.js
   car(x, z, ry = 0, hex = null, type = "car", y = 0.18) {
     const pal = [0xf2f2f2, 0xf2f2f2, 0xdcdcdc, 0x9aa0a6, 0x222428, 0x222428, 0x2f4f8f, 0xa02828, 0xc9c0a0, 0x3d6b4a, 0xe8c84a, 0x6a6e78];
     const h = hex ?? pal[Math.floor(this.rng() * pal.length)];
-    this._inst(this.inst[type], x, y, z, ry, 1, 1, 1, h);
+    const [wx, wz] = this.W(x, z); this.cars++;
+    this.parked?.add(type, wx, y, wz, ry + this.rot, h);
   }
   /** s = 1 is about a 6 m tree; hex = leaf colour meaning (see assetTree in landmarks.js), null = any green */
   tree(x, z, s = 1, hex = null, y = 0.14) {

@@ -7,7 +7,8 @@ const CLOTH = [0xf2f2ee, 0x7fb4e0, 0xf0a0b0, 0xf2d067, 0x9fd4a0, 0xd8d8dc, 0xe07
 const DARK = 0x3a3d42;
 
 let ASSETS = null;
-export function useAssets(a) { ASSETS = a; }
+let PARKED = null;
+export function useAssets(a, parked) { ASSETS = a; PARKED = parked; }
 
 const TREE_KIND = ['broadA', 'broadB', 'broadB', 'birch', null, 'broadA', 'maple', 'broadA'];
 const TREE_TINT = [0x6f9f45, 0x568a3c, 0xf3b3c8, 0xd8b63c, 0xffffff, 0x9cbb55, 0xc0503a, 0x7fb04c];
@@ -73,9 +74,7 @@ export function parkingRow(a, col, marks, x0, z0, y, n, ew, r, fill = 0.55) {
   for (let i = 0; i < n; i++) {
     const h = ((r * 977 + i * 131) % 1000) / 1000; if (h > fill) continue;
     const t = (i + 0.5) * px, cx = ew ? x0 + pd / 2 : x0 + t, cz = ew ? z0 + t : z0 + pd / 2, c = CAR[Math.floor(h * 997) % CAR.length];
-    const w = ew ? 4.3 : 1.78, d = ew ? 1.78 : 4.3;
-    a.box(cx, y + 0.22, cz, w, 0.62, d, c); a.box(cx - (ew ? 0.2 : 0), y + 0.84, cz - (ew ? 0 : 0.2), ew ? 2.3 : 1.55, 0.55, ew ? 1.55 : 2.3, 0x25303a, 0, c);
-    col(cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2, y, y + 1.4);
+    PARKED.add('car', cx, y, cz, (ew ? Math.PI / 2 : 0) + (i * 7 % 3 ? 0 : Math.PI), c);
   }
 }
 export function umbrellaSet(a, col, x, z, y, r) {
@@ -118,21 +117,9 @@ export function pallets(a, col, x, z, y, r, ew) {
   }
   col(x - 2.1, x + 2.1, z - 1.5, z + 1.5, y, y + 1.8);
 }
-export function forklift(a, col, x, z, y, ew) {
-  const w = ew ? 1.2 : 2.3, d = ew ? 2.3 : 1.2;
-  a.box(x, y + 0.2, z, w, 0.9, d, 0xf2b61e); a.box(x, y + 2.0, z, ew ? 1.0 : 1.2, 0.06, ew ? 1.2 : 1.0, 0x2c3036);
-  a.box(x + (ew ? 0 : 1.2), y, z + (ew ? 1.2 : 0), ew ? 0.9 : 0.1, 2.0, ew ? 0.1 : 0.9, 0x3a3d42);
-  col(x - w / 2 - 0.2, x + w / 2 + 0.3, z - d / 2 - 0.2, z + d / 2 + 0.3, y, y + 2.1);
-}
+export function forklift(a, col, x, z, y, ew) { PARKED.add('forklift', x, y, z, ew ? 0 : Math.PI / 2, (Math.round(x + z) & 1) ? 0xf2b61e : 0xd9622b); }
 /** semi truck (cab + trailer) parked along z (ew=false) or x */
-export function truck(a, col, x, z, y, ew, r) {
-  const L = 13.5, cab = 0xd0d4d8, tr = [0xf2f2ee, 0x2f6fb0, 0xc0392b, 0xe8e6df][Math.floor(r * 4)];
-  const ox = ew ? 1 : 0, oz = ew ? 0 : 1;
-  a.box(x - ox * (L / 2 - 1.5), y + 0.4, z - oz * (L / 2 - 1.5), ew ? 3 : 2.5, 2.6, ew ? 2.5 : 3, cab, 0, 0xe8ecef);
-  a.box(x + ox * 1.5, y + 0.9, z + oz * 1.5, ew ? 10.2 : 2.5, 2.9, ew ? 2.5 : 10.2, tr, 0, 0xe8ecef);
-  a.box(x + ox * 1.5, y + 0.4, z + oz * 1.5, ew ? 9.5 : 2.2, 0.5, ew ? 2.2 : 9.5, DARK);
-  col(ew ? x - L / 2 : x - 1.3, ew ? x + L / 2 : x + 1.3, ew ? z - 1.3 : z - L / 2, ew ? z + 1.3 : z + L / 2, y, y + 3.8);
-}
+export function truck(a, col, x, z, y, ew, r) { PARKED.add('semi', x, y, z, ew ? -Math.PI / 2 : Math.PI, [0xf2f2ee, 0x2f6fb0, 0xc0392b, 0xe8e6df][Math.floor(r * 4)]); }
 export function pipeRack(a, col, x, z, y, len, ew) {
   const n = Math.floor(len / 6) + 1;
   for (let i = 0; i < n; i++) {

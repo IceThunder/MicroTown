@@ -31,6 +31,12 @@ export const VEHICLE_MODELS = {
   trike: { rough: 0.5, metal: 0.2, lamp: { y: 0.98, z: 0.95, w: 0.12, ty: 0.55, tz: 1.31, tw: 0.8 } },
   garbage: { rough: 0.5, metal: 0.1, lamp: { y: 0.93, z: 3.69, w: 0.95, ty: 0.9, tz: 3.65, tw: 0.95 }, roofY: 3.52 },
   sweeper: { rough: 0.45, metal: 0.1, lamp: { y: 1.05, z: 2.34, w: 0.8, ty: 0.9, tz: 2.95, tw: 0.85 }, roofY: 2.9 },
+  // parked: not part of the traffic simulation, see parkedVehicles.js
+  police: { parked: true, rough: 0.32, metal: 0.2, lamp: { y: 0.77, z: 2.2, w: 0.97, ty: 0.87, tz: 2.35, tw: 0.95 } },
+  ambulance: { parked: true, rough: 0.45, metal: 0.05, lamp: { y: 1.12, z: 2.5, w: 0.88, ty: 0.98, tz: 2.45, tw: 0.95 } },
+  fireEngine: { parked: true, rough: 0.35, metal: 0.15, lamp: { y: 1.42, z: 4.05, w: 0.85, ty: 1.1, tz: 4.1, tw: 0.95 } },
+  coach: { parked: true, rough: 0.35, metal: 0.1, lamp: { y: 0.76, z: 5.62, w: 0.9, ty: 1.2, tz: 5.8, tw: 1.0 }, mirror: true },
+  forklift: { parked: true, rough: 0.55, metal: 0.05, lamp: { y: 2.0, z: 0.6, w: 1.0, ty: 1.2, tz: 1.68, tw: 0.8 } },
 };
 
 /** soft sky / horizon / ground picture reflected by paint and glass (no scene environment map exists) */

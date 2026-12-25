@@ -68,7 +68,7 @@ export function shoppingMall(k, L) {
     if (zz + 10 < d / 2 - 1) bays(k, -(cols - 1) * 1.25, zz, cols, 2, 2.5, 5, 0.6, 0, { asph: true });
   }
   for (let i = 0; i < 6; i++) k.tree(-w / 2 + 4 + i * 16, d / 2 - 3, 0.8);
-  k.car(HO ? w / 2 - 3 : w / 2 - 6, bz, 0, 0xffffff, 'truck');
+  k.car(HO ? w / 2 - 3 : w / 2 - 6, bz, 0, 0xffffff, 'boxTruck');
 }
 
 // ---------------- Department store ----------------
@@ -123,7 +123,7 @@ export function supermarket(k, L) {
   k.sign(L.jp, 'SUPER', 'orange', w / 2 - 2, PAD + 6.8, d / 2 - 3, 4.8, 0.8, 0, true);
   k.flat(0, d / 2 - 7.5, w - 2, 15, ASPH, C.asph);
   bays(k, -((Math.floor((w - 3) / 2.5)) - 1) * 1.25, d / 2 - 4.5, Math.floor((w - 3) / 2.5), 1, 2.5, 5, 0.55, 0, { asph: false, flip: true });
-  k.car(0, z0 + bd / 2 + 10, 0, 0xffffff, 'truck');
+  k.car(0, z0 + bd / 2 + 10, 0, 0xffffff, 'boxTruck');
   k.tree(-w / 2 + 1.5, d / 2 - 1.5, 0.6);
 }
 

@@ -199,6 +199,48 @@ const MODELS = {
     file: 'street-sweeper-truck.glb', L: 5.95, W: 2.1, body: 0.856, cap: 0.62, wheels: [[0.283, 0.16], [-0.494, 0.16]], tris: [20000, 2400, 250],
     paint(c) { const m = !c.wheel && c.z < -0.005 && c.y > -0.46 ? step(0.45, 0.6, c.l) * (c.sat < 0.18 ? 1 : 0) : 0; return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.93)).slice(1)] : [0, c.r, c.g, c.b]; },
   },
+  police: {      // the source is black and white: the black becomes navy blue; badge removed
+    file: 'japanese-style-police-car.glb', L: 4.8, wheels: [[0.585, 0.147], [-0.517, 0.147]], tris: [20000, 2400, 240],
+    paint(c) {
+      const ax = Math.abs(c.x), n = c.n; if (c.wheel || c.h < 0.1) return [0, c.r, c.g, c.b];
+      if (c.z > 0.8 && ax < 0.05 && c.r - c.b > 0.06) return [0, 0.45, 0.46, 0.47];
+      if (c.z < -0.62 && c.y > -0.06 && c.y < 0.03 && ax > 0.2 && c.r - c.g > 0.05) return [0, 0.66, 0.05, 0.06];
+      const bonnet = n[1] > 0.3 && c.z > 0.42 && c.y > -0.03, low = c.y < -0.028 && c.y > -0.26 && !(c.z > 0.68 && c.y > -0.095);
+      if ((bonnet || low) && c.sat < 0.25 && c.l > 0.045 && c.l < (c.z < -0.55 || bonnet ? 0.8 : 0.5)) { const k = 0.75 + 0.6 * Math.min(0.45, c.l); return [0, 0.05 * k, 0.12 * k, 0.40 * k]; }
+      return [0, c.r, c.g, c.b];
+    },
+  },
+  ambulance: {   // head lamps added, the red haze on the bonnet removed
+    file: 'white-ambulance.glb', L: 5.2, wheels: [[0.63, 0.16], [-0.52, 0.16]], tris: [20000, 2400, 240],
+    paint(c) {
+      const ax = Math.abs(c.x), d = c.r - Math.max(c.g, c.b); if (c.wheel) return [0, c.r, c.g, c.b];
+      if (c.n[2] > 0.3 && c.z > 0.7 && inside([[0.27, -0.075], [0.385, -0.075], [0.385, -0.175], [0.27, -0.175]], ax, c.y)) return inside([[0.285, -0.088], [0.372, -0.088], [0.372, -0.162], [0.285, -0.162]], ax, c.y) ? [0, 0.93, 0.94, 0.95] : DARK;
+      if (d > 0.05 && c.z > 0.55 && (c.n[1] > 0.45 || c.n[2] > 0.45)) return [0, 0.9, 0.91, 0.92];
+      return d > 0.3 ? [0, 0.78, 0.08, 0.09] : [0, c.r, c.g, c.b];
+    },
+  },
+  fireEngine: {  // ladder truck; the red is faded on the roof and the back of the source
+    file: 'red-fire-truck.glb', L: 8.6, wheels: [[0.496, 0.132], [-0.467, 0.132]], tris: [20000, 2800, 300],
+    paint(c) {
+      const ax = Math.abs(c.x), n = c.n, d = c.r - Math.max(c.g, c.b); if (c.wheel) return [0, c.r, c.g, c.b];
+      if (n[2] > 0.1 && c.z > 0.7 && inside([[0.012, 0.165], [0.27, 0.165], [0.28, 0.022], [0.012, 0.022]], ax, c.y)) return glass(c);
+      if (c.z > 0.8 && ax < 0.05 && c.y > -0.05 && c.b - c.r > 0.04) return [0, 0.5, 0.51, 0.52];
+      const m = step(0.05, 0.16, d), k = 0.7 + 0.5 * c.r * (1 - 0.5 * Math.min(c.g, c.b)); return [0, c.r * (1 - m) + 0.62 * k * m, c.g * (1 - m) + 0.04 * k * m, c.b * (1 - m) + 0.05 * k * m];
+    },
+  },
+  coach: {       // white body = paint; rear window, head and tail lamps added
+    file: 'coach-tour-bus.glb', L: 11.5, wheels: [[0.5145, 0.098], [-0.444, 0.098]], tris: [20000, 2400, 240],
+    paint(c) {
+      const ax = Math.abs(c.x), n = c.n; if (c.wheel) return [0, c.r, c.g, c.b];
+      if (n[2] < -0.3 && c.z < -0.8) { if (ax < 0.165 && c.y > 0.07 && c.y < 0.25) return DARK; if (ax > 0.165 && ax < 0.2 && c.y > -0.17 && c.y < -0.08) return [0, 0.66, 0.05, 0.06]; }
+      if (n[2] > 0.3 && c.z > 0.8 && ax > 0.115 && ax < 0.19 && c.y > -0.225 && c.y < -0.19) return [0, 0.93, 0.94, 0.95];
+      const m = step(0.4, 0.6, c.l) * (c.sat < 0.2 ? 1 : 0); return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.9)).slice(1)] : [0, c.r, c.g, c.b];
+    },
+  },
+  forklift: {    // orange = paint
+    file: 'forklift.glb', L: 3.4, wheels: [], tris: [20000, 2400, 260],
+    paint(c) { const m = step(0.15, 0.3, c.r - c.b); return m > 0 ? [m, ...grey(Math.min(1, c.r / 0.88)).slice(1)] : [0, c.r, c.g, c.b]; },
+  },
 };
 
 async function read(file) {

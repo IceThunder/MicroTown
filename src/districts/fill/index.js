@@ -13,6 +13,7 @@ import { themeOf, coverColors } from './themes.js';
 import { fillLot, LEVEL } from './recipes.js';
 import { fillPublicLot } from './landmarks.js';
 import { useAssets } from './props.js';
+import { parkedVehicles } from '../../traffic/parkedVehicles.js';
 
 const PAD_ZONES = new Set(['cbd', 'commercial', 'resHigh', 'resLow', 'industrial', 'civic']);
 const _X = new Float64Array(3), _Y = new Float64Array(3), _Z = new Float64Array(3);
@@ -21,7 +22,7 @@ const SOLID_TILE = 960, COVER_TILE = 1920, MAX_TRIS = 1000000;
 export async function buildFill(ctx) {
   const t0 = performance.now(), { plan } = ctx, HALF = plan.HALF;
   if (typeof location !== 'undefined' && /[?&]nofill\b/.test(location.search)) return null;
-  useAssets(ctx.assets);
+  useAssets(ctx.assets, parkedVehicles(ctx));
   const world = createFillWorld(ctx), nopublic = typeof location !== 'undefined' && /[?&]nopublic\b/.test(location.search);   // ?nopublic: before/after screenshots
   const nT = Math.ceil(HALF * 2 / SOLID_TILE), tiles = new Array(nT * nT).fill(null);
   const boxes = [];
@@ -94,6 +95,7 @@ export async function buildFill(ctx) {
     const rects = [], RG = 40, rg = new Map();
     const addRect = (r) => { for (let i = Math.floor(r.minX / RG); i <= Math.floor(r.maxX / RG); i++) for (let j = Math.floor(r.minZ / RG); j <= Math.floor(r.maxZ / RG); j++) { const k = i + ',' + j; (rg.get(k) || rg.set(k, []).get(k)).push(r); } rects.push(r); };
     const _v = new THREE.Vector3(), _m = new THREE.Matrix4();
+    for (const q of parkedVehicles(ctx).items) if (q.y < 0.5) addRect({ minX: q.x - q.ex, maxX: q.x + q.ex, minZ: q.z - q.ez, maxZ: q.z + q.ez });
     const scan = (root) => root.traverse((o) => {
       if (!o.isMesh || !o.geometry) return;
       o.updateWorldMatrix(true, false);
