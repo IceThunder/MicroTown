@@ -714,6 +714,7 @@ export function buildTransitRide(ctx) {
   }
 
   function onPlayerLeave() {
+    ctx.busRide?.onPlayerLeave();
     syncLrtEdgeColliders(null);
     if (!riding) return;
     riding = null;
@@ -920,7 +921,7 @@ export function buildTransitRide(ctx) {
     detailedMetroTrain = null;
 
     const p = ctx.player;
-    if (!p || !p.enabled || ctx.interior?.isInside || ctx.openInterior?.isInside) {
+    if (!p || !p.enabled || ctx.interior?.isInside || ctx.openInterior?.isInside || ctx.busRide?.isRiding) {
       if (riding) onPlayerLeave();
       else syncLrtEdgeColliders(null);
       lrtCabin.root.visible = false;
@@ -1230,7 +1231,7 @@ export function buildTransitRide(ctx) {
   ctx.onUpdate(update);
 
   ctx.transitRide = {
-    get isRiding() { return !!riding; },
+    get isRiding() { return !!riding || !!ctx.busRide?.isRiding; },      // trains and buses: the player module asks here
     get metroSchedule() { return metroSchedule; },
     state() {
       const now = getSimTime();

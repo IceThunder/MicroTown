@@ -1303,7 +1303,7 @@ export function buildDriving(ctx) {
     }
 
     // Walking mode: scan nearby parked cars in roadside lots
-    const canBoard = ctx.player?.enabled && !ctx.transitRide?.isRiding && !ctx.interior?.isInside && !ctx.openInterior?.isInside;
+    const canBoard = ctx.player?.enabled && !ctx.transitRide?.isRiding && !ctx.busRide?.ownsE && !ctx.interior?.isInside && !ctx.openInterior?.isInside;
     if (canBoard) {
       const px = ctx.player.position.x, py = ctx.player.position.y, pz = ctx.player.position.z;
       nearestCand = findNearestCandidate(px, py, pz);

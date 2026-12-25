@@ -60,6 +60,7 @@ import { getRegion } from '../core/region.js';
 import { getRoadQuery } from '../plan/roadQuery.js';
 import { createRouter } from './router.js';
 import { createTurnRules } from './turns.js';
+import { createBusLines, nextStopOf, terminusOf, toStop } from './busLines.js';
 import { buildParking, roundPath, bayWaypoints, laneModel } from './parking.js';
 import { createTrips, SIM_PER_H, P_HOME, P_COMMUTE, P_SHOP, P_ERRAND, P_VISIT, P_LEAVE, P_THROUGH } from './trips.js';
 
@@ -597,10 +598,80 @@ export async function buildTraffic(ctx) {
   }
   // bus stops (ctx.busStops, src/props/busStops.js): buses in the kerb lane pull up, wait BUS_DWELL s and go on. busAt = front of the bus there, m along travel.
   let busServed = 0, busLate = 0;
+  let busAvg = 3;      // m/s, measured (stops included)
   const BUS_DWELL = 9, busAt = new Float32Array(NR * 2).fill(-1), busSkip = new Int32Array(N).fill(-1), busT = new Float32Array(N);
-  for (const b of ctx.busStops || []) busAt[b.road * 2 + (b.dir > 0 ? 0 : 1)] = b.s + 4.5;
+  const busStopOf = new Int32Array(NR * 2).fill(-1);      // index in ctx.busStops of the stop on a leg
+  (ctx.busStops || []).forEach((b, n) => { if (Math.max(Math.abs(b.x), Math.abs(b.z)) > plan.HALF - 3) return;      // outer side of the rim road: beyond the edge of the walkable world, not served
+    const q = b.road * 2 + (b.dir > 0 ? 0 : 1); busAt[q] = b.s + 4.5; busStopOf[q] = n; });
+  // bus lines (busLines.js): every bus runs on one; vLine = line, vLeg = its place in line.legs, -1 = pushed off the line (finds its way back)
+  let busNet = null, rider = -1, riderHide = false, busCall = null;      // rider: the bus the player sits in; busCall: { stop, line, i, n, jump } bus i is to start a little before that stop
+  const vLine = new Int16Array(N).fill(-1), vLeg = new Int32Array(N).fill(-1), vLegOld = new Int32Array(N), busHold = new Float32Array(N);
+  const legNow = (i) => vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1);
+  function busSync(i) {                      // the bus is on a new leg: where on its line is that?
+    const L = busNet.lines[vLine[i]].legs, n = L.length, q = legNow(i), k = vLeg[i];
+    if (k >= 0) { vLegOld[i] = k; for (const o of [0, 1, n - 1]) if (L[(k + o) % n] === q) { vLeg[i] = (k + o) % n; return; } }
+    let best = -1; for (let o = 0; o < n; o++) if (L[(vLegOld[i] + o) % n] === q) { best = (vLegOld[i] + o) % n; break; }
+    vLeg[i] = best;
+  }
+  function busNext(i) {                      // road along the line, or back to it
+    busSync(i);
+    const L = busNet.lines[vLine[i]].legs, n = L.length, r = vRoad[i], node = vDir[i] > 0 ? rTo[r] : rFrom[r];
+    let l = -1;
+    if (vLeg[i] >= 0) l = L[(vLeg[i] + 1) % n];
+    else {
+      let gr = -1, gn = -1, goal = -1, bc = 1e9;      // the leg ahead that is reached soonest, entered at its start
+      for (let o = 2; o <= 8; o += 2) {
+        const g = L[(vLegOld[i] + o) % n], a = g >> 1, m = g & 1 ? rTo[a] : rFrom[a], T = router.table(m, a), c = (T.leg ? T.leg[legNow(i)] : T[node]) - o * 6;
+        if (c < bc) { bc = c; goal = g; gr = a; gn = m; }
+      }
+      if (gr < 0) return false;
+      if (gn === node && gr !== r && TR.ok(node, r, gr)) l = goal;
+      else { const q = router.next(node, r, router.table(gn, gr), rng, ALLOW_FN[BUS], null, 0); if (q < 0 || q === r) return false; l = q * 2 + (rFrom[q] === node ? 0 : 1); }
+    }
+    setNext(i, l >> 1, l & 1 ? -1 : 1, randLane(l >> 1, l & 1 ? -1 : 1, BUS));
+    return true;
+  }
+  function buildBusNet() {
+    const stops = ctx.busStops || []; if (!stops.length) return;
+    const memo = new Map(), keep = [vRoad[0], vDir[0], vLane[0], vKind[0], vLen[0], vWid[0]];
+    // dry run of the turn with a bus body (slot 0 is borrowed: no vehicle has been placed yet)
+    const may = (a, b) => {
+      const n = a & 1 ? rFrom[a >> 1] : rTo[a >> 1]; if (!TR.ok(n, a >> 1, b >> 1)) return false;
+      const key = a * NR * 2 + b; let ok = memo.get(key);
+      if (ok === undefined) { vKind[0] = BUS; vLen[0] = DIM[BUS].L; vWid[0] = DIM[BUS].W; vRoad[0] = a >> 1; vDir[0] = a & 1 ? -1 : 1; vLane[0] = randLane(a >> 1, vDir[0], BUS); const d = b & 1 ? -1 : 1; setNext(0, b >> 1, d, randLane(b >> 1, d, BUS)); memo.set(key, ok = !turnBlocked(0)); }
+      return ok;
+    };
+    const al = K_ALLOW[BUS];
+    busNet = createBusLines(plan, { stops, stopOn: busStopOf, stopAt: busAt, may, cost: (l) => { const r = l >> 1; return (l & 1 && rOne[r]) || rNC[l] === 0 ? 0 : al[rTyp[r]] * (rIsRamp[r] ? 1.8 : 1); } });
+    [vRoad[0], vDir[0], vLane[0], vKind[0], vLen[0], vWid[0]] = keep;
+    if (!busNet.lines.length) busNet = null;
+  }
+  const lineLoad = new Int32Array(64);
+  /** starting place for bus i: a leg of the line that has the fewest buses for its length around the viewer, or upstream of a stop somebody waits at */
+  const busSpot = { r: 0, d: 1, s: 0 };
+  function busPlace(i, near) {
+    const LS = busNet.lines;
+    if (busCall && near) {
+      const L = LS[busCall.line], q = L.stops[busCall.j], back = busCall.jump ? 7 + rng() * (36 + busCall.n * 8) : 120 + rng() * 220, m = (q.at - back + L.len) % L.len;
+      let k = L.legs.length - 1; while (k > 0 && L.cum[k] > m) k--;
+      const r = L.legs[k] >> 1, s = m - L.cum[k]; if (busCall.jump && busCall.n < 6 && k !== q.k) return false;      // past the lights before the stop, if there is room
+      if (s < TURN_R + (busCall.jump ? 5.5 : 8) || s > rLen[r] - 26) return false;
+      vLine[i] = L.id; vLeg[i] = vLegOld[i] = k; busSpot.r = r; busSpot.d = L.legs[k] & 1 ? -1 : 1; busSpot.s = s; return true;
+    }
+    lineLoad.fill(0); for (const j of busList) if (vAct[j] && j !== i && vLine[j] >= 0 && vLen[j] > 0) lineLoad[vLine[j]]++;
+    let best = -1, bk = 0, bw = 1e9;
+    for (let t = 0; t < 14; t++) {
+      const L = LS[Math.floor(rng() * LS.length)], k = Math.floor(rng() * L.legs.length), r = L.legs[k] >> 1; if (rLen[r] < 60) continue;
+      if (near && (((rAx[r] + rBx[r]) / 2 - viewX) ** 2 + ((rAz[r] + rBz[r]) / 2 - viewZ) ** 2 > bubbleR * bubbleR)) continue;
+      const w = lineLoad[L.id] / L.len; if (w < bw) { bw = w; best = L.id; bk = k; }
+    }
+    if (best < 0) return false;
+    const l = LS[best].legs[bk]; vLine[i] = best; vLeg[i] = vLegOld[i] = bk; busSpot.r = l >> 1; busSpot.d = l & 1 ? -1 : 1; busSpot.s = TURN_R + 5 + rng() * Math.max(1, rLen[l >> 1] - 32 - TURN_R - 5); return true;
+  }
+  const busList = [];
+  const busAlong = (i) => { const L = busNet.lines[vLine[i]], k = vLeg[i]; return k < 0 ? -1 : (L.cum[k] + (vInTurn[i] ? 0 : vS[i]) + 0.5 * vLen[i]) % L.len; };      // front of the bus, metres round the loop
   function chooseNext(i) {
-    for (let t = 0; t < 8; t++) { pickNext(i); if (!turnBlocked(i)) return true; }
+    for (let t = 0; t < 8; t++) { if (!(t < 4 && vKind[i] === BUS && vLine[i] >= 0 && busNext(i))) pickNext(i); if (!turnBlocked(i)) return true; }
     return false;                           // every random pick is blocked: keep the last one and wait
   }
   const cw = new Float64Array(Math.max(8, ...ints.map(n => n.roads.length)));   // junction degree can exceed 4 (roadsV2 merges / boulevard T-junctions)
@@ -706,7 +777,7 @@ export async function buildTraffic(ctx) {
     const list = ints[node].roads;
     let bestNr = -1, bestNd = 0, bestK = 0, bestRoom = -1;
     for (const rid of list) {
-      if (rid === r) continue;
+      if (rid === r || (vLine[i] >= 0 && rid !== vNRoad[i] && (i === rider || vWait[i] < 11))) continue;      // buses stay on their line as long as they can, the player's always
       if (K_ALLOW[vKind[i]][rTyp[rid]] <= 0 || !rEnter(rid, node) || !TR.ok(node, r, rid)) continue;
       const nd = rFrom[rid] === node ? 1 : -1;
       for (let k = 0; k < rNL[rid * 2 + (nd > 0 ? 0 : 1)]; k++) {
@@ -779,6 +850,7 @@ export async function buildTraffic(ctx) {
     if (r1 === r2 ? TR.ruled(vSrcNode[i]) : !TR.ok(vSrcNode[i], r1, r2)) flow.badTurn++;   // assertion counter: over the double line into / out of a ramp
     if (rOne[r2] && d2 < 0) flow.wrongWay++;                     // assertion counter: nobody may enter a one-way road against its direction
     vRoad[i] = r2; vDir[i] = d2; vLane[i] = k2;
+    if (vLine[i] >= 0) busSync(i);
     vInTurn[i] = 1; vGo[i] = 0; vWait[i] = 0; vTurnAge[i] = 0;
     laneEnter[laneKey(r2, d2, k2)]++;                              // usage audit: vehicles that entered each lane (turn exits / spawns)
     pendTo[laneKey(r2, d2, k2)] = 1;
@@ -975,25 +1047,27 @@ export async function buildTraffic(ctx) {
       }
       if (r < 0) {
         r = pickRoad();
-        if (rng() > al[rTyp[r]]) { if (tries > 400) { for (r = 0; r < NR && al[rTyp[r]] <= 0; r++); } else continue; }
+        if (kd === BUS && busNet) { if (!busPlace(i, farOnly)) { if (tries > 90) return false; continue; } r = busSpot.r; s0 = busSpot.s; }
+        else if (rng() > al[rTyp[r]]) { if (tries > 400) { for (r = 0; r < NR && al[rTyp[r]] <= 0; r++); } else continue; }
       }
       vRoad[i] = r;
-      vDir[i] = rOne[r] ? 1 : rng() < 0.5 ? 1 : -1;
+      vDir[i] = kd === BUS && busNet ? busSpot.d : rOne[r] ? 1 : rng() < 0.5 ? 1 : -1;
       vLane[i] = randLane(r, vDir[i], kd);
       vS[i] = s0 >= 0 ? Math.max(s0, TURN_R + 5) : TURN_R + 5 + rng() * Math.max(1, rLen[r] - 32 - TURN_R - 5);   // spawn clear of the junction boxes
       if (farOnly) {                                   // density bubble: only roads within RB of the viewer
         const bx = rAx[r] + rFx[r] * vS[i] - viewX, bz = rAz[r] + rFz[r] * vS[i] - viewZ;
-        if (bx * bx + bz * bz > bubbleR * bubbleR) { if (tries > 90) return false; continue; }
+        if (bx * bx + bz * bz > bubbleR * bubbleR && !(busCall && busCall.jump)) { if (tries > 90) return false; continue; }
       }
       vLen[i] = DIM[kd].L; vWid[i] = DIM[kd].W;
       vFac[i] = DIM[kd].spd * (0.9 + 0.2 * rng());
       vArr[i] = 0; vDw[i] = 0; vAcc[i] = 0;
       vV[i] = 0.5 * vFac[i] * rSpd[r];
-      vInTurn[i] = 0; vGo[i] = 0; vWait[i] = 0; vBlkT[i] = 0; vBrk[i] = 0; vLatD[i] = 0; vLcCD[i] = 3 * rng();
+      if (kd === BUS && busCall && busCall.jump) vV[i] = 2.5;
+      vInTurn[i] = 0; vGo[i] = 0; vWait[i] = 0; vBlkT[i] = 0; vBrk[i] = 0; vLatD[i] = 0; vLcCD[i] = 3 * rng(); busSkip[i] = -1; busT[i] = 0; busHold[i] = 0;
       poseStraight(i);
       qX[i] = pX; qZ[i] = pZ; qHx[i] = pS; qHz[i] = pC; qY[i] = pY;
       if (farOnly) {
-        if (inView(pX, pY, pZ)) { if (tries > 90) return false; continue; }   // never appears where it can be seen
+        if (!(busCall && busCall.jump) && inView(pX, pY, pZ)) { if (tries > 90) return false; continue; }   // never appears where it can be seen
         if (spawnClear(i)) break;
         if (tries > 90) return false;
       } else if (spawnClear(i) || tries > 60) break;
@@ -1222,7 +1296,7 @@ export async function buildTraffic(ctx) {
   }
   function gateExit(i) { flow.dEndGate++; if (vGate[i] >= 0) gates[vGate[i]].nOut++; vAct[i] = 0; vMode[i] = MD_OUT; toOut(i); }
   function removeStuck(i) {                     // last resort: stuck > STUCK_REMOVE s and not seen -> counted as left
-    if (inView(qX[i], 0, qZ[i])) return false;
+    if (i === rider || inView(qX[i], 0, qZ[i])) return false;
     const dx = qX[i] - camP.x, dz = qZ[i] - camP.z;
     if (dx * dx + dz * dz < 80 * 80) return false;
     flow.removed++;
@@ -1588,8 +1662,9 @@ export async function buildTraffic(ctx) {
     const order0 = [];
     for (let k = 0; k < KIND_COUNT; k++) for (let c = 0; c < K_COUNT[k]; c++) order0.push(k);
     for (let a = order0.length - 1; a > 0; a--) { const b = Math.floor(rng() * (a + 1)); [order0[a], order0[b]] = [order0[b], order0[a]]; }
-    for (const k of order0) { vKind[n] = k; vIdx[n] = kindCount[k]++; n++; }
+    for (const k of order0) { if (k === BUS) busList.push(n); vKind[n] = k; vIdx[n] = kindCount[k]++; n++; }
     void left;
+    buildBusNet();
     for (let i = 0; i < N; i++) if (!MANAGED[vKind[i]]) placeVehicle(i, vKind[i], false);
     initManaged();
   }
@@ -2251,6 +2326,7 @@ export async function buildTraffic(ctx) {
   function tryLaneChange(i, v, v0, dNode) {
     const kd = vKind[i];
     const r = vRoad[i], d = vDir[i], s = vS[i], cur = vLane[i];
+    if (kd === BUS && busAt[r * 2 + (d > 0 ? 0 : 1)] > 0 && busSkip[i] !== r * 2 + (d > 0 ? 0 : 1)) return;      // stop ahead: stay at the kerb
     if (dNode < TURN_R + 12 + (LC_T + 0.5) * v || s < 14) return;
     let want = -1;
     const nc = rNC[r * 2 + (d > 0 ? 0 : 1)];
@@ -2300,6 +2376,7 @@ export async function buildTraffic(ctx) {
   const win = (h, a, b, ramp = 0.5) => smooth(a - ramp, a, h) * (1 - smooth(b, b + ramp, h));   // 1 inside [a,b], smooth edges
   function refreshActivity() {
     const h = timeNow();
+    { let v = 0, n = 0; for (const i of busList) if (vAct[i] && !vLeave[i]) { v += vV[i]; n++; } if (n > 3) busAvg += (Math.min(9, Math.max(1.2, v / n)) - busAvg) * 0.04; }
     wPeak = Math.max(win(h, 7.5, 9.5), win(h, 17, 19.5));
     wDemand = Math.min(1, demand(h) / 1.8);   // people fleet fraction from the 24 h demand curve
     { const t = Math.min(1, Math.max(0, (demand(h) - 0.25) / 0.75)); bubbleR = 2600 - 1500 * t * t * (3 - 2 * t); }   // crowded bubble at peak, spread thin at night
@@ -2318,7 +2395,7 @@ export async function buildTraffic(ctx) {
       const k = vKind[i], a = ACTIVITY[K_GROUP[k]];
       if (MANAGED[k]) continue;                 // parking-managed cars follow their trips, not the demand curve
       const frac = K_GROUP[k] === G_PEOPLE ? wDemand : a[1] + (a[0] - a[1]) * wPeak + (a[2] - a[1]) * wNight;
-      const on = vIdx[i] < Math.round(kindCount[k] * dens * Math.min(1, frac) * otherScale);
+      const on = vIdx[i] < Math.round(kindCount[k] * dens * Math.min(1, frac) * otherScale) || i === rider;
       if (on) {
         vLeave[i] = 0;
         if (!vAct[i] && !vPend[i]) { vPend[i] = 1; pendCount++; }   // joins on a free spot outside the drawn range
@@ -2352,11 +2429,14 @@ export async function buildTraffic(ctx) {
     nDrive = nDrv;
     if (pendCount > 0) {                    // vehicles joining (density raised): only on free spots outside the drawn range
       let budget = 48;
+      if (busCall) { const i = busCall.i; if (!vPend[i]) busCall = null; else if (placeVehicle(i, BUS, true)) { vPend[i] = 0; vAct[i] = 1; vLeave[i] = 0; pendCount--; busCall = null; } else if (++busCall.n > 40 && !busCall.jump) busCall = null; }
+      const call = busCall; busCall = null;      // the others start anywhere
       for (let i = 0; i < N && budget > 0; i++) {
-        if (!vPend[i]) continue;
+        if (!vPend[i] || (call && call.i === i)) continue;
         budget--;
         if (placeVehicle(i, vKind[i], true)) { vPend[i] = 0; vAct[i] = 1; vLeave[i] = 0; pendCount--; }
       }
+      busCall = call;
     }
     rHasLC.set(rHasBlk);
     { let n = 0; for (let a = 0; a < lcN; a++) { const j = lcList[a]; if (vLatD[j] !== 0 && vAct[j] && !vInTurn[j]) { lcList[n++] = j; rHasLC[vRoad[j] * 2 + (vDir[j] > 0 ? 0 : 1)] = 1; } } lcN = n; }
@@ -2489,6 +2569,9 @@ export async function buildTraffic(ctx) {
           const ahead = trOut(vRoad[i], vDir[i]) - (tL[i] - tProg[i]) + 0.5 * vLen[i]; // approx. front position along the new road
           acc += idmTerm(v, tailBack[tk] - ahead, tailV[tk]);
         }
+        if (vKind[i] === BUS && busAt[tLegOut[i]] > 0 && rNC[tLegOut[i]] - 1 === vLane[i]) {      // stop just behind the junction: slow down in time
+          const gap = busAt[tLegOut[i]] - (trOut(vRoad[i], vDir[i]) - (tL[i] - tProg[i]) + 0.5 * vLen[i]); if (gap > 0 && gap < 45) acc += idmTerm(v, gap + IDM_S0 - 0.4, 0);
+        }
         acc += pTerm;
         if (nudge && v > NUDGE_V) acc = Math.min(acc, -2);
         if (tProg[i] < 3 && ixSig[vSrcNode[i]] === 1) {      // waiting at the start of the turn: never roll in on a stale red
@@ -2584,9 +2667,9 @@ export async function buildTraffic(ctx) {
           const q = r * 2 + (d > 0 ? 0 : 1), bs = busAt[q], gap = bs - s - hl;
           if (bs > 0 && busSkip[i] !== q && vLane[i] === rNC[q] - 1) {
             if (gap < -2 || v * v > 10 * Math.max(gap, 0.3)) { if (gap < 25) { busSkip[i] = q; if (gap > 0) busLate++; } }      // too late for a gentle stop
-            else if (gap < 45) {
-              const t3 = idmTerm(v, gap + IDM_S0 - 0.4, 0); if (t3 < term) term = t3;
-              if (gap < 1.6 && v < 0.25 && (busT[i] += dt) > BUS_DWELL) { busSkip[i] = q; busT[i] = 0; busServed++; }
+            else if (gap < 45) {      // held up right behind the stop (queue, another bus): the doors open there
+              const t3 = idmTerm(v, busT[i] > 0 ? 0.3 : gap + IDM_S0 - 0.4, 0); if (t3 < term) term = t3;
+              if (gap < (vStop[i] > 2 || busT[i] > 0 ? 9 : 1.6) && v < 0.25 && (busT[i] += dt) > BUS_DWELL + busHold[i]) { busSkip[i] = q; busT[i] = 0; busHold[i] = 0; busServed++; }
             }
           } else if (busSkip[i] >= 0 && busSkip[i] !== q) busSkip[i] = -1;
         }
@@ -2685,6 +2768,7 @@ export async function buildTraffic(ctx) {
         continue;
       }
       if (vLeave[i] && !inView(pX, pY, pZ)) { vAct[i] = 0; vLeave[i] = 0; continue; }   // demand fell: leaves while out of view
+      if (i === rider && riderHide) continue;           // seen from inside: busCabin.js draws it
       const kd = vKind[i];
       const dd2 = ddx * ddx + ddy * ddy + ddz * ddz;
       if (K_2W[kd] === 1 && dd2 > far2w) continue;     // two-wheelers are not drawn beyond 900 m
@@ -2809,6 +2893,50 @@ export async function buildTraffic(ctx) {
       return n;
     },
     updateMs: () => updMs,
+    /** bus lines and the buses on them (busLines.js; used by busRide.js). A stop is an index into ctx.busStops, a bus an index of the simulation. */
+    buses: busNet && {
+      lines: busNet.lines, serving: busNet.serving,
+      /** where bus i is: pose, speed, at = stop it stands at with open doors (-1 none), line, next = index in line.stops, m = metres round the loop (-1: off its line) */
+      get(i, o) {
+        const q = legNow(i); o.i = i; o.act = vAct[i] === 1; o.x = qX[i]; o.y = qY[i]; o.z = qZ[i]; o.hx = qHx[i]; o.hz = qHz[i]; o.v = vV[i]; o.line = vLine[i]; o.still = vStop[i]; o.road = vRoad[i];
+        o.at = !vInTurn[i] && busT[i] > 0.6 && busSkip[i] !== q ? busStopOf[q] : -1; o.left = o.at >= 0 ? BUS_DWELL + busHold[i] - busT[i] : 0;
+        o.m = vLine[i] >= 0 ? busAlong(i) : -1; if (o.m >= 0) { const L = busNet.lines[vLine[i]]; o.next = nextStopOf(L, o.at >= 0 ? o.m - 4 : busSkip[i] === q ? o.m + 8 : o.m); }
+        return o;
+      },
+      /** next bus of each line at a stop: out = [{ line, i, dist, sec, to }], soonest first; i = -1: none under way nearby */
+      arrivals(stop) {
+        const res = [];
+        for (const L of busNet.serving[stop]) {
+          let bi = -1, bd = 1e9, to = -1;
+          L.stops.forEach((q, j) => {
+            if (q.stop !== stop) return; if (to < 0) to = terminusOf(L, (j + 1) % L.stops.length);
+            for (const i of busList) {
+              if (!vAct[i] || vLeave[i] || vLine[i] !== L.id || vLeg[i] < 0) continue;
+              const here = legNow(i) === L.legs[q.k]; if (here && busSkip[i] === legNow(i)) continue;      // just left
+              const d = here ? Math.max(0, q.at - busAlong(i)) : toStop(L, busAlong(i), j);
+              if (d < bd) { bd = d; bi = i; to = terminusOf(L, (j + 1) % L.stops.length); }
+            }
+          });
+          res.push({ line: L, i: bi, dist: bi < 0 ? -1 : bd, sec: bi < 0 ? -1 : bd / busAvg, to });
+        }
+        return res.sort((a, b) => (a.sec < 0) - (b.sec < 0) || a.sec - b.sec);
+      },
+      /** send a bus of the line to a stop: an idle one, or the one farthest from the viewer, starts out of sight a few hundred metres before it.
+       *  jump: the screen is dark, it may start right before the stop; own = the bus to use (the player's), j = index in line.stops */
+      call(stop, line, { jump = false, own = -1, j = busNet.lines[line].stops.findIndex((q) => q.stop === stop) } = {}) {
+        if (busCall && (!jump || busCall.jump)) return false;
+        let b = own, bd = 0;
+        if (b < 0 && busCall) b = busCall.i;
+        if (b < 0) for (const i of busList) if (vPend[i]) { b = i; break; }
+        if (b < 0) for (const i of busList) { if (!vAct[i] || i === rider || vLeave[i]) continue; const d = Math.hypot(qX[i] - viewX, qZ[i] - viewZ); if (d > 650 && d > bd && !inView(qX[i], qY[i], qZ[i])) { bd = d; b = i; } }
+        if (b < 0) return false;
+        if (vAct[b]) { vAct[b] = 0; vLeave[b] = 0; keyOf[b] = -1; vPend[b] = 1; pendCount++; }
+        busCall = { stop, line, j, jump, i: b, n: 0 }; return true;
+      },
+      /** keep the doors open for at least `sec` more */
+      hold(i, sec) { if (busT[i] > 0) busHold[i] = Math.max(busHold[i], busT[i] + sec - BUS_DWELL); },
+      setRider(i, hide = false) { rider = i; riderHide = hide; },
+    },
     /** parking / trips snapshot: counts, per-game-hour flows, the public lots */
     stats() {
       const S = { onRoad: 0, drivingCars: 0, parked: 0, queued: 0, abstract: 0, outside: 0, scripted: 0, stuckOver60s: 0, stuckAll: 0 };

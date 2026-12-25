@@ -34,6 +34,7 @@ import { buildSignage } from './signage/signage.js';
 import { buildTraffic } from './traffic/traffic.js';
 import { buildParkedVehicles } from './traffic/parkedVehicles.js';
 import { buildDriving } from './traffic/driving.js';
+import { buildBusRide } from './traffic/busRide.js';
 import { createLoading, warmUp } from './ui/loading.js';
 import { buildHUD } from './ui/hud.js';
 import { buildMinimap } from './ui/minimap.js';
@@ -213,7 +214,7 @@ const pipeline = [
   ['districts', buildDistrictDetails],   // per-district refinement (src/districts/<key>.js, DISTRICTS.md); after hollow: avoids walk-in buildings
   ['parkedVehicles', buildParkedVehicles],   // draws everything registered through parkedVehicles(ctx).add
   ['assets', buildAssets],   // draws everything registered through ctx.assets.add (src/assets/README.md)
-  ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['transitRide', buildTransitRide], ['driving', buildDriving], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
+  ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['transitRide', buildTransitRide], ['busRide', buildBusRide], ['driving', buildDriving], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
   ['splitTiles', splitLarge],   // last: cuts city-wide merged meshes into tiles the camera can cull
 ];
 ctx.assets = createAssets(ctx);
