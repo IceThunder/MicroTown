@@ -15,6 +15,7 @@ export function createDistrictKit(ctx, d) {
   const col = getColliders(ctx); col.ensure();
   // metroEntranceRects returns {x0,x1,z0,z1}; normalise to min/max (the old code read minX… and never matched, found via #87)
   const keepOut = (() => { try { return (metroEntranceRects(plan) || []).map(normRect); } catch { return []; } })();
+  for (const s of ctx.traffic?.parking?.sites || []) for (const p of s.portal || []) keepOut.push(p.rect);   // garage driveways
   const inRect = (x, z, r, q) => x + r > q.minX && x - r < q.maxX && z + r > q.minZ && z - r < q.maxZ;
   const boxes = [];
   let ground = null;                                      // groundUsed(): 2 m raster of this district, made on first use
@@ -89,6 +90,7 @@ export function createDistrictKit(ctx, d) {
     };
     for (const l of plan.lots) if (l.landmarkId == null) mark(l.minX, l.maxX, l.minZ, l.maxZ);
     for (const f of plan.facilities || []) if (f.lotId == null) mark(f.x - 9, f.x + 9, f.z - 9, f.z + 9);        // e-bike sheds, bins ... on open ground
+    for (const st of ctx.traffic?.parking?.sites || []) for (const p of st.portal || []) mark(p.rect.minX, p.rect.maxX, p.rect.minZ, p.rect.maxZ);
     for (const bd of ctx._fillBlocks || []) {
       if (!inRect(bd.b.cx, bd.b.cz, 80, d.rect)) continue;
       for (let j = 0; j < bd.nz; j++) for (let i = 0; i < bd.nx; i++) if (bd.taken[j * bd.nx + i] === 2) { const x = bd.x0 + i * 2, z = bd.z0 + j * 2; mark(x, x + 2, z, z + 2); }

@@ -55,6 +55,7 @@ import { mulberry32 } from '../core/rng.js';
 import { obbGap, staticGap } from './footprint.js';
 import { loadVehicleModels, VEHICLE_MODELS } from './vehicleModels.js';
 import { getColliders } from '../core/colliders.js';
+import { placeGarages, buildGarages, DRIVE_Y } from './garages.js';
 import { getRegion } from '../core/region.js';
 import { getRoadQuery } from '../plan/roadQuery.js';
 import { createRouter } from './router.js';
@@ -487,7 +488,11 @@ export async function buildTraffic(ctx) {
     for (let k = k0 + 1; k < k1; k++) if (u <= pfS[k]) return pfY[k - 1] + (pfY[k] - pfY[k - 1]) * (u - pfS[k - 1]) / ((pfS[k] - pfS[k - 1]) || 1);
     return pfY[k1 - 1];
   };
-  const siteY = (st) => rYs(st.r, st.d, st.s);   // surface height at a parking site's driveway
+  // surface height on a parking site's driveway: road, up the dropped kerb, then the driveway slab / car park paving
+  const siteY = (st, x, z) => {
+    const ry = rYs(st.r, st.d, st.s), u = ((x - st.lx) * st.nx + (z - st.lz) * st.nz - st.edge + 0.9) / 1.2;
+    return u <= 0 ? ry : u >= 1 ? DRIVE_Y : ry + (DRIVE_Y - ry) * u;
+  };
   const cum = new Float64Array(NR);
   let cumTotal = 0;
   for (let r = 0; r < NR; r++) { cumTotal += rLen[r] < 32 ? 0 : rLen[r] * rWt[r]; cum[r] = cumTotal; }   // (no random spawns on very short links: not enough room clear of both junctions; they stay routable)
@@ -1003,6 +1008,8 @@ export async function buildTraffic(ctx) {
   const router = createRouter(plan, TR);
   const ALLOW_FN = KD.map((k, kd) => (rid) => K_ALLOW[kd][rTyp[rid]] > 0);
   const PKG = buildParking(plan, { side: SIDE });
+  const garagePlaced = placeGarages(ctx, PKG, SC), garages = { ...garagePlaced, ...buildGarages(ctx, PKG.sites) };
+  SC.ensure();                                 // the canopies are solid too
   const trips = createTrips(rng);
   const sites = PKG.sites;
   const gates = (() => {                       // 3 arterial gateways per world side (nearest to the side centre)
@@ -1320,11 +1327,10 @@ export async function buildTraffic(ctx) {
           if (obbGap(pX, pZ, hx, hz, vLen[i], vWid[i], qX[j], qZ[j], qHx[j], qHz[j], vLen[j], vWid[j]) < 0.35) { blocked = true; break; }
         }
       }
-      if (blocked) { vAnimS[i] = S0; vV[i] = 0; pX = qX[i]; pZ = qZ[i]; pS = qHx[i]; pC = qHz[i]; pY = siteY(sites[md === MD_ENTER ? vSite[i] : vCur[i]]); return; }
+      if (blocked) { vAnimS[i] = S0; vV[i] = 0; pX = qX[i]; pZ = qZ[i]; pS = qHx[i]; pC = qHz[i]; pY = siteY(sites[md === MD_ENTER ? vSite[i] : vCur[i]], pX, pZ); return; }
     }
     const st = sites[md === MD_ENTER ? vSite[i] : vCur[i]];
-    const ry = siteY(st);
-    pY = st.vis ? (md === MD_ENTER ? ry + (0.21 - ry) * Math.min(1, S / 8) : md === MD_EXITA ? 0.21 + (ry - 0.21) * Math.min(1, Math.max(0, (S - (total - 8)) / 8)) : ry) : ry;
+    pY = siteY(st, pX, pZ);
     if (S >= total) finishAnim(i, st);
   }
   function finishAnim(i, st) {
@@ -1347,7 +1353,7 @@ export async function buildTraffic(ctx) {
       if (st.exitCar < 0) st.exitCar = i;
       if (st.exitCar === i && animFreeN > 0 && laneGapOK(st)) { startMerge(i, st); animate(i, dt); return; }
       vV[i] = 0;
-      pX = qX[i]; pZ = qZ[i]; pS = qHx[i]; pC = qHz[i]; pY = siteY(st);
+      pX = qX[i]; pZ = qZ[i]; pS = qHx[i]; pC = qHz[i]; pY = siteY(st, pX, pZ);
       return;
     }
     animate(i, dt);
@@ -1387,7 +1393,13 @@ export async function buildTraffic(ctx) {
         leaveSite(i, st);
         st.exitCar = i;
         qX[i] = st.emx; qZ[i] = st.emz; qHx[i] = -st.nx; qHz[i] = -st.nz;
-        vMode[i] = MD_EXITW; vV[i] = 0; vAct[i] = 1;
+        if (st.portal && animFreeN > 0 && ((st.x - camP.x) ** 2 + (st.z - camP.z) ** 2) < ANIM_R * ANIM_R) {   // comes up out of the garage
+          rawP[0] = st.ex; rawP[1] = st.ez; rawP[2] = st.emx; rawP[3] = st.emz;
+          qX[i] = st.ex; qZ[i] = st.ez;
+          setAnim(i, 2);
+          vMode[i] = MD_EXITA;
+        } else vMode[i] = MD_EXITW;
+        vV[i] = 0; vAct[i] = 1;
       }
       vLen[i] = DIM[vKind[i]].L; vWid[i] = DIM[vKind[i]].W;
       setDest(i, dest, gate);
@@ -2754,7 +2766,7 @@ export async function buildTraffic(ctx) {
       S.lots = PKG.pub.map(st => ({ id: st.id, name: st.name, cap: st.cap, occ: st.occ, queue: st.qn }));
       return S;
     },
-    parking: { sites, gates, getSite: (id) => sites[id] },
+    parking: { sites, gates, garages, getSite: (id) => sites[id] },
     findNearestParkedCar(x, z, maxDist = 14) {
       let best = null, bestD2 = maxDist * maxDist;
       const siteR = maxDist + 65, siteR2 = siteR * siteR;

@@ -94,7 +94,7 @@ export function buildParking(plan, { side = -1 } = {}) {
     const es = Math.min(s + 9, L - 17);                 // always downstream of the entrance (merge ends at es + 6, before the junction box)
     const elx = bx + tx * es + side * tz * off, elz = bz + tz * es - side * tx * off;
     return {
-      r, d, s, es, elx, elz, emx: elx + nx * out, emz: elz + nz * out,
+      r, d, s, es, elx, elz, edge: road.carriageway / 2 - off, emx: elx + nx * out, emz: elz + nz * out,
       lane: k, lx, lz, nx, nz, mx: lx + nx * out, mz: lz + nz * out, ix: lx + nx * (out + 5.5), iz: lz + nz * (out + 5.5),
       U: d > 0 ? road.from : road.to, node: d > 0 ? road.to : road.from, rank: rank[road.type], roadType: road.type,
     };
