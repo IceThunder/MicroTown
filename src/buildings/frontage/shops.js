@@ -91,31 +91,10 @@ export function planShops(plan, pick, occ = () => false) {
   ops.road(R(bu0, bu1, bv, bv + 0.15), YEL); ops.road(R(bu0, bu0 + 0.15, bv, kerb), YEL); ops.road(R(bu1 - 0.15, bu1, bv, kerb), YEL);
   for (let i = 0; i < 4; i++) ops.road(R(bu0 + 2 + i * 3.8, bu0 + 2.6 + i * 3.8, bv + 0.8, bv + 1.4), WHITE);     // "BUS" block marks
   info.layby = [bu0, bu1];
-  const shW = 4.4, shD = 1.4, sv0 = -2.2;
-  let shU = null;
-  for (const du of [8.5, 7, 10, 5.5, 11.5, 4]) {
-    const u = bu0 + du, r = R(u - shW / 2, u + shW / 2, sv0, sv0 + shD);
-    if (!blocked(r, 0.4)) { shU = u; break; }
-  }
-  if (shU != null) {
-    const u = shU;
-    for (const du of [-shW / 2 + 0.05, shW / 2 - 0.15]) for (const dv of [sv0, sv0 + shD - 0.1]) ops.box(R(u + du, u + du + 0.1, dv, dv + 0.1), 0.18, 2.4, 0x5a6168);
-    ops.box(R(u - shW / 2 - 0.15, u + shW / 2 + 0.15, sv0 - 0.15, sv0 + shD + 0.1), 2.55, 0.14, 0x3f5f78);              // roof
-    ops.box(R(u - shW / 2 + 0.1, u + shW / 2 - 0.1, sv0 + shD - 0.08, sv0 + shD - 0.04), 0.7, 1.7, 0xa9cfe0);          // glazed back
-    ops.box(R(u - 1.3, u + 1.3, sv0 + shD - 0.6, sv0 + shD - 0.15), 0.45, 0.07, 0x8b5a2b);                             // bench seat
-    ops.box(R(u - 1.2, u - 1.1, sv0 + shD - 0.55, sv0 + shD - 0.2), 0.18, 0.28, 0x4a4a4a); ops.box(R(u + 1.1, u + 1.2, sv0 + shD - 0.55, sv0 + shD - 0.2), 0.18, 0.28, 0x4a4a4a);
-    ops.box(R(u - 1.3, u + 1.3, sv0 + shD - 0.22, sv0 + shD - 0.15), 0.52, 0.4, 0x6e4724);                             // bench back
-    ops.box(R(u - shW / 2, u + shW / 2, sv0, sv0 + shD), 0.18, 2.4, null, true);
-    for (const du of [-flow * 3.1, flow * 3.1, -flow * 3.6, flow * 3.6]) {                                                  // bus-stop sign post: upstream end of the shelter (where the bus pulls up)
-      const uu = u + du, r = hw(uu, sv0 + 0.5, 0.6, 0.6);
-      if (blocked(r, 0.3)) continue;
-      const q = P(uu, sv0 + 0.5, 0);
-      ops.cyl(q[0], q[2], 0.05, 0.19, 2.4, 0x40454a, 5, true);
-      ops.box(hw(uu, sv0 + 0.5, 0.06, 0.62), 1.45, 0.85, WHITE); ops.box(hw(uu, sv0 + 0.5, 0.07, 0.62), 2.3, 0.28, 0x1f5aa6);
-      for (let r2 = 0; r2 < 4; r2++) ops.box(hw(uu, sv0 + 0.5, 0.08, 0.5), 1.55 + r2 * 0.18, 0.06, 0x6b7076);
-      info.timetable = uu; break;
-    }
-    info.shelter = { u, v: [sv0, sv0 + shD] };
+  for (const du of [8.5, 7, 10, 5.5, 11.5, 4]) {      // shelter: src/props/busStops.js, open to the road
+    const u = bu0 + du, r = R(u - 3.3, u + 3.3, -2.45, -0.65);
+    if (blocked(r, 0.2)) continue;
+    const [x, z] = F.toW(u, -1.6), [x1, z1] = F.toW(u, -2.6); info.busStop = { x, z, ix: x1 - x, iz: z1 - z }; info.shelter = { u, v: [-2.45, -0.65] }; break;
   }
 
   // ---- painted parking bays along the kerb (no cars) ----
