@@ -9,6 +9,7 @@ import farUrl from '../assets/vehicles/far.webp?url';
 
 const TEX = import.meta.glob('../assets/vehicles/*.webp', { eager: true, query: '?url', import: 'default' });
 // lamp: where the light quads sit: head / tail lamp height (y, ty) and distance from the centre (z, tz) in m; w, tw = spread and width of the pair relative to the body width
+// roofY: height of the roof light, where the body is taller than the box body
 export const VEHICLE_MODELS = {
   sedan: { rough: 0.32, metal: 0.25, lamp: { y: 0.69, z: 2.25, w: 0.97, ty: 0.93, tz: 2.23, tw: 0.98 } },
   suv: { rough: 0.32, metal: 0.25, lamp: { y: 0.97, z: 2.32, w: 1.0, ty: 1.18, tz: 2.33, tw: 1.0 } },
@@ -16,6 +17,13 @@ export const VEHICLE_MODELS = {
   kei: { rough: 0.35, metal: 0.15, lamp: { y: 0.71, z: 1.61, w: 1.0, ty: 0.86, tz: 1.57, tw: 1.0 } },
   bus: { rough: 0.45, metal: 0.05, lamp: { y: 0.72, z: 5.05, w: 1.15, ty: 1.0, tz: 5.26, tw: 1.05 }, mirror: true },   // door side follows the driving side
   courier: { rough: 0.5, metal: 0.05, lamp: { y: 1.06, z: 0.5, w: 0.22, ty: 0.74, tz: 0.81, tw: 0.25 } },
+  mpv: { rough: 0.3, metal: 0.25, lamp: { y: 1.03, z: 2.42, w: 0.75, ty: 1.6, tz: 2.33, tw: 0.8 } },
+  cargoVan: { rough: 0.4, metal: 0.1, lamp: { y: 1.18, z: 2.36, w: 0.8, ty: 1.35, tz: 2.32, tw: 0.85 } },
+  parcel: { rough: 0.4, metal: 0.1, lamp: { y: 0.99, z: 2.62, w: 0.72, ty: 1, tz: 2.7, tw: 0.85 }, roofY: 2.92 },
+  boxTruck: { rough: 0.45, metal: 0.1, lamp: { y: 0.98, z: 3.44, w: 0.77, ty: 0.75, tz: 3.46, tw: 0.95 } },
+  drinkTruck: { rough: 0.4, metal: 0.15, lamp: { y: 1.2, z: 3.42, w: 0.85, ty: 1, tz: 3.45, tw: 0.95 } },
+  miniTruck: { rough: 0.4, metal: 0.1, lamp: { y: 1.06, z: 2.47, w: 0.71, ty: 0.95, tz: 2.51, tw: 0.75 } },
+  semi: { rough: 0.5, metal: 0.1, lamp: { y: 0.85, z: 6.08, w: 1.05, ty: 0.95, tz: 6.04, tw: 0.95 } },
 };
 
 /** soft sky / horizon / ground picture reflected by paint and glass (no scene environment map exists) */
