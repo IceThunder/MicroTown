@@ -485,7 +485,7 @@ export function buildParks(ctx) {
       im.castShadow = cast; im.receiveShadow = false; im.name = `${name}_${k}`; im.matrixAutoUpdate = false;
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
-      root.add(im); ctx.lod.register(im, { far });
+      root.add(im); ctx.lod.register(im, { far, small: true });
     }
   };
   // playgrounds: one merged mesh per tile

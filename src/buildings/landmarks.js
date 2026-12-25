@@ -231,7 +231,7 @@ export function buildLandmarks(ctx) {
       im.castShadow = true; im.receiveShadow = true;
       im.computeBoundingSphere();
       root.add(im);
-      ctx.lod.register(im, { far: LOD_VEHICLE });
+      ctx.lod.register(im, { far: LOD_VEHICLE, small: true });
     }
   }
   ctx.landmarkParkedCars = landmarkParkedCars;
@@ -248,7 +248,7 @@ export function buildLandmarks(ctx) {
     im.renderOrder = 5;
     im.computeBoundingSphere();
     root.add(im);
-    ctx.lod.register(im, { far: LOD_POOL });
+    ctx.lod.register(im, { far: LOD_POOL, small: true });
   }
 
   ctx.addLayer('landmarks', root);

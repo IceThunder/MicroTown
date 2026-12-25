@@ -1510,7 +1510,7 @@ export async function buildTraffic(ctx) {
       for (let b = 0; b < st.nBays; b++) {
         const c = bc[b];
         if (c < 0 || c === claimedCarIdx) continue;
-        const kd = vKind[c], ex = B[b * 8] - cxx, ey = 0.21 - camPos.y, ez = B[b * 8 + 1] - czz, dt = vVis[c] >= 0, md = targetOf(c, ex * ex + ey * ey + ez * ez);
+        const kd = vKind[c], ex = B[b * 8] - cxx, ey = 0.21 - camPos.y, ez = B[b * 8 + 1] - czz, dt = vVis[c] >= 0, md = targetOf(c, ex * ex + ey * ey + ez * ez, ex, ez);
         if (md < 0) continue;
         const slot = visCnt[md]++, a = mats[md], o = slot * 16, sx = dt ? 1 : K_SX[kd], sy = dt ? 1 : K_SY[kd], sz = dt ? 1 : K_SZ[kd];
         const hx = B[b * 8 + 2], hz = B[b * 8 + 3];
@@ -1605,12 +1605,14 @@ export async function buildTraffic(ctx) {
   });
   const LAMP = DETAIL.map(n => VEHICLE_MODELS[n].lamp);
   // full models go to the vehicles within hiR of the camera; the radius shrinks while more than HI_MAX of them are that close
-  let hiR = HI_R, hiN = 0, hiWant = 0;
-  /** draw target of vehicle i at squared camera distance d2, or -1 when every pool is full */
-  function targetOf(i, d2) {
+  let hiR = HI_R, hiN = 0, hiWant = 0, hiMax = HI_MAX;
+  /** draw target of vehicle i at squared camera distance d2 (dx, dz on the ground), or -1 when every pool is full; what the camera
+   *  cannot see gets the lightest model (it still casts a shadow) */
+  function targetOf(i, d2, dx, dz) {
     if (vVis[i] < 0) { const m = K_MODEL[vKind[i]]; return visCnt[m] < capOf[m] ? m : -1; }
     const t = MODEL_COUNT + vVis[i] * 3, sc = ctx.lod ? ctx.lod.scale : 1;
-    if (d2 < hiR * hiR) { hiWant++; if (hiN < HI_MAX && visCnt[t] < capOf[t]) { hiN++; return t; } }
+    if (d2 < MID_VR * MID_VR && ctx.lod && !ctx.lod.sees(dx, dz, 6)) return visCnt[t + 2] < capOf[t + 2] ? t + 2 : -1;
+    if (d2 < hiR * hiR) { hiWant++; if (hiN < hiMax && visCnt[t] < capOf[t]) { hiN++; return t; } }
     if (d2 < MID_VR * MID_VR * sc * sc && visCnt[t + 1] < capOf[t + 1]) return t + 1;
     return visCnt[t + 2] < capOf[t + 2] ? t + 2 : -1;
   }
@@ -2397,7 +2399,7 @@ export async function buildTraffic(ctx) {
     const recR2 = Math.max(far2, (bubbleR + 150) * (bubbleR + 150));
     const physAbs2 = (physR() + 150) * (physR() + 150);
     const far2w = (FAR_2W * (ctx.lod ? ctx.lod.scale : 1)) ** 2;
-    nHead = nTail = nBeam = nRoof = 0; hiN = hiWant = 0;
+    nHead = nTail = nBeam = nRoof = 0; hiN = hiWant = 0; hiMax = Math.min(HI_MAX, ctx.quality?.hiCars ?? HI_MAX);
     const nightOn = nightF > 0.05, beaconOn = nightF > 0.3;
     for (let i = 0; i < N; i++) {
       if (!vAct[i]) continue;
@@ -2628,7 +2630,7 @@ export async function buildTraffic(ctx) {
       const kd = vKind[i];
       const dd2 = ddx * ddx + ddy * ddy + ddz * ddz;
       if (K_2W[kd] === 1 && dd2 > far2w) continue;     // two-wheelers are not drawn beyond 900 m
-      const vz = vVis[i], md = targetOf(i, dd2), sx = vz >= 0 ? 1 : K_SX[kd], sy = vz >= 0 ? 1 : K_SY[kd], sz = vz >= 0 ? 1 : K_SZ[kd];   // detailed models are built at the real size
+      const vz = vVis[i], md = targetOf(i, dd2, ddx, ddz), sx = vz >= 0 ? 1 : K_SX[kd], sy = vz >= 0 ? 1 : K_SY[kd], sz = vz >= 0 ? 1 : K_SZ[kd];   // detailed models are built at the real size
       if (md < 0) continue;
       const slot = visCnt[md]++;
       const a = mats[md], o = slot * 16;
@@ -2683,7 +2685,7 @@ export async function buildTraffic(ctx) {
       }
     }
     renderParked(cx, cz);
-    if (hiWant > HI_MAX) hiR = Math.max(6, hiR * 0.94); else if (hiWant < HI_MAX * 0.7) hiR = Math.min(HI_R, hiR * 1.02);
+    if (hiWant > hiMax) hiR = Math.max(6, hiR * 0.94); else if (hiWant < hiMax * 0.7) hiR = Math.min(HI_R, hiR * 1.02);
     for (let m = 0; m < bodies.length; m++) {
       const B = bodies[m]; B.count = visCnt[m]; B.visible = visCnt[m] > 0;
       if (B.visible) B.instanceMatrix.needsUpdate = B.instanceColor.needsUpdate = true;

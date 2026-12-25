@@ -14,6 +14,8 @@ import { getPlan, terrainHeight } from './plan/cityPlan.js';
 import { createSignals } from './core/signals.js';
 import { createRoadQuery } from './plan/roadQuery.js';
 import { createLOD } from './core/lod.js';
+import { createQuality } from './core/quality.js';
+import { splitLarge } from './core/splitTiles.js';
 import { createSpatial } from './core/spatial.js';
 import { getRegion } from './core/region.js';
 
@@ -156,10 +158,13 @@ const ctx = {
   setTime(h) { ctx.time = ((h % 24) + 24) % 24; applyTime(); },
 };
 ctx.spatial = createSpatial(ctx);
+/** picture quality: automatic or fixed (src/core/quality.js) */
+ctx.quality = createQuality(ctx, { composer, bloom, params });
 window.__city = ctx; // debug handle
 
 // ---------- Day / night ----------
 const sunDir = new THREE.Vector3();
+let sunUp = true, wasUp = true;
 function applyTime() {
   const t = ctx.time;
   // sun elevation: rises 6h, sets 18h
@@ -180,8 +185,8 @@ function applyTime() {
   bloom.strength = 0.6 * ctx.nightFactor + 0.08;
   // No sunlight at night -> skip the shadow pass entirely (saves ~250 draw calls).
   // Toggling autoUpdate (not castShadow) avoids recompiling every material at dusk.
-  const wantShadow = day > 0.02;
-  if (renderer.shadowMap.autoUpdate !== wantShadow) { renderer.shadowMap.autoUpdate = wantShadow; renderer.shadowMap.needsUpdate = true; }
+  sunUp = day > 0.02;
+  if (sunUp !== wasUp) { wasUp = sunUp; renderer.shadowMap.autoUpdate = sunUp; renderer.shadowMap.needsUpdate = true; }
   for (const fn of timeListeners) fn(ctx);
 }
 
@@ -209,6 +214,7 @@ const pipeline = [
   ['districts', buildDistrictDetails],   // per-district refinement (src/districts/<key>.js, DISTRICTS.md); after hollow: avoids walk-in buildings
   ['assets', buildAssets],   // draws everything registered through ctx.assets.add (src/assets/README.md)
   ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['transitRide', buildTransitRide], ['driving', buildDriving], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
+  ['splitTiles', splitLarge],   // last: cuts city-wide merged meshes into tiles the camera can cull
 ];
 ctx.assets = createAssets(ctx);
 const buildReport = [];
@@ -243,7 +249,7 @@ ctx.debugStep = (dt = 1 / 30, n = 1) => {
     elapsed += dt; ctx.signals.time += dt;
     for (const fn of updaters) { try { fn(dt, elapsed); } catch (e) { console.error(e); } }
   }
-  controls.update(); updateSunFollow(); ctx.lod.update();
+  controls.update(); updateSunFollow(); ctx.lod.aim(); ctx.lod.update();
 };
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -255,6 +261,7 @@ function frame() {
   updateSunFollow();
   ctx.lod.tick();
   for (const fn of updaters) { try { fn(dt, elapsed); } catch (e) { console.error(e); } }
+  ctx.quality.frame(performance.now(), sunUp);
   // Inside a room the interior manager renders its own scene and the city is skipped.
   if (ctx.interior?.render(dt)) { /* handled */ }
   else if (ctx.postfx.enabled) composer.render(dt); else renderer.render(scene, camera);

@@ -685,7 +685,7 @@ export function buildStreetProps(ctx) {
 
   const sigBodyGeo = merge([cyl(0.09, 0.11, 6.0, 6, 0, 3, 0), box(2.2, 0.12, 0.12, 1.1, 5.75, 0),
     box(1.0, 0.36, 0.3, 2.2, 5.1, 0)]);
-  const lensGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.04, 12).rotateX(Math.PI / 2);
+  const lensGeo = mergeGeometries([new THREE.CircleGeometry(0.12, 10).translate(0, 0, 0.02), new THREE.CircleGeometry(0.12, 10).rotateY(Math.PI).translate(0, 0, -0.02)]);   // both faces; the rim is never seen
 
   // roadsV2: low post-top lamp for decks with an LRT guideway above (B4)
   const deckPostGeo = merge([cyl(0.08, 0.1, 3.0, 6, 0, 1.5, 0), box(0.5, 0.06, 0.06, 0.25, 3.0, 0)]);
@@ -783,7 +783,7 @@ export function buildStreetProps(ctx) {
       mesh.castShadow = shadow;
       mesh.receiveShadow = false;
       root.add(mesh);
-      ctx.lod.register(mesh, { far });
+      ctx.lod.register(mesh, { far, small: true });
     }
   };
 
@@ -816,7 +816,7 @@ export function buildStreetProps(ctx) {
       im.castShadow = false;
       im.receiveShadow = false;
       parent.add(im);
-      ctx.lod.register(im, { far });
+      ctx.lod.register(im, { far, small: true });
     }
   };
 
