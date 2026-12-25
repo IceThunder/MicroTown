@@ -3,6 +3,7 @@
 // (old car ramp / bike shed / trees and lamps that sit inside the new lanes) by collapsing their triangles and
 // removing their shared-model objects (ctx.assets.removeIn).
 import * as THREE from 'three';
+import { addBusStop, drawBusStops } from '../../props/busStops.js';
 import { emit, inter } from './kit.js';
 import { pickCompound, planCompoundSurroundings } from './compound.js';
 import { pickShopBlock, planShops } from './shops.js';
@@ -88,6 +89,8 @@ export function buildFrontage(ctx) {
   const cPlan = planCompoundSurroundings(plan, cp, occ);
   const sPlan = planShops(plan, shop, occ);
   const g1 = emit(THREE, cPlan.ops, ctx.colliders, 'frontage-compound', ctx.assets), g2 = emit(THREE, sPlan.ops, ctx.colliders, 'frontage-shops', ctx.assets);
+  if (sPlan.info.busStop) { const q = sPlan.info.busStop; addBusStop(ctx, q.x, q.z, q.ix, q.iz); }
+  drawBusStops(ctx);
   const root = new THREE.Group();
   root.add(g1.group, g2.group);
   ctx.addLayer('frontage', root);

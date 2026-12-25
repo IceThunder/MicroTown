@@ -595,6 +595,10 @@ export async function buildTraffic(ctx) {
     }
     return false;
   }
+  // bus stops (ctx.busStops, src/props/busStops.js): buses in the kerb lane pull up, wait BUS_DWELL s and go on. busAt = front of the bus there, m along travel.
+  let busServed = 0, busLate = 0;
+  const BUS_DWELL = 9, busAt = new Float32Array(NR * 2).fill(-1), busSkip = new Int32Array(N).fill(-1), busT = new Float32Array(N);
+  for (const b of ctx.busStops || []) busAt[b.road * 2 + (b.dir > 0 ? 0 : 1)] = b.s + 4.5;
   function chooseNext(i) {
     for (let t = 0; t < 8; t++) { pickNext(i); if (!turnBlocked(i)) return true; }
     return false;                           // every random pick is blocked: keep the last one and wait
@@ -642,6 +646,7 @@ export async function buildTraffic(ctx) {
         if (traps !== null && traps[rid * 2 + (rFrom[rid] === node ? 0 : 1)] === 1) w = 0;
         if (w > 0) {                                  // random walkers also prefer to go straight (fewer junction conflicts)
           const ndc = rFrom[rid] === node ? 1 : -1, tx1 = tdx(r, d), tz1 = tdz(r, d), tx2 = tdx(rid, ndc), tz2 = tdz(rid, ndc);
+          if (kd === BUS && busAt[rid * 2 + (ndc > 0 ? 0 : 1)] > 0) w *= 5;      // buses keep to the roads with stops
           if (rIsRamp[rid]) w *= 2.5;
           else if (tx1 * tx2 + tz1 * tz2 > 0.97) w *= WALK_STRAIGHT;
           else if (SIDE * (tz1 * tx2 - tx1 * tz2) <= 0) w *= WALK_FAR;
@@ -2575,6 +2580,17 @@ export async function buildTraffic(ctx) {
           if (gap > -0.3 && gap < 30 && v * v < 5 * Math.max(gap, 0.05)) { const t3 = idmTerm(v, gap + IDM_S0 - 0.5, 0); if (t3 < term) term = t3; }
         }
 
+        if (vKind[i] === BUS) {
+          const q = r * 2 + (d > 0 ? 0 : 1), bs = busAt[q], gap = bs - s - hl;
+          if (bs > 0 && busSkip[i] !== q && vLane[i] === rNC[q] - 1) {
+            if (gap < -2 || v * v > 10 * Math.max(gap, 0.3)) { if (gap < 25) { busSkip[i] = q; if (gap > 0) busLate++; } }      // too late for a gentle stop
+            else if (gap < 45) {
+              const t3 = idmTerm(v, gap + IDM_S0 - 0.4, 0); if (t3 < term) term = t3;
+              if (gap < 1.6 && v < 0.25 && (busT[i] += dt) > BUS_DWELL) { busSkip[i] = q; busT[i] = 0; busServed++; }
+            }
+          } else if (busSkip[i] >= 0 && busSkip[i] !== q) busSkip[i] = -1;
+        }
+
         // --- junction control: signal stop line / full target lane ---
         if (dNode < 140) {
           const node = d > 0 ? rTo[r] : rFrom[r];
@@ -2911,6 +2927,9 @@ export async function buildTraffic(ctx) {
     },
     /** read-only introspection (used by the headless test) */
     _debug: {
+      buses() {      // served / late = stops made / driven past since the start; at = where buses stand at a stop now
+        const at = [], on = {}; let n = 0, v = 0; for (let i = 0; i < N; i++) if (vKind[i] === BUS && vAct[i]) { n++; const q = vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1); on[roads[vRoad[i]].type] = (on[roads[vRoad[i]].type] || 0) + 1; if (busAt[q] > 0) { on.stopRoad = (on.stopRoad || 0) + 1; if (vLane[i] === rNC[q] - 1) on.kerb = (on.kerb || 0) + 1; } v += vV[i]; if (busT[i] > 0) at.push([+qX[i].toFixed(1), +qZ[i].toFixed(1), vStop[i] | 0]); } return { n, served: busServed, late: busLate, avgV: +(v / n).toFixed(1), on, at };
+      },
       N, get MGset() { return mgSet; }, vMode, vAct, qX, qZ, vRoad, vDir, vLane, vInTurn, vSrcRoad, vKind, vV, qHx, qHz, KD, turnRules: TR, vSite, vCur, sites, gates, PKG, router, flow, MG,
       stuckList(minT = 60) {
         const o = [];

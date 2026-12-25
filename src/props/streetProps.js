@@ -7,6 +7,7 @@
 //  Sidewalk top = LEVELS.sidewalk.
 // =====================================================================
 import * as THREE from 'three';
+import { addBusStop } from './busStops.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32, hash2 } from '../core/rng.js';
 import { getRegion } from '../core/region.js';
@@ -155,7 +156,7 @@ export function buildStreetProps(ctx) {
     }
     return false;
   };
-  const SHIFTS = [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3, 3.5, -3.5, 4, -4];
+  const SHIFTS = [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3, 3.5, -3.5, 4, -4, 6, -6, 9, -9, 13, -13, 18, -18, 24, -24, 30, -30];
   // kerb prop: point at station s, shifted along the road (|shift| <= maxShift) to the nearest spot clear of the keep-out zones; null if none
   function free(road, s, o, side, pad, lo, hi, maxShift = 4) {
     for (const d of SHIFTS) {
@@ -177,7 +178,7 @@ export function buildStreetProps(ctx) {
   const WHITE = new THREE.Color(1, 1, 1);
   const COL = {
     metal: new THREE.Color(0x8d939a), wood: new THREE.Color(0x6e5238), sig: new THREE.Color(0x1d2126),
-    shelter: new THREE.Color(0x9aa4ae), sign: new THREE.Color(0x1f5aa6), rail: new THREE.Color(0xaab3bb),
+    rail: new THREE.Color(0xaab3bb),
     trunk: new THREE.Color(0x5a4634), white: WHITE,
     lamp: new THREE.Color(0xfff1cf), panel: new THREE.Color(0x9fd8ff), glass: new THREE.Color(0xb9dcea),
   };
@@ -203,7 +204,10 @@ export function buildStreetProps(ctx) {
   // ------------------------------------------------------------------
   // 0. Bus stops (on arterials, every ~400 m along each line)
   // ------------------------------------------------------------------
-  const stops = []; // {x, z, I}
+  const stops = []; // drawn by busStops.js
+  // metro entrances and other structures that already stand on the sidewalk
+  const exits = plan.transit.stations.flatMap(q => q.entrances || []);
+  const built = (p) => { for (const e of exits) if (Math.hypot(e.x - p.x, e.z - p.z) < 16) return true; for (const b of ctx.colliders || []) if (b.y0 < 2.4 && b.y1 > 0.4) for (const u of [-3, -1.5, 0, 1.5, 3]) { const x = p.x + p.dx * u, z = p.z + p.dz * u; if (x > b.minX - 1.1 && x < b.maxX + 1.1 && z > b.minZ - 1.1 && z < b.maxZ + 1.1) return true; } return false; };
   {
     const lines = new Map();
     for (const r of plan.roads) {
@@ -221,13 +225,11 @@ export function buildStreetProps(ctx) {
         while (cursor < S0 + L) {
           const s = cursor - S0;
           const side = idx % 2 === 0 ? 1 : -1;
-          const p = r.isBridge ? pt(r, s, r.carriageway / 2 + 1.5, side) : (free(r, s, r.carriageway / 2 + 1.5, side, 2.4, cA, L - cB, 8) || pt(r, s, r.carriageway / 2 + 1.5, side));
-          if (!r.isBridge && s >= cA && s <= L - cB && ok(p.x, p.z) && !hit(p.x, p.z, 2.4)) {
-            // sign pole goes at the upstream end of the stop: travel dir T has the kerb (outward normal n) on its
-            // right (right-hand traffic) or left; the shelter geometry puts the pole at local -X = -(I.z, -I.x)
-            const nx = p.nx, nz = p.nz, T = RIGHT ? [nz, -nx] : [-nz, nx];
-            const X = [-nz, nx];                                  // local +X of frameZ(inward) = (I.z, -I.x) with I = -n
-            stops.push({ x: p.x, z: p.z, I: inward(p), mirror: X[0] * T[0] + X[1] * T[1] < 0 });
+          const p = r.isBridge ? pt(r, s, r.carriageway / 2 + 1.5, side) : (free(r, s, r.carriageway / 2 + 1.5, side, 3, cA + 4, L - cB - 4, 8) || pt(r, s, r.carriageway / 2 + 1.5, side));
+          if (!r.isBridge && s >= cA && s <= L - cB && ok(p.x, p.z) && !hit(p.x, p.z, 3) && !built(p)) {
+            stops.push(addBusStop(ctx, p.x, p.z, -p.nx, -p.nz, SW_Y));
+            const o = free(r, s, r.carriageway / 2 + 1.5, -side, 3, cA + 4, L - cB - 4, 30);      // and one for the other direction
+            if (o && ok(o.x, o.z) && !built(o)) stops.push(addBusStop(ctx, o.x, o.z, -o.nx, -o.nz, SW_Y));
             cursor += 400; idx++;
           } else {
             cursor += 25;
@@ -237,18 +239,13 @@ export function buildStreetProps(ctx) {
       }
     }
   }
-  for (const s of stops) {
-    const m = mat(frameZ(s.I), V(s.x, SW_Y, s.z));
-    place(s.mirror ? 'shelterR' : 'shelter', s.x, s.z, m, COL.shelter);
-    place('shelterGlass', s.x, s.z, m, COL.glass);
-    place(s.mirror ? 'stopSignR' : 'stopSign', s.x, s.z, m, COL.sign);
-  }
   const stopC = stops.map(s => [s.x, s.z]);
-  const inStop = (x, z) => stopC.some(([a, b]) => (x - a) * (x - a) + (z - b) * (z - b) < 16);
+  const inStop = (x, z) => stopC.some(([a, b]) => (x - a) * (x - a) + (z - b) * (z - b) < 36);
 
   // Light pool: flat quad at POOL_Y, diameter D (m), brightness k (0..1).
   const addPool = (x, z, D, k) =>
     place('pool', x, z, mat(IDENTITY_FRAME, V(x, POOL_Y, z), D, 1, D), new THREE.Color(k, k, k));
+  for (const s of stops) addPool(s.x, s.z, 9, 0.8);
 
   // ------------------------------------------------------------------
   // 1. Street lights (arterials + avenues, both sides, every ~30 m)
@@ -447,7 +444,7 @@ export function buildStreetProps(ctx) {
     };
     for (let s = s0; s < s1; s += 2) {
       const e = Math.min(s + 2, s1), m = pt(r, (s + e) / 2, o, side);
-      const blocked = hit(m.x, m.z, 1.2);
+      const blocked = hit(m.x, m.z, 1.2) || inStop(m.x, m.z);      // open at bus stops
       if (blocked) closeRun(last); else if (runStart === null) runStart = s;
       last = e;
     }
@@ -700,17 +697,6 @@ export function buildStreetProps(ctx) {
   const vendBodyGeo = box(0.9, 1.85, 0.75, 0, 0.925, 0);
   const vendPanelGeo = box(0.66, 1.0, 0.02, 0, 1.2, 0.385);
 
-  // pole + sign at the upstream end; R variants mirror it for the other travel direction
-  const shelterFrame = (m) => merge([
-    box(4.2, 0.12, 2.6, 0, 2.5, 0),
-    box(0.07, 2.5, 0.07, -2.0, 1.25, 1.2), box(0.07, 2.5, 0.07, 2.0, 1.25, 1.2),
-    box(0.07, 2.5, 0.07, -2.0, 1.25, -1.2), box(0.07, 2.5, 0.07, 2.0, 1.25, -1.2),
-    cyl(0.05, 0.05, 2.6, 6, -2.6 * m, 1.3, 0.6),
-  ]);
-  const shelterFrameGeo = shelterFrame(1), shelterFrameGeoR = shelterFrame(-1);
-  const shelterGlassGeo = box(4.0, 1.6, 0.03, 0, 1.4, -1.2);
-  const stopSignGeo = box(0.6, 0.7, 0.05, -2.6, 2.75, 0.6), stopSignGeoR = box(0.6, 0.7, 0.05, 2.6, 2.75, 0.6);
-
   const railBeamGeo = box(1, 0.1, 0.08, 0, 0.7, 0);
   const railPostGeo = box(0.08, 0.75, 0.08, 0, 0.375, 0);
 
@@ -719,7 +705,6 @@ export function buildStreetProps(ctx) {
   for (const [k, g] of Object.entries({
     lpole: lightPoleGeo, lhead: lightHeadGeo, sigBody: sigBodyGeo, utilPole: utilGeo, utilArm: utilArmGeo,
     utilHead: utilHeadGeo, vendBody: vendBodyGeo, vendPanel: vendPanelGeo,
-    shelter: shelterFrameGeo, shelterR: shelterFrameGeoR, shelterGlass: shelterGlassGeo, stopSign: stopSignGeo, stopSignR: stopSignGeoR,
     railBeam: railBeamGeo, railPost: railPostGeo, dpost: deckPostGeo, dhead: deckHeadGeo,
   })) {
     const ng = g.toNonIndexed();
@@ -822,9 +807,8 @@ export function buildStreetProps(ctx) {
     }
   };
 
-  // Static props (poles, arms, signal bodies, vending bodies, bus shelters, rails)
-  mergedEmit(['lpole', 'utilPole', 'utilArm', 'sigBody', 'vendBody', 'shelter', 'shelterR', 'shelterGlass', 'stopSign', 'stopSignR',
-    'railBeam', 'railPost', 'dpost'],
+  // Static props (poles, arms, signal bodies, vending bodies, rails)
+  mergedEmit(['lpole', 'utilPole', 'utilArm', 'sigBody', 'vendBody', 'railBeam', 'railPost', 'dpost'],
     staticMat, 1000);
   // Emissive lamp heads + vending panels
   mergedEmit(['lhead', 'utilHead', 'vendPanel', 'dhead'], glowMat, 1000);
