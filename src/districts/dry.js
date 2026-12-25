@@ -1,5 +1,5 @@
 // Fast exact terrain probe for the district placement code (issue #67). terrainHeight() walks the whole river polyline per call;
-// away from the river channel and the lake basin the height is exactly 0, so a 40 m cell grid (lazily classified with one exact
+// away from the river channel and the lake basin only local land relief contributes, so a 40 m cell grid (lazily classified with one exact
 // call per cell, using the 1-Lipschitz bound of distToRiver) answers "dry" without touching it. Wet cells fall through to the real
 // ctx.terrainHeight, so results are bit-identical.
 import { distToRiver, lakeNorm, RIVER, LAKE } from '../plan/cityPlan.js';
@@ -21,6 +21,6 @@ export function createTerrainProbe(ctx) {
       else { const cx = (i + 0.5) * G, cz = (j + 0.5) * G; w = distToRiver(cx, cz) - HALFDIAG < hw || lakeNorm(cx, cz) - lakeK < 1 ? 1 : 0; }
       wet.set(k, w);
     }
-    return w ? th(x, z) : 0;
+    return w ? th(x, z) : (ctx.landRise?.(x, z) ?? 0);
   };
 }

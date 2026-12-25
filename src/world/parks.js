@@ -4,8 +4,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { distToRiver } from '../plan/cityPlan.js';
 import { mulberry32, hash2 } from '../core/rng.js';
 import { getRoadGreen, GREENWAY_D } from './roadGreen.js';
+import { LAKE_CELL, lakeRise } from './lakeRelief.js';
 import { Acc, grassTex, pavingTex, gravelTex } from './common.js';
 import { makeGlowMaterial } from '../buildings/landmarks/fx.js';
+import { buildHillPark } from './relief.js';
 
 const GRASS_Y = 0.06, PATH_Y = 0.09, PLAZA_Y = 0.12;
 const C = (h, k = 1) => new THREE.Color(h).multiplyScalar(k);
@@ -111,7 +113,7 @@ export function buildParks(ctx) {
   };
   const treeAt = (type, x, z, s = 1) => {
     if (rg.nearRoad(x, z, 4.5) || inKeepOut(x, z)) return;   // never on / under any carriageway, median, sidewalk, deck or ramp
-    trees[type].push([x, 0.05, z, rng() * 6.28, s * (0.8 + rng() * 0.7)]);
+    trees[type].push([x, 0.05 + ctx.landRise(x, z), z, rng() * 6.28, s * (0.8 + rng() * 0.7)]);
   };
   // a prop of height h standing on the ground must not touch any carriageway (any layer, incl. ramp / viaduct decks lower than h)
   // within 0.5 m of its footprint [x0..x1]x[z0..z1].
@@ -162,6 +164,11 @@ export function buildParks(ctx) {
   const noise = (x, z) => 0.5 + 0.25 * Math.sin(x * 0.043 + 1.3) * Math.cos(z * 0.051) + 0.25 * Math.sin((x + z) * 0.029 + 2.0);
   for (const b of plan.blocks) {
     if (b.zone !== 'park' && b.zone !== 'riverside') continue;
+    const hill = ctx.parkHills.get(b.id);
+    if (hill) {
+      buildHillPark(ctx, hill, grass, gravel, benches, playground);
+      continue;
+    }
     const riverside = b.zone === 'riverside';
     const gc = grassCols[(b.i + b.j) % 3];
     const nearRiver = distToRiver(b.cx, b.cz) < 100 + b.w;
@@ -284,12 +291,18 @@ export function buildParks(ctx) {
   {
     const R = LAKE.park, INS = 16;
     const x0 = R.minX + INS, x1 = R.maxX - INS, z0 = R.minZ + INS, z1 = R.maxZ - INS;
-    const gc = C(0x78a84a), cell = 4;
+    const gc = C(0x78a84a), crest = C(0xa6bb59), lawn = new THREE.Color(), cell = LAKE_CELL;
     const N = Math.ceil((x1 - x0) / cell), M = Math.ceil((z1 - z0) / cell), dx = (x1 - x0) / N, dz = (z1 - z0) / M;
     const ln = new Float32Array((N + 1) * (M + 1));
     for (let m = 0; m <= M; m++) for (let n = 0; n <= N; n++) ln[m * (N + 1) + n] = lakeN(x0 + n * dx, z0 + m * dz);
     const ids = new Int32Array((N + 1) * (M + 1)).fill(-1);
-    const vid = (n, m) => { const k = m * (N + 1) + n; if (ids[k] >= 0) return ids[k]; const x = x0 + n * dx, z = z0 + m * dz; return (ids[k] = grass.v(x, GRASS_Y, z, x / 14, z / 14, gc)); };
+    const vid = (n, m) => {
+      const k = m * (N + 1) + n;
+      if (ids[k] >= 0) return ids[k];
+      const x = x0 + n * dx, z = z0 + m * dz, rise = lakeRise(x, z);
+      lawn.copy(gc).lerp(crest, Math.min(1, rise / 11));
+      return (ids[k] = grass.v(x, GRASS_Y + rise, z, x / 14, z / 14, lawn));
+    };
     const LN_G = 1.10;
     for (let m = 0; m < M; m++) for (let n = 0; n < N; n++) {
       if (Math.min(ln[m * (N + 1) + n], ln[m * (N + 1) + n + 1], ln[(m + 1) * (N + 1) + n], ln[(m + 1) * (N + 1) + n + 1]) < LN_G) continue;

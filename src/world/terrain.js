@@ -1,5 +1,6 @@
 // Ground, river channel with concrete revetment + riverside path, lake basin, block pads.
 import * as THREE from 'three';
+import { installRelief } from './relief.js';
 import { addOutskirts } from './outskirts.js';
 import { getRoadGreen } from './roadGreen.js';
 import { Acc, extendedRiver, riverFrames, grassTex, pavingTex, revetTex } from './common.js';
@@ -10,6 +11,7 @@ const PATH_Y = 0.03;      // riverside path
 const PAD_Y = 0.1;        // block pads
 
 export function buildTerrain(ctx) {
+  installRelief(ctx);
   const { plan, terrainHeight } = ctx;
   const { LEVELS, HALF } = plan;
   const RIV = plan.river, LAKE = plan.lake;
