@@ -178,26 +178,31 @@ export function buildPlayer(ctx) {
     return n >= 6;
   }
   // flood fill on a 0.5 m grid (0.5 m clearance): can we get from (x,z) to the road (>= 6 m away) within 40 m?
-  function reaches(x, z) {
+  // dead: areas already searched without finding a road (cells of one search: { x, z, cells }); a start inside one of them gets the same answer
+  function reaches(x, z, dead) {
     const ROAD = ctx.plan.LEVELS.road, S = 0.5, key = (i, j) => (i + 200) * 400 + (j + 200);
-    const seen = new Set([key(0, 0)]), q = [[0, 0]];
-    for (let h = 0; h < q.length && q.length < 7000; h++) {
+    for (const d of dead) if (d.cells.has(key(Math.round((x - d.x) / S), Math.round((z - d.z) / S)))) return false;
+    const seen = new Set([key(0, 0)]), q = [[0, 0]]; let cut = false;
+    for (let h = 0; h < q.length && q.length < 21000; h++) {
       const [i, j] = q[h], wx = x + i * S, wz = z + j * S;
       if (Math.hypot(i, j) * S >= 6 && Math.abs(world.groundY(wx, wz, refFeet) - ROAD) < 0.02) return true;
       for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const ni = i + di, nj = j + dj, k = key(ni, nj);
-        if (seen.has(k) || Math.hypot(ni, nj) * S > 40) continue;
+        if (seen.has(k)) continue;
+        if (Math.hypot(ni, nj) * S > 40) { cut = true; continue; }
         seen.add(k);
         if (clearAt(x + ni * S, z + nj * S, 0.5)) q.push([ni, nj]);
       }
     }
+    dead.push({ x, z, cells: new Set((cut ? q.filter(([i, j]) => Math.hypot(i, j) * S < 2) : q).map(([i, j]) => key(i, j))) });      // cut off at 40 m: a start further on may still get there
     return false;
   }
   /** nearest free spot around (x,z): rings of 0.5 m up to maxR, the (fx,fz) side first; roadOnly = road surface only */
   function findFree(x, z, fx = 0, fz = 0, maxR = 6, roadOnly = false, looseOnly = false) {
+    const dead = [];
     const y0 = gY(x, z) + 1.0;
     const seen = (qx, qz) => { const dx = qx - x, dz = qz - z, L = Math.hypot(dx, dz); return L < 0.01 || world.rayBoxes(x, y0, z, dx / L, 0, dz / L, L) >= L; };
-    const ok = (qx, qz, strict) => (!looseOnly || seen(qx, qz)) && (!roadOnly || Math.abs(world.groundY(qx, qz, refFeet) - ctx.plan.LEVELS.road) < 0.02) && (strict ? openAt(qx, qz) && reaches(qx, qz) : clearAt(qx, qz, RADIUS + 0.1));
+    const ok = (qx, qz, strict) => (!looseOnly || seen(qx, qz)) && (!roadOnly || Math.abs(world.groundY(qx, qz, refFeet) - ctx.plan.LEVELS.road) < 0.02) && (strict ? openAt(qx, qz) && reaches(qx, qz, dead) : clearAt(qx, qz, RADIUS + 0.1));
     const fa = fx || fz ? Math.atan2(fz, fx) : 0;
     for (const strict of looseOnly ? [false] : [true, false]) for (let r = 0; r <= maxR; r += 0.5) {
       const n = r === 0 ? 1 : Math.max(8, Math.round(r * 8));
