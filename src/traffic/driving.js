@@ -15,16 +15,14 @@ import { obbGap } from './footprint.js';
 import { createDriveableCar } from './carModel.js';
 import { createCarAudio } from './carAudio.js';
 import { KIND_PUBLIC } from './parking.js';
+import { DRIVE_VEHICLES, driveVehicle, isLarge } from './driveCatalog.js';
+import { createVehiclePicker } from './vehiclePicker.js';
 
 const ENTER_DIST = 5.6;
 const HIGHLIGHT_DIST = 14.0;
 const GARAGE_ENTER_DIST = 9.0;
-const WHEELBASE = 2.65;
-const MAX_FWD = 22.0;          // ~79 km/h
 const MAX_REV = 7.5;           // ~27 km/h
-const ACCEL = 8.6;
 const REV_ACCEL = 5.6;
-const BRAKE_DECEL = 16.5;
 const HANDBRAKE_DECEL = 22.0;
 const COAST_DRAG = 1.5;
 const TOW_DELAY = 12.0;        // s before abandoned carriageway car is towed back to parking
@@ -40,11 +38,7 @@ const MOUTH_OFFSETS = [
 const PULL_OUT_DIST = 5.4;     // m ahead of a mouth start that must be free of walls and props (street poles stand near mouths)
 const LEVEL_DY = 3.6;          // m; vehicles this far apart vertically are on different levels (same as LV_DY in traffic.js)
 
-const KIND_LABELS = {
-  kei: () => S('微型车', 'Kei Car', '軽自動車'),
-  sedan: () => S('轿车', 'Sedan', 'セダン'),
-  suv: () => S('SUV', 'SUV', 'SUV'),
-};
+const kindLabel = (c) => driveVehicle(c.vehicle || c.model || c.kindName).name();
 
 const GARAGE_PALETTE = [
   [0.92, 0.92, 0.90],
@@ -98,8 +92,9 @@ export function buildDriving(ctx) {
   let carHeading = 0;          // 0 = +Z, +PI/2 = +X
   let speed = 0;               // m/s along heading (+ forward, - reverse)
   let steer = 0;               // rad (+ left, - right)
-  let carL = 4.66, carW = 1.84;
+  let carL = 4.66, carW = 1.84, carH = 1.55;
   let carKind = 'sedan';
+  let spec = driveVehicle('sedan');   // entry of driveCatalog.js
   let carColor = [0.9, 0.91, 0.93];
   let carLotName = '';
   let claimed = null;          // { siteId, bayIdx, carIdx, ... } from ctx.traffic.claimParkedCar
@@ -154,7 +149,7 @@ export function buildDriving(ctx) {
   const _camDir = new THREE.Vector3();
   const _camPos = new THREE.Vector3();
   const _nearVehs = [];
-  for (let k = 0; k < 16; k++) _nearVehs.push({ x: 0, y: 0, z: 0, hx: 0, hz: 1, L: 4.5, W: 1.8, v: 0 });
+  for (let k = 0; k < 32; k++) _nearVehs.push({ x: 0, y: 0, z: 0, hx: 0, hz: 1, L: 4.5, W: 1.8, v: 0 });
   let nearestCand = null;
 
   function syncObstacle() {
@@ -213,26 +208,24 @@ export function buildDriving(ctx) {
     if (x < -H || x > H || z < -H || z > H) return true;
     const sh = Math.sin(heading), ch = Math.cos(heading);
     const hl = carL * 0.46, hw = carW * 0.44;
-    // Check center + 4 corners + front/rear midpoints
-    for (let k = 0; k < 7; k++) {
-      let lx = 0, lz = 0;
-      if (k === 1) { lx = hw; lz = hl; }
-      else if (k === 2) { lx = -hw; lz = hl; }
-      else if (k === 3) { lx = hw; lz = -hl; }
-      else if (k === 4) { lx = -hw; lz = -hl; }
-      else if (k === 5) { lx = 0; lz = hl; }
-      else if (k === 6) { lx = 0; lz = -hl; }
-      const wx = x + ch * lx + sh * lz;
-      const wz = z - sh * lx + ch * lz;
-      if (world.waterAt(wx, wz, y)) return true;
-      if (world.hitBox(wx, wz, 0.34, y + 0.22, 1.25, 0.55)) return true;
+    // three points (middle and both sides) every ~2.2 m along the vehicle
+    const rows = Math.max(2, Math.ceil(hl * 2 / 2.2)), top = Math.max(1.25, carH * 0.8);
+    for (let k = 0; k <= rows; k++) {
+      const lz = hl * (2 * k / rows - 1);
+      for (let m = -1; m <= 1; m++) {
+        const lx = hw * m;
+        const wx = x + ch * lx + sh * lz;
+        const wz = z - sh * lx + ch * lz;
+        if (world.waterAt(wx, wz, y)) return true;
+        if (world.hitBox(wx, wz, 0.34, y + 0.22, top, 0.55)) return true;
+      }
     }
     return false;
   }
 
   function hitsTraffic(x, z, heading) {
     if (!ctx.traffic?.nearestVehicles) return false;
-    const n = ctx.traffic.nearestVehicles(x, z, 11, _nearVehs);
+    const n = ctx.traffic.nearestVehicles(x, z, 8.5 + carL * 0.5, _nearVehs);
     if (n <= 0) return false;
     const sh = Math.sin(heading), ch = Math.cos(heading);
     for (let k = 0; k < n; k++) {
@@ -408,6 +401,7 @@ export function buildDriving(ctx) {
           source: 'own',
           siteName: carLotName || S('当前车辆', 'Your Car', '現在の車'),
           kindName: carKind,
+          vehicle: carKind,
           color: carColor,
           x: carX,
           y: carY,
@@ -470,6 +464,65 @@ export function buildDriving(ctx) {
     return best;
   }
 
+  // Free stretch of the outer lane near a point: where vehicles too long for a driveway start.
+  function findRoadSpot(x, z, v) {
+    const rq = ctx.roadQuery; if (!rq) return null;
+    const oL = carL, oW = carW, oH = carH, oY = carY; let best = null, bestD = Infinity;
+    carW = v.W; carH = v.H;
+    for (const id of rq.roadsInRect(x - 90, x + 90, z - 90, z + 90)) {
+      const road = plan.roads[id]?.id === id ? plan.roads[id] : plan.roads.find((o) => o.id === id);
+      if (!road || road.structure && road.structure !== 'grade' || road.isBridge) continue;
+      const m = v.L * 0.5 + 14;                                     // stay clear of the junctions at both ends
+      for (let s = m; s <= road.length - m; s += 6) for (const dir of [1, -1]) {
+        const lanes = dir > 0 ? road.lanesF ?? road.lanes / 2 : road.oneway ? 0 : road.lanesB ?? road.lanes / 2; if (lanes < 1) continue;
+        const c = rq.laneCenter(id, dir, lanes - 1, s), d = (c.x - x) ** 2 + (c.z - z) ** 2; if (d >= bestD || d > 90 * 90) continue;
+        const f = rq.frame(id, s), h = Math.atan2(f.tx * dir, f.tz * dir), y = sampleGroundY(c.x, c.z, 0.5); carY = y;
+        carL = v.L; if (hitsStaticOrWater(c.x, c.z, h, y)) continue;
+        carL = v.L + 7; if (hitsTraffic(c.x, c.z, h)) continue;      // leave the cars around it room to react
+        best = { x: c.x, y, z: c.z, heading: h }; bestD = d;
+      }
+    }
+    carL = oL; carW = oW; carH = oH; carY = oY;
+    return best;
+  }
+
+  const restPitch = () => (spec.view === 'ride' ? -0.4 : 0);      // riders look down a little, so that the handlebar is in view
+  function setVehicle(id, color) {
+    spec = driveVehicle(id);
+    carKind = spec.id; carL = spec.L; carW = spec.W; carH = spec.H; carColor = color || spec.color;
+    car.applySpec({ vehicle: spec, model: ctx.traffic?.vehicleModels?.[spec.id] || null, color: carColor });
+    audio.setVoice(spec.voice);
+  }
+
+  /** put the player into another vehicle: on the same spot when it fits, else at the nearest free stretch of road */
+  function changeVehicle(id, color) {
+    const v = driveVehicle(id); if (!isDriving || Math.abs(speed) > 1) return false;
+    const old = { L: carL, W: carW, H: carH };
+    let spot = null;
+    if (v.L > old.L + 0.6 || v.W > old.W + 0.3) {
+      carL = v.L; carW = v.W; carH = v.H;
+      const inBay = reservedBay || claimed || claimedLandmark, onRoad = ctx.roadQuery?.onCarriageway(carX, carZ, 0, carY);
+      const fits = !(isLarge(v) && inBay && !onRoad) && !hitsStaticOrWater(carX, carZ, carHeading, carY) && !hitsTraffic(carX, carZ, carHeading);
+      carL = old.L; carW = old.W; carH = old.H;
+      if (!fits) {
+        spot = findRoadSpot(carX, carZ, v);
+        if (!spot) { notice(S('这里放不下这辆车，请开到宽一点的地方再换', 'No room for this vehicle here', 'ここには入りません。広い場所で替えてください')); return false; }
+      }
+    }
+    setVehicle(v.id, color);
+    if (spot) {
+      carX = spot.x; carY = spot.y; carZ = spot.z; carHeading = spot.heading; releaseReservedBay();
+      notice(S('车辆已停在旁边的路上', 'Your vehicle is waiting on the road nearby', '車両を近くの道路に用意しました'));
+    }
+    speed = steer = prevSpeed = idleOnRoadT = 0; camYawOffset = fpYawOffset = 0; fpPitchOffset = restPitch(); snapCam = true;
+    ctx.player.position.set(carX, carY, carZ);
+    car.setView(cameraMode === 'first');
+    if (!audio.muted) audio.startEngine();
+    updateCarTransform(0, 0); syncObstacle(); refreshUI();
+    return true;
+  }
+  function notice(text) { policeNoticeText = text; policeNoticeT = 4.5; }
+
   function releaseReservedBay() {
     if (reservedBay) ctx.traffic?.releaseBay?.(reservedBay);
     reservedBay = null;
@@ -496,6 +549,7 @@ export function buildDriving(ctx) {
     steer = 0;
 
     releaseReservedBay();
+    if (!isDriving && isLarge(spec)) reason = S('道路清障完成：大车已拖走，行车道恢复畅通', 'Road clearance complete: the large vehicle was towed away', 'レッカー移動完了：大型車を撤去しました');
     // If player was still sitting inside and forced-towed, relocate cleanly with car
     const spot = findNearestSafeParkingSpot(carX, carZ);
     if (!isDriving && claimed) {
@@ -504,6 +558,14 @@ export function buildDriving(ctx) {
       carActive = false;
       car.root.visible = false;
       syncObstacle();
+    } else if (isLarge(spec)) {
+      // too long for a bay: taken off the road, the driver is left on the pavement
+      if (isDriving) exitCar(true);
+      towCountdown = 0; releaseClaimedCar(); carActive = false; car.root.visible = false; syncObstacle();
+      audio.playPoliceChirp();
+      notice(S('大车不能停进停车位，已由清障车拖走', 'Too long for a parking bay: the vehicle was towed away', '駐車枠に入らないため、レッカー移動しました'));
+      refreshUI();
+      return;
     } else {
       const res = spot ? ctx.traffic?.reserveBay?.(spot.site.id) : null;
       if (res) {
@@ -543,7 +605,7 @@ export function buildDriving(ctx) {
   }
 
   // ---- Enter / Exit Driving Mode ----
-  function enterCar(cand) {
+  function enterCar(cand, pickId = null, pickColor = null) {
     if (!cand || isDriving || !ctx.player?.enabled) return false;
     if (ctx.transitRide?.isRiding || ctx.interior?.isInside || ctx.openInterior?.isInside) return false;
 
@@ -609,7 +671,8 @@ export function buildDriving(ctx) {
       policeNoticeT = 4.0;
     }
 
-    car.applySpec({ kind: carKind, color: carColor });
+    setVehicle(cand.vehicle || cand.model || carKind, carColor);
+    car.setView(cameraMode === 'first');
     car.root.visible = true;
     carActive = true;
     isDriving = true;
@@ -623,7 +686,7 @@ export function buildDriving(ctx) {
     // Align camera & mouse-look tracking
     camYawOffset = 0;
     fpYawOffset = 0;
-    fpPitchOffset = 0;
+    fpPitchOffset = restPitch();
     camPitch = 0.24;
     snapCam = true;
     lastPlayerYaw = ctx.player.getYaw();
@@ -640,6 +703,7 @@ export function buildDriving(ctx) {
     syncObstacle();
     audio.playDoor();
     audio.startEngine();
+    if (pickId) changeVehicle(pickId, pickColor);
     refreshUI();
     return true;
   }
@@ -686,6 +750,7 @@ export function buildDriving(ctx) {
     }
 
     audio.stopEngine();
+    car.setView(false);
     if (!silent) audio.playDoor();
 
     // Anti-gridlock check (AGENTS.md B9): parked on carriageway vs parking lot
@@ -729,9 +794,10 @@ export function buildDriving(ctx) {
     if (next === cameraMode) return cameraMode;
     cameraMode = next;
     fpYawOffset = 0;
-    fpPitchOffset = 0;
+    fpPitchOffset = restPitch();
     camYawOffset = 0;
     snapCam = true;
+    if (isDriving) car.setView(cameraMode === 'first');
     updateCameraNear();
     refreshUI();
     return cameraMode;
@@ -773,7 +839,8 @@ export function buildDriving(ctx) {
   }
 
   function stepPhysics(dt, elapsed) {
-    const k = (c) => ctx.player.keys.has(c);
+    const k = (c) => !picker?.isOpen && ctx.player.keys.has(c);
+    const ACCEL = spec.acc, BRAKE_DECEL = spec.brake, MAX_FWD = spec.vmax, WHEELBASE = spec.wb, maxRev = Math.min(MAX_REV, spec.vmax * 0.35);
     const throttleIn = (k('KeyW') || k('ArrowUp')) ? 1 : 0;
     const brakeIn = (k('KeyS') || k('ArrowDown')) ? 1 : 0;
     const handbrake = k('Space');
@@ -781,14 +848,14 @@ export function buildDriving(ctx) {
 
     // Longitudinal dynamics
     if (handbrake) {
-      if (Math.abs(speed) <= HANDBRAKE_DECEL * dt) speed = 0;
-      else speed -= Math.sign(speed) * HANDBRAKE_DECEL * dt;
+      if (Math.abs(speed) <= Math.min(HANDBRAKE_DECEL, BRAKE_DECEL * 1.35) * dt) speed = 0;
+      else speed -= Math.sign(speed) * Math.min(HANDBRAKE_DECEL, BRAKE_DECEL * 1.35) * dt;
     } else if (throttleIn) {
       if (speed < -0.2) speed = Math.min(0, speed + BRAKE_DECEL * dt);
       else speed = Math.min(MAX_FWD, speed + ACCEL * dt * (1 - Math.max(0, speed) / (MAX_FWD * 1.35)));
     } else if (brakeIn) {
       if (speed > 0.2) speed = Math.max(0, speed - BRAKE_DECEL * dt);
-      else speed = Math.max(-MAX_REV, speed - REV_ACCEL * dt);
+      else speed = Math.max(-maxRev, speed - Math.min(REV_ACCEL, ACCEL) * dt);
     } else {
       const drag = (COAST_DRAG + 0.012 * speed * speed) * dt;
       if (Math.abs(speed) <= drag) speed = 0;
@@ -796,7 +863,7 @@ export function buildDriving(ctx) {
     }
 
     // Speed-sensitive Ackermann steering
-    const maxSteer = 0.58 / (1 + Math.abs(speed) * 0.068);
+    const maxSteer = spec.lock / (1 + Math.abs(speed) * 0.068);
     const targetSteer = steerIn * maxSteer;
     const steerRate = steerIn !== 0 ? 5.2 : 7.5;
     steer += (targetSteer - steer) * (1 - Math.exp(-dt * steerRate));
@@ -855,9 +922,10 @@ export function buildDriving(ctx) {
     const gCenter = sampleGroundY(carX, carZ, carY);
     carY += (gCenter - carY) * (1 - Math.exp(-dt * 18));
     const sh = Math.sin(carHeading), ch = Math.cos(carHeading);
-    const gFront = sampleGroundY(carX + sh * 1.65, carZ + ch * 1.65, carY);
-    const gRear = sampleGroundY(carX - sh * 1.65, carZ - ch * 1.65, carY);
-    const targetSlope = Math.atan2(gRear - gFront, 3.3); // +X rotation pitches nose down when rear > front
+    const half = spec.wb * 0.62;
+    const gFront = sampleGroundY(carX + sh * half, carZ + ch * half, carY);
+    const gRear = sampleGroundY(carX - sh * half, carZ - ch * half, carY);
+    const targetSlope = Math.atan2(gRear - gFront, 2 * half); // +X rotation pitches nose down when rear > front
     roadPitch += (THREE.MathUtils.clamp(targetSlope, -0.28, 0.28) - roadPitch) * (1 - Math.exp(-dt * 10));
 
     // Suspension squat / dive & cornering roll
@@ -865,7 +933,8 @@ export function buildDriving(ctx) {
     prevSpeed = speed;
     const wantSuspPitch = THREE.MathUtils.clamp(-accelEst * 0.0055, -0.045, 0.045);
     const latAccel = speed * (speed / WHEELBASE) * Math.tan(steer);
-    const wantSuspRoll = THREE.MathUtils.clamp(-latAccel * 0.009, -0.065, 0.065);
+    const wantSuspRoll = spec.lean ? THREE.MathUtils.clamp(-Math.atan(latAccel / 9.8), -0.45, 0.45)   // riders lean into the turn
+      : THREE.MathUtils.clamp(latAccel * 0.009, -0.065, 0.065);
     suspPitch += (wantSuspPitch - suspPitch) * (1 - Math.exp(-dt * 9));
     suspRoll += (wantSuspRoll - suspRoll) * (1 - Math.exp(-dt * 9));
 
@@ -945,6 +1014,8 @@ export function buildDriving(ctx) {
     if (cameraMode === 'first') {
       // Driver eye in local car coordinates -> world coordinates
       car.getDriverEyeLocal(_eyeLocal);
+      const lean = spec.lean ? suspRoll : 0;      // on two wheels the head goes with the machine
+      if (lean) { _eyeLocal.x -= Math.sin(lean) * _eyeLocal.y; _eyeLocal.y *= Math.cos(lean); }
       const ex = carX + ch * _eyeLocal.x + sh * _eyeLocal.z;
       const ey = carY + _eyeLocal.y - _eyeLocal.z * Math.sin(roadPitch);
       const ez = carZ - sh * _eyeLocal.x + ch * _eyeLocal.z;
@@ -958,6 +1029,7 @@ export function buildDriving(ctx) {
         ey + Math.sin(lookPitch) * 12,
         ez + Math.cos(lookYaw) * cp * 12
       );
+      if (lean) camera.rotateZ(-lean * 0.6);
       snapCam = false;
       return;
     }
@@ -981,7 +1053,7 @@ export function buildDriving(ctx) {
     const cp = Math.cos(camPitch);
     _camDir.set(Math.sin(behindYaw) * cp, Math.sin(camPitch), Math.cos(behindYaw) * cp);
 
-    const baseDist = 7.2 + Math.min(2.2, Math.abs(speed) * 0.085);
+    const baseDist = 2.2 + carL * 1.06 + Math.min(2.2, Math.abs(speed) * 0.085);
     let wantDist = baseDist;
     const rayHit = Math.min(world.rayBoxes(_camTargetS.x, _camTargetS.y, _camTargetS.z, _camDir.x, _camDir.y, _camDir.z, wantDist + 0.5),
       rayGarages(_camTargetS, _camDir));
@@ -1003,6 +1075,7 @@ export function buildDriving(ctx) {
 
   // ---- Compact Non-Occluding UI (zero backdrop-filter, zero pulsing dots) ----
   const uiRoot = typeof document !== 'undefined' ? (document.getElementById('ui-root') || document.body) : null;
+  let picker = null, swapBtnEl = null;
   let promptEl = null, hudEl = null, toastEl = null;
   let speedValEl = null, gearValEl = null, camBtnEl = null, lightBtnEl = null, muteBtnEl = null;
   let lastPromptText = '', lastToastText = '';
@@ -1077,8 +1150,25 @@ export function buildDriving(ctx) {
     exitBtn.textContent = S('下车 [E]', 'Exit [E]', '降車 [E]');
     exitBtn.addEventListener('click', () => exitCar());
 
-    hudEl.append(speedWrap, camBtnEl, lightBtnEl, hornBtn, muteBtnEl, parkBtn, exitBtn);
+    swapBtnEl = document.createElement('button');
+    swapBtnEl.type = 'button';
+    swapBtnEl.style.cssText = btnCss;
+    swapBtnEl.addEventListener('click', () => openPicker());
+
+    picker = createVehiclePicker(uiRoot, {
+      onPick: (v, color) => { if (isDriving) changeVehicle(v.id, color); else if (canEnter()) enterCar(nearestCand, v.id, color); },
+      onClose: () => ctx.player.keys.clear(),
+    });
+
+    hudEl.append(speedWrap, swapBtnEl, camBtnEl, lightBtnEl, hornBtn, muteBtnEl, parkBtn, exitBtn);
     uiRoot.appendChild(hudEl);
+  }
+
+  const canEnter = () => nearestCand && nearestCand.dist <= (nearestCand.source === 'garage' ? GARAGE_ENTER_DIST : ENTER_DIST);
+  function openPicker() {
+    if (picker?.isOpen) { picker.hide(); return; }
+    if (isDriving && Math.abs(speed) > 1) { notice(S('停车后才能换车', 'Stop first to change vehicle', '停車してから替えてください')); return; }
+    if (isDriving || canEnter()) picker?.show(isDriving ? carKind : nearestCand.vehicle || nearestCand.model || nearestCand.kindName);
   }
 
   function refreshUI() {
@@ -1090,6 +1180,7 @@ export function buildDriving(ctx) {
       gearValEl.textContent = g;
       gearValEl.style.color = g === 'R' ? '#fbbf24' : '#38bdf8';
       gearValEl.style.borderColor = g === 'R' ? '#f59e0b' : '#38bdf8';
+      swapBtnEl.textContent = S(`${spec.name()} · 换车 [N]`, `${spec.name()} · change [N]`, `${spec.name()}・替える [N]`);
       camBtnEl.textContent = cameraMode === 'first'
         ? S('第一人称 [C]', '1st Person [C]', '一人称 [C]')
         : S('第三人称 [C]', '3rd Person [C]', '三人称 [C]');
@@ -1102,7 +1193,7 @@ export function buildDriving(ctx) {
     // Enter-car prompt
     let pText = '';
     if (!isDriving && ctx.player?.enabled && nearestCand && nearestCand.dist <= (nearestCand.source === 'garage' ? GARAGE_ENTER_DIST : ENTER_DIST)) {
-      const kLbl = (KIND_LABELS[nearestCand.kindName] || KIND_LABELS.sedan)();
+      const kLbl = kindLabel(nearestCand);
       const lot = typeof nearestCand.siteName === 'string' ? nearestCand.siteName : nameOf(nearestCand.siteName);
       pText = nearestCand.source === 'garage'
         ? S(`[E] 从${lot}取车驾驶`, `[E] Take car from ${lot}`, `[E] ${lot}から出庫して運転`)
@@ -1110,6 +1201,7 @@ export function buildDriving(ctx) {
           ? S(`[E] 继续驾驶这辆${kLbl}`, `[E] Drive this ${kLbl}`, `[E] この${kLbl}を運転`)
           : S(`[E] 驾驶这辆${kLbl}（${lot}）`, `[E] Drive ${kLbl} (${lot})`, `[E] この${kLbl}を運転（${lot}）`);
     }
+    if (pText) pText += S('　[N] 选别的车', '　[N] Choose another', '　[N] ほかの車');
     if (pText !== lastPromptText) {
       lastPromptText = pText;
       promptEl.textContent = pText;
@@ -1120,7 +1212,7 @@ export function buildDriving(ctx) {
     let tText = '';
     if (towCountdown > 0) {
       const sec = Math.ceil(towCountdown);
-      tText = S(
+      tText = isLarge(spec) ? S(`道路清障提示：车辆违停在行车道，${sec} 秒后拖走`, `Road Clearance: vehicle on carriageway — towed away in ${sec}s`, `レッカー警告：車道駐車を検知、${sec}秒後に撤去します`) : S(
         `道路清障提示：车辆违停在行车道，${sec} 秒后自动移回最近停车场（防止拥堵）`,
         `Road Clearance: vehicle on carriageway — towing to parking lot in ${sec}s`,
         `レッカー警告：車道駐車を検知、${sec}秒後に最寄りの駐車場へ移動します`
@@ -1160,6 +1252,8 @@ export function buildDriving(ctx) {
           e.stopImmediatePropagation();
           enterCar(nearestCand);
         }
+      } else if (c === 'KeyN') {
+        if (isDriving || canEnter()) { e.preventDefault(); openPicker(); }
       } else if (isDriving) {
         if (c === 'KeyC' || c === 'KeyG') {
           e.preventDefault();
@@ -1253,6 +1347,8 @@ export function buildDriving(ctx) {
       return cand ? enterCar(cand) : false;
     },
     enterCar,
+    changeVehicle,
+    vehicles: DRIVE_VEHICLES.map((v) => v.id),
     exit: () => exitCar(false),
     onPlayerLeave,
     setCameraMode,
@@ -1282,6 +1378,8 @@ export function buildDriving(ctx) {
       };
     },
     _car: car,
+    /** test hook: put the driven vehicle somewhere */
+    _place(x, z, heading) { carX = x; carZ = z; carY = sampleGroundY(x, z, 0.5); carHeading = heading; speed = steer = 0; snapCam = true; updateCarTransform(0, 0); syncObstacle(); },
   };
   ctx.driving = api;
   return api;

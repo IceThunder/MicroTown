@@ -5,6 +5,7 @@
 //  bottom-center grounded at y = 0.
 // =====================================================================
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { createDetailRig } from './driveRig.js';
 
 function addBox(list, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0, THREE) {
   const g = new THREE.BoxGeometry(w, h, d);
@@ -148,8 +149,10 @@ export function createDriveableCar(THREE, { drivingSide = 'right' } = {}) {
   root.visible = false;
 
   // Body pivot lets suspension pitch/roll cleanly without moving wheels vertically off ground
+  const legacy = new THREE.Group();        // the drawn car: seen from inside, and everywhere when the detailed models could not be loaded
+  root.add(legacy);
   const chassis = new THREE.Group();
-  root.add(chassis);
+  legacy.add(chassis);
 
   // Driver lateral sign: in right-hand traffic driver sits on LEFT (+X); in left-hand traffic on RIGHT (-X)
   const driverSign = drivingSide === 'left' ? -1 : 1;
@@ -453,7 +456,7 @@ export function createDriveableCar(THREE, { drivingSide = 'right' } = {}) {
     rim.userData.noCollide = true;
     spinGrp.add(tire, rim);
     steerGrp.add(spinGrp);
-    root.add(steerGrp);
+    legacy.add(steerGrp);
     return { steerGrp, spinGrp };
   }
 
@@ -477,8 +480,29 @@ export function createDriveableCar(THREE, { drivingSide = 'right' } = {}) {
   let wheelSpin = 0;
   let curScaleX = 1, curScaleY = 1, curScaleZ = 1;
 
-  function applySpec({ kind = 'sedan', color = [0.9, 0.91, 0.93] } = {}) {
+  const shellParts = [paintMesh, trimMesh, chromeMesh, frontPlate, rearPlate, glassMesh, headMesh, tailMesh, revMesh, hazMesh, suvRack, ...Object.values(wheels).map((w) => w.steerGrp)];
+  const eye = new THREE.Vector3(), rig = createDetailRig(THREE, { headMat, tailMat, revMat, hazardMat });
+  root.add(rig.root);
+  let spec = null, inside = false;
+  /** outside: the detailed body; inside: the drawn interior (cars), dashboard and seats (vans, trucks) or the rider's view (bikes) */
+  function setView(first) {
+    inside = first;
+    const detailed = rig.ready, ride = spec?.view === 'ride';
+    rig.root.visible = detailed && (!first || ride);
+    legacy.visible = !detailed || (first && !ride);
+    const shell = !detailed || spec?.view === 'car';
+    for (const m of shellParts) m.visible = shell && (m !== suvRack || spec?.id === 'suv');
+  }
+
+  function applySpec({ vehicle, model = null, color = [0.9, 0.91, 0.93] } = {}) {
+    spec = vehicle;
+    const kind = vehicle.id === 'kei' ? 'kei' : vehicle.id.startsWith('suv') ? 'suv' : 'sedan';
     paintMat.color.setRGB(color[0], color[1], color[2]);
+    rig.set(vehicle, model, color);
+    legacy.position.set(0, 0, 0);
+    eye.set(driverSign * vehicle.eye[0], vehicle.eye[1], vehicle.eye[2]);
+    beamMesh.position.z = vehicle.L * 0.5 + 7.7;
+    beamMesh.scale.x = Math.min(1, vehicle.W / 1.4);
     if (kind === 'kei') {
       curScaleX = 0.84; curScaleY = 1.04; curScaleZ = 0.76;
       suvRack.visible = false;
@@ -489,7 +513,10 @@ export function createDriveableCar(THREE, { drivingSide = 'right' } = {}) {
       curScaleX = 1.0; curScaleY = 1.0; curScaleZ = 1.0;
       suvRack.visible = false;
     }
-    root.scale.set(curScaleX, curScaleY, curScaleZ);
+    if (!rig.ready && vehicle.view !== 'car') { curScaleX = vehicle.W / 1.84; curScaleY = vehicle.H / 1.46; curScaleZ = vehicle.L / 4.66; }
+    if (rig.ready && vehicle.view === 'cab') { curScaleX = curScaleY = curScaleZ = 1; legacy.position.set(eye.x - driverSign * 0.40, eye.y - 1.18, eye.z + 0.14); }
+    legacy.scale.set(curScaleX, curScaleY, curScaleZ);
+    setView(inside);
   }
 
   function updateVisuals({
@@ -516,6 +543,8 @@ export function createDriveableCar(THREE, { drivingSide = 'right' } = {}) {
     wheels.rl.spinGrp.rotation.x = wheelSpin;
     wheels.rr.spinGrp.rotation.x = wheelSpin;
 
+    rig.update(speed * dt, steer, pitch, roll, lightsOn, braking, reversing, hazard);
+
     // Steering wheel rotates counter-clockwise (-Z) when turning left (+steer)
     steerWheel.rotation.z = -steer * 3.6;
 
@@ -530,7 +559,7 @@ export function createDriveableCar(THREE, { drivingSide = 'right' } = {}) {
     beamMat.opacity = lightsOn ? (0.28 + 0.55 * nightFactor) : 0;
 
     // Brake & tail lights
-    const tl = braking ? (2.6 + 4.2 * nightFactor) : lightsOn ? (0.85 + 1.8 * nightFactor) : 0.42;
+    const tl = braking ? (1.3 + 5.5 * nightFactor) : lightsOn ? (0.85 + 1.8 * nightFactor) : 0.42;
     tailMat.color.setRGB(tl, tl * 0.08, tl * 0.06);
 
     // Reverse lights
@@ -550,18 +579,19 @@ export function createDriveableCar(THREE, { drivingSide = 'right' } = {}) {
 
   /** Local driver eye position (accounting for vehicle scale & drivingSide) */
   function getDriverEyeLocal(out) {
-    return out.set(driverSign * 0.40 * curScaleX, 1.18 * curScaleY, -0.14 * curScaleZ);
+    return spec && spec.view !== 'car' && rig.ready ? out.copy(eye) : out.set(driverSign * 0.40 * curScaleX, 1.18 * curScaleY, -0.14 * curScaleZ);
   }
 
   /** Local seat center for third-person look target */
   function getTargetLocal(out) {
-    return out.set(0, 1.12 * curScaleY, 0.25 * curScaleZ);
+    return out.set(0, spec ? Math.max(1.0, spec.H * 0.72) : 1.12, 0.25);
   }
 
   return {
     root,
     driverSign,
     applySpec,
+    setView,
     updateVisuals,
     getDriverEyeLocal,
     getTargetLocal,
