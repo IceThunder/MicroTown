@@ -1277,21 +1277,35 @@ export async function buildTraffic(ctx) {
     vMode[i] = MD_MERGE;
     if (st.r >= 0) { rHasLC[st.r * 2] = 1; rHasLC[st.r * 2 + 1] = 1; }
   }
-  // can a car pull out of the driveway onto the kerb lane right now? (time gap behind, room ahead)
-  function laneGapOK(st) {
+  // Car park exits. A car that has waited at the mouth for EXIT_ASK s asks for a gap: the next driver on the kerb lane who can brake gently stops
+  // short of the mouth (yieldS = stop line per lane) and lets one car out. EXIT_HOLD bounds the wait of the lane
+  // (it only counts while the road ahead is clear: in a standing queue nobody loses anything), EXIT_REST is the pause after it.
+  const EXIT_ASK = 4, EXIT_HOLD = 20, EXIT_REST = 6, EXIT_LINE = 4.5;
+  const yieldS = new Float32Array(NK).fill(1e9), yieldN = new Float32Array(NK).fill(1e9);      // this frame / asked for the next one
+  // way in = way out: cars go in or out, never both at a time
+  const oneMouth = (st) => st.es - st.s < 8;
+  // a long vehicle waits further back so that its nose stays off the kerb lane
+  const exitBack = (i) => Math.max(0, 0.5 * vLen[i] - 2.5);
+  // can car i pull out of the driveway onto the kerb lane right now? (time gap behind, room ahead)
+  function laneGapOK(st, i) {
     const key = laneKey(st.r, st.d, st.lane);
-    if (pendTo[key] && st.es < 40) return false;
-    for (let p = bucket[key]; p < bucket[key + 1]; p++) {
-      const j = order[p], sj = vS[j];
-      if (sj > st.es - 9 - 2.4 * vV[j] && sj < st.es + 10) return false;
+    if (pendTo[key] && st.es - trOut(st.r, st.d) < 14 && st.exT < 3 * EXIT_ASK) return false;
+    for (let cz = gCell(st.elz, -1), cz1 = gCell(st.elz, 1); cz <= cz1; cz++) for (let cx = gCell(st.elx, -1), cx1 = gCell(st.elx, 1); cx <= cx1; cx++) {
+      for (let j = gHead[cz * GC + cx]; j >= 0; j = gNext[j]) if (j !== i && vMode[j] === MD_MERGE && (qX[j] - st.elx) ** 2 + (qZ[j] - st.elz) ** 2 < 14 * 14) return false;   // the exit next door goes first
     }
-    return true;
+    let ok = true; st.jam = false;
+    const ahead = st.es + 6 + 0.5 * vLen[i] + 0.4;
+    for (let p = bucket[key]; p < bucket[key + 1]; p++) {
+      const j = order[p], h = 0.5 * vLen[j], v = vV[j];
+      if (vS[j] + h > st.es - EXIT_LINE - (v < 0.5 ? 0 : 2 + 2.4 * v) && vS[j] - h < ahead) { if (vS[j] > st.es) st.jam = true; ok = false; }
+    }
+    return ok;
   }
   function releaseAnim(i) { animStack[animFreeN++] = vAnim[i]; vAnim[i] = -1; }
   // advance a scripted drive; sets the pose (pX..)
   function animate(i, dt) {
     const slot = vAnim[i], b = slot * ANIM_PTS, n = animN[slot], md = vMode[i];
-    const total = animC[b + n - 1], S0 = vAnimS[i];
+    const total = animC[b + n - 1] - (md === MD_EXITA ? exitBack(i) : 0), S0 = vAnimS[i];
     let vt = md === MD_ENTER ? 5.0 : md === MD_EXITA ? 5.0 : 5.5;
     if (md === MD_ENTER && total - S0 < 6) vt = Math.max(1.2, vt * (total - S0) / 6);
     let v = vV[i];
@@ -1302,7 +1316,7 @@ export async function buildTraffic(ctx) {
     if (md === MD_EXITA) {                         // the mouth is taken by another exiting car: stop 6 m short instead of stacking on it
       const ow = sites[vCur[i]].exitCar;
       if (ow >= 0 && ow !== i && S > total - 6) { S = Math.max(S0, Math.min(S, total - 6)); v = 0; vV[i] = 0; }
-      else if (ow < 0 && S > total - 6) sites[vCur[i]].exitCar = i;      // claim the mouth before arriving at it
+      else if (ow < 0 && S > total - 6) { sites[vCur[i]].exitCar = i; sites[vCur[i]].exT = 0; }      // claim the mouth before arriving at it
     }
     vAnimS[i] = S;
     let k = vAnimK[i];
@@ -1352,8 +1366,15 @@ export async function buildTraffic(ctx) {
     const md = vMode[i];
     if (md === MD_EXITW) {
       const st = sites[vCur[i]];
-      if (st.exitCar < 0) st.exitCar = i;
-      if (st.exitCar === i && animFreeN > 0 && laneGapOK(st)) { startMerge(i, st); animate(i, dt); return; }
+      if (st.exitCar < 0) { st.exitCar = i; st.exT = 0; }
+      if (st.exitCar === i) {
+        if (animFreeN > 0 && laneGapOK(st, i)) { startMerge(i, st); animate(i, dt); return; }
+        if (st.exT <= EXIT_ASK || !st.jam) st.exT += dt;
+        if (st.exT > EXIT_ASK) {
+          if (st.exT > EXIT_ASK + EXIT_HOLD) st.exT = EXIT_ASK - EXIT_REST;
+          else { const key = laneKey(st.r, st.d, st.lane); yieldN[key] = Math.min(yieldN[key], st.es - EXIT_LINE); }
+        }
+      }
       vV[i] = 0;
       pX = qX[i]; pZ = qZ[i]; pS = qHx[i]; pC = qHz[i]; pY = siteY(st, pX, pZ);
       return;
@@ -1380,6 +1401,8 @@ export async function buildTraffic(ctx) {
       if (spawnBudget <= 0 || nDrive >= driveCap()) return;
       const anim = st.vis && animFreeN > 0 && (((st.x - camP.x) ** 2 + (st.z - camP.z) ** 2) < ANIM_R * ANIM_R) && vBay[i] >= 0;
       if (!anim && st.exitCar >= 0) return;                       // one car at a time in the driveway
+      if (oneMouth(st) && (st.ent > 0 || st.outN > 0 || simT - st.wantIn < 2)) return;   // somebody is turning in, waits to do so, or is on the way out
+      st.outN++;
       spawnBudget--;
       if (anim) {
         const b = vBay[i];
@@ -1393,8 +1416,9 @@ export async function buildTraffic(ctx) {
         vMode[i] = MD_EXITA; vV[i] = 0; vAct[i] = 1;
       } else {
         leaveSite(i, st);
-        st.exitCar = i;
-        qX[i] = st.emx; qZ[i] = st.emz; qHx[i] = -st.nx; qHz[i] = -st.nz;
+        st.exitCar = i; st.exT = 0;
+        const back = Math.max(0, 0.5 * DIM[vKind[i]].L - 2.5);
+        qX[i] = st.emx + st.nx * back; qZ[i] = st.emz + st.nz * back; qHx[i] = -st.nx; qHz[i] = -st.nz;
         if (st.portal && animFreeN > 0 && ((st.x - camP.x) ** 2 + (st.z - camP.z) ** 2) < ANIM_R * ANIM_R) {   // comes up out of the garage
           rawP[0] = st.ex; rawP[1] = st.ez; rawP[2] = st.emx; rawP[3] = st.emz;
           qX[i] = st.ex; qZ[i] = st.ez;
@@ -1446,7 +1470,7 @@ export async function buildTraffic(ctx) {
   // ---- initial population: homes, jobs, a day of schedule fast-forwarded to "now" ----
   function initManaged() {
     for (const st of sites) {
-      st.exitCar = -1; st.occ = 0; st.ent = 0; st.qn = 0;
+      st.exitCar = -1; st.exT = 0; st.jam = false; st.outN = 0; st.wantIn = -99; st.occ = 0; st.ent = 0; st.qn = 0;
       if (st.nBays) {
         st.bayCar = new Int32Array(st.nBays).fill(-1); st.free = new Int16Array(st.nBays);
         for (let b = 0; b < st.nBays; b++) st.free[b] = b;
@@ -1875,6 +1899,8 @@ export async function buildTraffic(ctx) {
         if (j === i || gStamp[j] === stampNo || j === vIgn[i]) continue;
         if (Math.abs(qY[i] - qY[j]) > LV_DY) continue;                       // another level (deck over a boulevard, ramp over a street)
         gStamp[j] = stampNo;
+        if ((vMode[j] === MD_EXITW || vMode[j] === MD_EXITA) && vInTurn[i] === 0) continue;   // stands off the road at a car park exit: no reason to stop (the hard guard still applies)
+        if (vMode[j] >= MD_ENTER && vMode[j] <= MD_MERGE && vInTurn[i] === 0 && (qX[j] - qX[i]) * hxi + (qZ[j] - qZ[i]) * hzi < 0) continue;   // turning in or out behind us: it waits for us
         if (vInTurn[i] === 0 && vInTurn[j] === 0 && vRoad[i] === vRoad[j] && vDir[i] === vDir[j] && vLatD[i] === 0 && vLatD[j] === 0 && vMode[j] === 0) continue;   // same road and direction, both straight: the same lane is car-following (IDM leader), neighbouring lanes never conflict (junction exits are handled by boxConflict, the hard guard by moveBlocked)
         const bj = j * PK;
         if (followsMe(i, j)) continue;
@@ -2329,7 +2355,13 @@ export async function buildTraffic(ctx) {
     }
     rHasLC.set(rHasBlk);
     { let n = 0; for (let a = 0; a < lcN; a++) { const j = lcList[a]; if (vLatD[j] !== 0 && vAct[j] && !vInTurn[j]) { lcList[n++] = j; rHasLC[vRoad[j] * 2 + (vDir[j] > 0 ? 0 : 1)] = 1; } } lcN = n; }
+    yieldS.set(yieldN); yieldN.fill(1e9);
+    for (let k = 0; k < sites.length; k++) {
+      const st = sites[k], e = st.exitCar;
+      if (e >= 0 && (!vAct[e] || vCur[e] !== st.id || vMode[e] < MD_EXITA || vMode[e] > MD_MERGE)) st.exitCar = -1;      // the car was taken off the streets
+    }
     sweep(dtF);                            // parked / abstract / outside cars: departures, arrivals, city entries
+    for (let k = 0; k < sites.length; k++) sites[k].outN = 0;      // counted again below
     const par = frameNo & 1;               // paths and probes refresh every other frame per vehicle
     const farR = FAR_SLOW * (ctx.lod ? ctx.lod.scale : 1), farR2 = farR * farR;
     const camX = camPos.x, camY = camPos.y, camZ = camPos.z;
@@ -2339,7 +2371,7 @@ export async function buildTraffic(ctx) {
       const md = vMode[i];
       if (md >= MD_ENTER && md <= MD_MERGE) {
         const sid = md === MD_ENTER ? vSite[i] : vCur[i];
-        if (sid >= 0) { const sr = sites[sid].r; if (sr >= 0) { rHasLC[sr * 2] = 1; rHasLC[sr * 2 + 1] = 1; } }
+        if (sid >= 0) { if (md !== MD_ENTER) sites[sid].outN++; const sr = sites[sid].r; if (sr >= 0) { rHasLC[sr * 2] = 1; rHasLC[sr * 2 + 1] = 1; } }
       } else if (md === 0 && !vInTurn[i] && (vLatD[i] !== 0 || vDw[i] > 0)) {
         rHasLC[vRoad[i] * 2 + (vDir[i] > 0 ? 0 : 1)] = 1;
       }
@@ -2502,10 +2534,11 @@ export async function buildTraffic(ctx) {
               if (vLane[i] !== st.lane && dD < 45) { flow.missLane++; retarget(i, st, 0); }   // wrong lane: cannot turn in, go round
               else {
                 if (vRes[i] === 0) {
-                  const full = fullSite(st);
-                  if (dD < 4.5 && v < 6 && !full) { st.ent++; vRes[i] = 1; leaveQueue(i, st); }
+                  const one = oneMouth(st), full = fullSite(st);
+                  if (one && !full && st.outN > 0 && dD < 25) st.wantIn = simT;
+                  if (one ? dD < 16 && !full && st.outN === 0 : dD < 4.5 && v < 6 && !full) { st.ent++; vRes[i] = 1; leaveQueue(i, st); }
                   else {
-                    siteTerm = idmTerm(v, Math.max(0.05, dD + 0.8), 0);          // roll up to the driveway
+                    siteTerm = idmTerm(v, Math.max(0.05, one ? st.es - EXIT_LINE + 1 - s - hl : dD + 0.8), 0);          // roll up to the driveway; stop short of it where cars also come out
                     if (full && v < 0.4) {                                       // standing in the entrance queue
                       if (!vQ[i]) { vQ[i] = 1; vQT[i] = 0; st.qn++; vPat[i] = PAT_MIN + rng() * (PAT_MAX - PAT_MIN); if (st.qn > QMAX) vPat[i] = Math.min(vPat[i], 10); }
                       if ((vQT[i] += dt) > vPat[i]) retarget(i, st, 1);
@@ -2534,6 +2567,12 @@ export async function buildTraffic(ctx) {
         } else if (dNode < 40) {
           const tm = turnSrc[laneKey(r, d, vLane[i])];
           if (tm < 1e8) term = idmTerm(v, (len - trIn(r, d) + tm) - s - hl - 3, 4); // car ahead still leaving the lane
+        }
+
+        const yl = yieldS[laneKey(r, d, vLane[i])];
+        if (yl < 1e8) {                        // let a car out of the car park ahead, if a gentle stop is enough
+          const gap = yl - s - hl;
+          if (gap > -0.3 && gap < 30 && v * v < 5 * Math.max(gap, 0.05)) { const t3 = idmTerm(v, gap + IDM_S0 - 0.5, 0); if (t3 < term) term = t3; }
         }
 
         // --- junction control: signal stop line / full target lane ---
@@ -2914,7 +2953,9 @@ export async function buildTraffic(ctx) {
             const dx = qX[j] - qX[i], dz = qZ[j] - qZ[i]; if (dx * dx + dz * dz > 100) continue;
             nb.push(`${KD[vKind[j]][0]}#${j} m${vMode[j]} d${Math.hypot(dx, dz).toFixed(1)} proj${(dx * qHx[i] + dz * qHz[i]).toFixed(1)} gap${obbGap(qX[i], qZ[i], qHx[i], qHz[i], vLen[i], vWid[i], qX[j], qZ[j], qHx[j], qHz[j], vLen[j], vWid[j]).toFixed(2)}`);
           }
-          o.push({ i, mode: vMode[i], site: vMode[i] === MD_ENTER ? vSite[i] : vCur[i], animS: +vAnimS[i].toFixed(1), nb });
+          const st = sites[vMode[i] === MD_ENTER ? vSite[i] : vCur[i]], key = laneKey(st.r, st.d, st.lane), lane = [];
+          for (let p = bucket[key]; p < bucket[key + 1]; p++) { const j = order[p]; if (Math.abs(vS[j] - st.es) < 25) lane.push(`${KD[vKind[j]][0]} ds${(vS[j] - st.es).toFixed(1)} v${vV[j].toFixed(1)}`); }
+          o.push({ len: +rLen[st.r].toFixed(0), es: +st.es.toFixed(0), trOut: +trOut(st.r, st.d).toFixed(0), pend: pendTo[key], anims: animFreeN, own: st.exitCar === i, exT: +st.exT.toFixed(1), yl: yieldN[key] < 1e8, lane, i, mode: vMode[i], site: vMode[i] === MD_ENTER ? vSite[i] : vCur[i], animS: +vAnimS[i].toFixed(1), nb });
         }
         return o;
       },
