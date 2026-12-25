@@ -1,4 +1,5 @@
 // Shared helpers for roads / bridges / railway: geometry buffer, textures, materials, intersection layout.
+import { mulberry32 } from '../core/rng.js';
 import * as THREE from 'three';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -90,11 +91,11 @@ function canvasTex(w, h, draw, opts = {}) {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = opts.aniso ?? 8;
   return t;
 }
-function noise(g, w, h, n, a, spread) {
+function noise(random, g, w, h, n, a, spread) {
   for (let i = 0; i < n; i++) {
-    const v = 128 + (Math.random() - 0.5) * spread;
+    const v = 128 + (random() - 0.5) * spread;
     g.fillStyle = `rgba(${v},${v},${v},${a})`;
-    g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2);
+    g.fillRect(random() * w, random() * h, 1 + random() * 2, 1 + random() * 2);
   }
 }
 
@@ -103,29 +104,30 @@ const cache = new WeakMap();
 export function getShared(ctx) {
   if (cache.has(ctx)) return cache.get(ctx);
   const aniso = Math.min(8, ctx.renderer.capabilities.getMaxAnisotropy());
+  const random = mulberry32(1758);
   const asphaltTex = canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#4a4d51'; g.fillRect(0, 0, w, h);
-    noise(g, w, h, 5000, 0.35, 90);
-    for (let i = 0; i < 6; i++) { g.strokeStyle = 'rgba(20,20,22,0.25)'; g.lineWidth = 1; g.beginPath(); const x = Math.random() * w, y = Math.random() * h; g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 80, y + (Math.random() - 0.5) * 80); g.stroke(); }
+    g.fillStyle = '#414850'; g.fillRect(0, 0, w, h);
+    noise(random, g, w, h, 7800, 0.26, 125);
+    for (let i = 0; i < 6; i++) { g.strokeStyle = 'rgba(20,20,22,0.25)'; g.lineWidth = 1; g.beginPath(); const x = random() * w, y = random() * h; g.moveTo(x, y); g.lineTo(x + (random() - 0.5) * 80, y + (random() - 0.5) * 80); g.stroke(); }
   }, { aniso });
   const pavingTex = canvasTex(256, 256, (g, w, h) => {
     g.fillStyle = '#b4b1aa'; g.fillRect(0, 0, w, h);
     const n = 4, s = w / n;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const v = 168 + Math.random() * 22; g.fillStyle = `rgb(${v},${v - 2},${v - 8})`; g.fillRect(i * s + 1.5, j * s + 1.5, s - 3, s - 3);
+      const v = 168 + random() * 22; g.fillStyle = `rgb(${v},${v - 2},${v - 8})`; g.fillRect(i * s + 1.5, j * s + 1.5, s - 3, s - 3);
     }
-    noise(g, w, h, 1500, 0.15, 60);
+    noise(random, g, w, h, 1500, 0.15, 60);
   }, { aniso });
   const concreteTex = canvasTex(128, 128, (g, w, h) => {
-    g.fillStyle = '#b8b7b2'; g.fillRect(0, 0, w, h); noise(g, w, h, 1800, 0.22, 50);
+    g.fillStyle = '#b8b7b2'; g.fillRect(0, 0, w, h); noise(random, g, w, h, 1800, 0.22, 50);
     g.fillStyle = 'rgba(60,60,60,0.25)'; g.fillRect(0, h - 2, w, 2); g.fillRect(w - 2, 0, 2, h);
   }, { aniso });
   const dashTex = canvasTex(128, 4, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 48, h); }, { clampT: true, aniso });
   const zebraTex = canvasTex(32, 4, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 16, h); }, { clampT: true, aniso });
   const mark = (map) => new THREE.MeshLambertMaterial({ map, transparent: true, depthWrite: false, vertexColors: true });
   const S = {
-    asphalt: new THREE.MeshStandardMaterial({ map: asphaltTex, vertexColors: true, roughness: 0.93, metalness: 0 }),
-    paving: new THREE.MeshStandardMaterial({ map: pavingTex, vertexColors: true, roughness: 0.9, metalness: 0 }),
+    asphalt: new THREE.MeshStandardMaterial({ map: asphaltTex, bumpMap: asphaltTex, bumpScale: 0.025, vertexColors: true, roughness: 0.73, metalness: 0 }),
+    paving: new THREE.MeshStandardMaterial({ map: pavingTex, bumpMap: pavingTex, bumpScale: 0.018, vertexColors: true, roughness: 0.86, metalness: 0 }),
     concrete: new THREE.MeshStandardMaterial({ map: concreteTex, vertexColors: true, roughness: 0.88, metalness: 0 }),
     steel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.5 }),
     dash: mark(dashTex), zebra: mark(zebraTex),
