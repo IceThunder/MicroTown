@@ -37,6 +37,10 @@ export const VEHICLE_MODELS = {
   fireEngine: { parked: true, rough: 0.35, metal: 0.15, lamp: { y: 1.42, z: 4.05, w: 0.85, ty: 1.1, tz: 4.1, tw: 0.95 } },
   coach: { parked: true, rough: 0.35, metal: 0.1, lamp: { y: 0.76, z: 5.62, w: 0.9, ty: 1.2, tz: 5.8, tw: 1.0 }, mirror: true },
   forklift: { parked: true, rough: 0.55, metal: 0.05, lamp: { y: 2.0, z: 0.6, w: 1.0, ty: 1.2, tz: 1.68, tw: 0.8 } },
+  // two-wheelers without a rider (racks, sheds); the player rides off on the model with a rider
+  scooterP: { parked: true, rough: 0.4, metal: 0.15, lamp: { y: 0.9, z: 0.6, w: 0.1, ty: 0.7, tz: 0.8, tw: 0.1 } },
+  bikeP: { parked: true, rough: 0.5, metal: 0.2, lamp: { y: 0.8, z: 0.7, w: 0.1, ty: 0.6, tz: 0.8, tw: 0.1 } },
+  ebikeP: { parked: true, rough: 0.45, metal: 0.25, lamp: { y: 0.8, z: 0.7, w: 0.1, ty: 0.6, tz: 0.8, tw: 0.1 } },
 };
 
 /** soft sky / horizon / ground picture reflected by paint and glass (no scene environment map exists) */

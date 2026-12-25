@@ -241,6 +241,22 @@ const MODELS = {
     file: 'forklift.glb', L: 3.4, wheels: [], tris: [20000, 2400, 260],
     paint(c) { const m = step(0.15, 0.3, c.r - c.b); return m > 0 ? [m, ...grey(Math.min(1, c.r / 0.88)).slice(1)] : [0, c.r, c.g, c.b]; },
   },
+  // two-wheelers without a rider, for racks and sheds
+  scooterP: {
+    file: 'modern-commuter-scooter.glb', L: 1.85, wheels: [[0.66, 0.29], [-0.6, 0.29]], tris: [12000, 1300, 220],
+    paint(c) {      // grey body = paint; the blue badge on the front shield is painted over
+      if (c.b > c.r + 0.12 && c.z > 0.3) return [1, ...grey(0.85).slice(1)];
+      const m = c.wheel ? 0 : step(0.16, 0.28, c.l) * (1 - step(0.2, 0.32, c.sat)) * (c.h < 0.84 ? 1 : 0); return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.5)).slice(1)] : [0, c.r, c.g, c.b];
+    },
+  },
+  bikeP: {        // black frame -> paint, tyres, saddle and basket stay
+    file: 'city-commuter-bicycle.glb', turn: true, L: 1.76, wheels: [[0.56, 0.39], [-0.56, 0.39]], tris: [12000, 1400, 260],
+    paint(c) { const m = c.wheel || c.h > 0.8 || c.sat > 0.35 ? 0 : 1 - step(0.2, 0.32, c.l); return m > 0 ? [m, ...grey(Math.min(1, 0.55 + c.l * 1.6)).slice(1)] : [0, c.r, c.g, c.b]; },
+  },
+  ebikeP: {
+    file: 'electric-bike.glb', L: 1.8, wheels: [[0.56, 0.39], [-0.56, 0.39]], tris: [12000, 1400, 260],
+    paint(c) { const m = c.wheel || c.sat > 0.3 ? 0 : step(0.24, 0.36, c.l); return m > 0 ? [m, ...grey(Math.min(1, c.l / 0.62)).slice(1)] : [0, c.r, c.g, c.b]; },
+  },
 };
 
 async function read(file) {

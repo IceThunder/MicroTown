@@ -139,6 +139,7 @@ export function buildStreetProps(ctx) {
     if ((b.role === 'pier' || b.role === 'wall' || b.role === 'rail' || b.role === 'lrtPier') && b.y0 < 3.5 && b.y1 > 0.2) addKeep({ x0: b.minX, x1: b.maxX, z0: b.minZ, z1: b.maxZ }, 0.6);
   }
   try { for (const r of metroEntranceRects(plan)) addKeep(r, 1); for (const r of HOLLOW_S4_KEEPOUT) addKeep(r, 1); } catch (e) { console.warn('[streetProps] trench keep-out', e); }
+  for (const { gate: g } of ctx.carParks || []) addKeep({ x0: g.minX, x1: g.maxX, z0: g.minZ, z1: g.maxZ }, 0.3);      // gates of the multi-storey car parks
   let nLanes = 0;
   for (const doors of hollowShopLots(plan).values()) for (const d of doors) {
     const o = LANE_OUT[d.facing] || LANE_OUT.south, ex = d.x + o[0] * LANE_D, ez = d.z + o[1] * LANE_D, W = LANE_W / 2;

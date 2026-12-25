@@ -146,41 +146,6 @@ export function convenienceStore(k, L) {
   k.box(-w / 2 + 3, PAD, d / 2 - 9, 0.8, 1.7, 0.6, 0xd24a2a); // vending machine
 }
 
-// ---------------- Parking garage ----------------
-export function parkingGarage(k, L) {
-  const { w, d } = L;
-  const fl = Math.max(3, Math.min(8, L.floors || 6)), fh = 3.0;
-  pad(k, L, 0xbbb8ae);
-  const bw = w - 6, bd = d - 6;
-  const body = 0xd8d4c8, dark = 0x8d8a82;
-  for (let i = 0; i < fl; i++) {
-    const y = PAD + i * fh;
-    k.box(0, y + fh - 0.35, 0, bw, 0.35, bd, body, 0, 0xa8a59c);
-    // parapet band with gaps (louvers) on each side
-    k.box(0, y + 0.0, bd / 2 - 0.15, bw, 1.05, 0.3, body); k.box(0, y + 0.0, -bd / 2 + 0.15, bw, 1.05, 0.3, body);
-    k.box(bw / 2 - 0.15, y, 0, 0.3, 1.05, bd, body); k.box(-bw / 2 + 0.15, y, 0, 0.3, 1.05, bd, body);
-    // dark void between slabs (recessed look)
-    k.box(0, y + 1.05, 0, bw - 0.5, fh - 1.4, bd - 0.5, 0x3a3c3e);
-    // cars
-    const cols = Math.floor((bw - 4) / 2.5);
-    for (let r = 0; r < 2; r++) for (let c = 0; c < cols; c++) if (k.rng() < 0.55)
-      k.car(-(cols - 1) * 1.25 + c * 2.5, (r ? 1 : -1) * 6.5, r ? Math.PI : 0, null, 'car', y + 0.3);
-  }
-  // roof deck cars
-  const ty = PAD + fl * fh;
-  k.box(0, ty - 0.35, 0, bw, 0.35, bd, body);
-  const cols = Math.floor((bw - 4) / 2.5);
-  for (let r = 0; r < 2; r++) for (let c = 0; c < cols; c++) if (k.rng() < 0.6) k.car(-(cols - 1) * 1.25 + c * 2.5, (r ? 1 : -1) * 6.5, r ? Math.PI : 0, null, 'car', ty);
-  k.box(0, ty - 0.35, bd / 2 - 0.15, bw, 1.2, 0.3, body); k.box(0, ty - 0.35, -bd / 2 + 0.15, bw, 1.2, 0.3, body);
-  k.box(bw / 2 - 0.15, ty - 0.35, 0, 0.3, 1.2, bd, body); k.box(-bw / 2 + 0.15, ty - 0.35, 0, 0.3, 1.2, bd, body);
-  // columns
-  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) k.box(i * bw / 4, PAD, j * bd / 4, 0.7, fl * fh, 0.7, dark);
-  k.box(bw / 2 - 3, PAD, -bd / 2 + 3, 5, fl * fh + 3, 5, 0xc4c0b4);                // stair/elevator tower
-  k.sign('P', L.jp, 'p', 0, ty + 2.8, bd / 2 - 0.1, 20, 2.5, 0, true);
-  k.sign('P', '', 'p', 0, PAD + fh * 0.6 + 0.5, bd / 2 + 0.2, 8, 1, 0, false);
-  k.box(0, PAD, bd / 2 + 1.5, 6, 0.6, 3, 0x6c6e72);
-}
-
 // ---------------- Surface parking lot ----------------
 export function parkingLot(k, L) {
   const { w, d } = L;

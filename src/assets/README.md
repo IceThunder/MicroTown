@@ -50,5 +50,6 @@ ctx.assets.add(kind, x, y, z, { ry, h | s, tint, solid });
 - 原文件车头朝后的写 `turn: true`；一款车由几个源文件拼成的写 `parts`（见 `semi`）。车比旧方块车高、又有顶灯的，在 `VEHICLE_MODELS` 写 `roofY`。
 - `cut` 去掉源模型的一部分（电动车 = 外卖骑手去掉箱子）。脚本每款车一个子进程，20 款约 1 分钟。
 - 只停不动的车（警车、消防车、大巴、叉车，以及地标、设施、空地上的停放车）用 `parkedVehicles(ctx).add(kind, x, y, z, ry, hex)` 登记（`src/traffic/parkedVehicles.js`），自带碰撞，玩家可以直接开走。不要再自己画方块车。
+- 停放的两轮车用 `parkedVehicles(ctx).addTwo('scooter' | 'bike' | 'ebike', x, y, z, ry, hex)`（没有骑手的模型）；玩家骑走时换成带骑手的 `ebike` / `cityBike`。
 - 玩家可开的车列在 `src/traffic/driveCatalog.js`（尺寸、车轮、速度、镜头、声音），车身就是这里的 `_hi` 模型，由 `driveRig.js` 按车轮位置切开。
 - 加载失败时自动退回方块车；`?boxcars` 强制用方块车，便于对比。

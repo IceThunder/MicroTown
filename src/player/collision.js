@@ -1,6 +1,7 @@
 // Spatial grid over ctx.buildingRegistry boxes + ground-surface helpers for the player.
 import { inRiver, lakeNorm } from '../plan/cityPlan.js';
 import { getColliders } from '../core/colliders.js';
+import { getDecks } from '../buildings/decks.js';
 import { createRoadQuery } from '../plan/roadQuery.js';
 
 const GCELL = 40;
@@ -37,7 +38,7 @@ export function createWorldQuery(ctx) {
   }
   /** deck underside overhead: lowest non-grade surface clearly above the feet (underside ~1 m below its top), or Infinity. */
   function ceilingY(x, z, feetY) {
-    let best = Infinity;
+    let best = getDecks(ctx).ceilingAt(x, z, feetY);
     for (const o of rq.surfacesAt(x, z, true)) if (o.structure !== 'grade' && o.y > feetY + 0.6 && o.y - 1.0 < best) best = o.y - 1.0;
     return best;
   }
@@ -51,7 +52,7 @@ export function createWorldQuery(ctx) {
     const ov = ctx.groundOverride && ctx.groundOverride(x, z);   // underground stations (open interior): the interior boxes are the only floors
     if (ov !== undefined && ov !== null) return ov;
     if (col.hasHoles) { const h = col.inHole(x, z); if (h) return h.y ?? -40; }   // hollow-building terrain hole: only standable colliders count
-    return rq.groundY(x, z, hintOf(yHint), true);   // paved level (road / sidewalk / ground) incl. bridge decks, terrain below -0.05 wins
+    return Math.max(rq.groundY(x, z, hintOf(yHint), true), getDecks(ctx).groundAt(x, z, hintOf(yHint)));   // + ramps and stairs in buildings; paved level (road / sidewalk / ground) incl. bridge decks, terrain below -0.05 wins
   }
   /** highest building top that can be stood on at (x,z) given feet height (never the top of a deck railing) */
   function supportY(x, z, feetY, step) {

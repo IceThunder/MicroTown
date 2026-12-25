@@ -10,6 +10,7 @@ import { parkedVehicles } from '../traffic/parkedVehicles.js';
 import { makeMaterials, buildSignAtlas } from './landmarks/assets.js';
 import { makeGlowMaterial, makeNeonMaterial, setNeon, makeLedMaterial } from './landmarks/fx.js';
 import { pair } from '../core/i18n.js';
+import { pad } from './landmarks/helpers.js';
 import * as StationHub from './landmarks/stationHub.js';
 import * as Civic from './landmarks/civic.js';
 import * as Education from './landmarks/education.js';
@@ -25,7 +26,7 @@ const BUILDERS = {
   schoolElementary: Education.school, schoolJunior: Education.school, schoolHigh: Education.school,
   university: Education.university, library: Education.library, museum: Education.museum, postOffice: Civic.postOffice, bank: Commerce.bank,
   shoppingMall: Commerce.shoppingMall, departmentStore: Commerce.departmentStore, supermarket: Commerce.supermarket,
-  convenienceStore: Commerce.convenienceStore, parkingGarage: Commerce.parkingGarage, parkingLot: Commerce.parkingLot,
+  convenienceStore: Commerce.convenienceStore, parkingGarage: () => {}, parkingLot: Commerce.parkingLot,
   shrine: Religion.shrine, temple: Religion.temple, stadium: Recreation.stadium,
   transitStation: TR.transitStation, parkHouse: Recreation.parkHouse, communityHall: Civic.communityHall,
 };
@@ -132,7 +133,7 @@ export function buildLandmarks(ctx) {
     kit.rng = mulberry32(lot.seed ^ 0x9e3779b9);
     kit.setFrame(lot.x, lot.z, rot);
     kit.rec = lot.use === 'parkingLot' ? null : [];
-    try { fn(kit, L); } catch (e) { console.error('[landmarks]', lot.use, lot.id, e); }
+    try { if (lot.facilityType === 'parking_garage') pad(kit, L, 0xbbb8ae); else fn(kit, L); } catch (e) { console.error('[landmarks]', lot.use, lot.id, e); }
     // trees / furniture go out now that the buildings are known (a hollow building records no boxes: use its footprint)
     const walls = (kit.rec || []).filter(b => b.y1 > 3.5);
     if (L.hollow) {
@@ -151,7 +152,7 @@ export function buildLandmarks(ctx) {
           lotId: lot.id, use: lot.use, zone: plan.blocks[lot.blockId].zone, front: face || 'south', shopfront: false,
           roofY: Math.max(...boxes.map(b => b.y1)), supertall: 0, boxes,
         });
-      } else console.info('[landmarks] no collision boxes for', lot.use, lot.id);
+      } else if (lot.use !== 'parkingGarage') console.info('[landmarks] no collision boxes for', lot.use, lot.id);
     }
     kit.rec = null;
   }

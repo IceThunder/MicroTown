@@ -67,13 +67,12 @@ function merge(parts) {
 }
 const W = 0xffffff, DK = 0x1d2127, GL = 0x28323c;
 export const INST_GEO = {
-  bike: () => merge([[0.14, 0.62, 0.62, 0, 0.0, 0.62, DK], [0.14, 0.62, 0.62, 0, 0.0, -0.62, DK], [0.22, 0.32, 1.3, 0, 0.36, 0, W], [0.4, 0.1, 0.4, 0, 0.82, -0.3, DK], [0.5, 0.06, 0.1, 0, 1.0, 0.55, DK], [0.2, 0.35, 0.3, 0, 0.62, 0.55, W]]),
   container: () => merge([[2.4, 2.55, 6.0, 0, 0.0, 0, W], [2.45, 0.08, 6.05, 0, 0.3, 0, 0xcfcfcf], [2.45, 0.08, 6.05, 0, 1.7, 0, 0xcfcfcf]]),
   bin: () => merge([[1.1, 0.95, 0.9, 0, 0.1, 0, W], [1.16, 0.12, 0.95, 0, 1.0, 0, 0x3a3f45], [1.0, 0.1, 0.1, 0, 0.5, 0.45, 0x2a2e33]]),
 };
 const PARKED = { car: 'car', van: 'van', truck: 'semi', sweeper: 'sweeper' };      // drawn by src/traffic/parkedVehicles.js
 export const PALETTE = { car: [0xf2f2f0, 0xd9dbdf, 0x31363d, 0x8d949c, 0xb8201f, 0x2a4f94, 0x3f7a5a, 0xc9b68f, 0x15191d, 0xe9e9e6, 0x7a4c32],
-  van: [0xffffff, 0xf4f4f0, 0xe6a317, 0x2d6cc0, 0xd9d9d6, 0x3b8c4a], bike: [0xffffff, 0xe85a5a, 0x2fa3d9, 0x3cc48a, 0xf2c230, 0x222428, 0xa05ad9],
+  van: [0xffffff, 0xf4f4f0, 0xe6a317, 0x2d6cc0, 0xd9d9d6, 0x3b8c4a], bike: [0xf2f2ee, 0xc8443e, 0x2f7fb8, 0x3a9c78, 0xe0ab2a, 0x2a2d32, 0x7a6fb0, 0xa9b0b6],
   container: [0xc9402a, 0x2a6fb8, 0xe09a22, 0x3b8c5a, 0x8d96a0, 0xd6d6d0, 0x6d3fa0], truck: [0xffffff, 0xe6e6e0, 0xc9402a, 0x2a6fb8, 0xdadada],
   sweeper: [0x2f8a52, 0xf2f2f0, 0xe2a31b, 0x3f7fc2], bin: [0x2f8a52, 0x2a6fb8, 0xc9a02a, 0x7a808a] };
 
@@ -81,7 +80,7 @@ export class FKit {
   constructor(rng) {
     this.rng = rng; this.chunks = new Map(); this.m = new THREE.Matrix4(); this.f = new THREE.Matrix4();
     this._q = new THREE.Quaternion(); this._qf = new THREE.Quaternion(); this._e = new THREE.Euler(0, 0, 0, 'YXZ');
-    this._p = new THREE.Vector3(); this._s = new THREE.Vector3(); this._n = new THREE.Vector3(); this.tris = 0;
+    this._p = new THREE.Vector3(); this._s = new THREE.Vector3(); this._n = new THREE.Vector3(); this.tris = 0; this.colliders = [];
   }
   setFrame(cx, cz, rot, y0 = 0) {
     this.cx = cx; this.cz = cz; this.rot = rot; this.y0 = y0;
@@ -127,10 +126,16 @@ export class FKit {
     }
     this.box(x, y - 0.02, z, w + 0.1, h + 0.04, 0.06, 0x30343a, { ry });
   }
+  /** collider box of a local box centred on (x, z) (frames are turned by multiples of 90 degrees) */
+  solid(x, y, z, w, h, d, role = 'prop') {
+    const [a, b] = this.world(x - w / 2, z - d / 2), [c, e] = this.world(x + w / 2, z + d / 2);
+    this.colliders.push({ minX: Math.min(a, c), maxX: Math.max(a, c), minZ: Math.min(b, e), maxZ: Math.max(b, e), y0: this.y0 + y, y1: this.y0 + y + h, role });
+  }
   // instanced object. y is local height above frame base
   inst(kind, x, y, z, ry = 0, hex = null) {
     const [wx, wz] = this.world(x, z), V = PARKED[kind];
     if (V) { this.parked.add(V, wx, this.y0 + y, wz, ry + this.rot, hex ?? this.pick(kind)); return; }
+    if (kind === 'scooter' || kind === 'bike' || kind === 'ebike') { this.parked.addTwo(kind, wx, this.y0 + y, wz, ry + this.rot, hex ?? this.pick('bike')); return; }
     const m = new THREE.Matrix4().compose(new THREE.Vector3(wx, this.y0 + y, wz),
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry + this.rot), new THREE.Vector3(1, 1, 1));
     (this.ch.inst[kind] ||= []).push({ m, hex: hex ?? this.pick(kind) });
