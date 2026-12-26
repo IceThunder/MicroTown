@@ -642,7 +642,8 @@ export async function buildTraffic(ctx) {
       return ok;
     };
     const al = K_ALLOW[BUS];
-    busNet = createBusLines(plan, { stops, stopOn: busStopOf, stopAt: busAt, may, cost: (l) => { const r = l >> 1; return (l & 1 && rOne[r]) || rNC[l] === 0 ? 0 : al[rTyp[r]] * (rIsRamp[r] ? 1.8 : 1); } });
+    busNet = createBusLines(plan, { stops, stopOn: busStopOf, stopAt: busAt, may, cost: (l) => { const r = l >> 1, k = roads[r].kind; return (l & 1 && rOne[r]) || rNC[l] === 0 || k === 'boulevard' || k === 'connector' ? 0 : al[rTyp[r]] * (rIsRamp[r] ? 1.8 : 1); },
+      side: (l) => { const r = l >> 1; return (l & 1 && rOne[r]) || rNC[l] === 0 || al[rTyp[r]] > 0 ? 0 : 3; } });
     [vRoad[0], vDir[0], vLane[0], vKind[0], vLen[0], vWid[0]] = keep;
     if (!busNet.lines.length) busNet = null;
   }
@@ -661,7 +662,7 @@ export async function buildTraffic(ctx) {
     lineLoad.fill(0); for (const j of busList) if (vAct[j] && j !== i && vLine[j] >= 0 && vLen[j] > 0) lineLoad[vLine[j]]++;
     let best = -1, bk = 0, bw = 1e9;
     for (let t = 0; t < 14; t++) {
-      const L = LS[Math.floor(rng() * LS.length)], k = Math.floor(rng() * L.legs.length), r = L.legs[k] >> 1; if (rLen[r] < 60) continue;
+      const L = LS[Math.floor(rng() * LS.length)], k = Math.floor(rng() * L.legs.length), r = L.legs[k] >> 1; if (rLen[r] < 60 || K_ALLOW[BUS][rTyp[r]] <= 0) continue;      // (not on a small street)
       if (near && (((rAx[r] + rBx[r]) / 2 - viewX) ** 2 + ((rAz[r] + rBz[r]) / 2 - viewZ) ** 2 > bubbleR * bubbleR)) continue;
       const w = lineLoad[L.id] / L.len; if (w < bw) { bw = w; best = L.id; bk = k; }
     }
