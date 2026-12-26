@@ -6,23 +6,25 @@
 //      stopOn[leg]  index of the stop a bus can pull up at on that leg, -1 = none;  stopAt[leg]  metres along the leg
 //      may(a, b)    may a bus go from leg a into leg b (turn rules, room for its body)
 //      cost(leg)    relative cost per metre, 0 = closed to buses
+//      side(leg)    the same for small streets, used only to reach a stop on a road whose other end meets nothing but small streets
 //    line: { id, no, color, legs[], cum[] (metres before each leg), len, stops: [{ stop, k, at }] (loop order), turn (index in stops of the far
 //            terminus), a, b (stop indices of the termini) }
 // =====================================================================
 const COLORS = ['#d8442f', '#1c8a56', '#b0701a', '#2468b4', '#8a3fa0', '#0f8b8d', '#c2356e', '#5b7a1e', '#4a55b8', '#a5522a'];
-const NUMBERS = ['1', '2', '3', '5', '6', '7', '8', '9', '10', '11', '12', '15', '16', '18', '19', '20', '21', '22', '23', '25', '26', '27', '28', '29', '30', '31', '32', '33', '35', '36'];
+const NUMBERS = ['1', '2', '3', '5', '6', '7', '8', '9', '10', '11', '12', '15', '16', '18', '19', '20', '21', '22', '23', '25', '26', '27', '28', '29', '30', '31', '32', '33', '35', '36', '37', '38', '39', '50', '51', '52', '53', '55', '56', '57'];
 
-export function createBusLines(plan, { stops, stopOn, stopAt, may, cost, maxLines = 30, minNew = 2, minStops = 9 }) {
+export function createBusLines(plan, { stops, stopOn, stopAt, may, cost, side = () => 0, maxLines = 40, maxLen = 9000, minNew = 2, minStops = 9 }) {
   const roads = plan.roads, ints = plan.intersections, NL = roads.length * 2;
   const head = (l) => { const r = roads[l >> 1]; return (l & 1) ? r.from : r.to; };
-  const out = Array.from({ length: NL }, () => null);
+  let out = Array.from({ length: NL }, () => null), small = false;
+  const open = (l) => cost(l) || (small ? side(l) : 0);
   const next = (l) => {                         // legs a bus may continue on
     if (out[l]) return out[l];
     const n = head(l), a = [];
     for (const q of ints[n].roads) {
       if (q === l >> 1 || (roads[q].oneway && roads[q].from !== n)) continue;
       const m = q * 2 + (roads[q].from === n ? 0 : 1);
-      if (cost(m) > 0 && may(l, m)) a.push(m);
+      if (open(m) > 0 && may(l, m)) a.push(m);
     }
     return (out[l] = a);
   };
@@ -71,6 +73,55 @@ export function createBusLines(plan, { stops, stopOn, stopAt, may, cost, maxLine
     if (fresh < minNew || st.length < minStops || len > 12000) continue;
     for (const q of st) served[q.stop] = 1; for (const l of legs) used[l]++;
     const n = lines.length; lines.push({ id: n, no: NUMBERS[n % NUMBERS.length], color: COLORS[n % COLORS.length], legs, cum, len, stops: st, turn, a: A, b: B });
+  }
+  // stops still left over: the line that has the shortest way round by them takes them in (neither terminus nor the only line of a stop is cut off)
+  const from = (l) => { const r = roads[l >> 1], n = (l & 1) ? r.to : r.from, a = []; for (const q of ints[n].roads) { const m = q * 2 + (roads[q].to === n ? 0 : 1); if (open(m) > 0 && next(m).includes(l)) a.push(m); } return a; };
+  const lenOf = (l) => roads[l >> 1].length;
+  /** shortest ways from leg u (step = next) or to it (step = from), up to R metres: leg -> [weighted metres of the legs between, leg before it] */
+  const around = (u, step, R) => {
+    const D = new Map([[u, [0, -1]]]), todo = new Set([u]);
+    while (todo.size) {
+      let l = -1, d = Infinity; for (const o of todo) if (D.get(o)[0] < d) { d = D.get(o)[0]; l = o; }
+      todo.delete(l);
+      for (const m of step(l)) { const w = d + (l === u ? 0 : lenOf(l) * open(l)); if (w < R && (!D.has(m) || w < D.get(m)[0])) { D.set(m, [w, l]); todo.add(m); } }
+    }
+    return D;
+  };
+  const chain = (D, l) => { const p = []; for (let m = D.get(l)[1]; m >= 0 && D.get(m)[1] >= 0; m = D.get(m)[1]) p.push(m); return p; };      // legs strictly between l and u, from l's side
+  const times = new Int32Array(stops.length); for (const L of lines) for (const q of L.stops) times[q.stop]++;
+  const measure = (L) => {
+    L.cum = []; L.len = 0; for (const l of L.legs) { L.cum.push(L.len); L.len += lenOf(l); }
+    L.stops = []; L.legs.forEach((l, k) => { if (stopOn[l] < 0) return; if (stopOn[l] === L.b) L.turn = L.stops.length; L.stops.push({ stop: stopOn[l], k, at: L.cum[k] + stopAt[l] }); });
+  };
+  for (const pass of [0, 1]) for (const i of all) {
+    if (pass && !small) { small = true; out = Array.from({ length: NL }, () => null); }
+    if (times[i]) continue;
+    const u = legOf.get(i), to = around(u, from, 1500), on = around(u, next, 1500); let best = null, bw = Infinity;
+    for (const L of lines) {
+      const n = L.legs.length, end = L.legs.indexOf(legOf.get(L.b));
+      for (let a = 0; a < n; a++) {
+        if (!to.has(L.legs[a])) continue;
+        let cut = 0;
+        for (let b = a + 1; b <= n && b < a + 16; b++) {
+          const lb = L.legs[b % n];
+          if (on.has(lb)) {
+            const w = to.get(L.legs[a])[0] + lenOf(u) + on.get(lb)[0] - cut;
+            if (w < bw && L.len + w < maxLen) {
+              const mid = [...chain(to, L.legs[a]), u, ...chain(on, lb).reverse()], rest = new Set([...L.legs.slice(0, a + 1), ...L.legs.slice(b)]);
+              if (new Set(mid).size === mid.length && !mid.some((l) => rest.has(l))) { bw = w; best = { L, a, b, mid }; }
+            }
+          }
+          if (b === n || b === end || (stopOn[lb] >= 0 && times[stopOn[lb]] < 2)) break;      // this leg has to stay
+          cut += lenOf(lb);
+        }
+      }
+    }
+    if (!best) continue;
+    const { L, a, b, mid } = best; for (const q of L.stops) times[q.stop]--;
+    for (const l of L.legs) used[l]--;
+    L.legs.splice(a + 1, b - a - 1, ...mid); measure(L);
+    for (const l of L.legs) used[l]++;
+    for (const q of L.stops) times[q.stop]++;
   }
   const serving = stops.map(() => []); for (const L of lines) for (const q of L.stops) if (!serving[q.stop].some((o) => o === L)) serving[q.stop].push(L);
   return { lines, serving, used };
