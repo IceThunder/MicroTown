@@ -50,7 +50,7 @@ const ZONE_LABELS = {
 const GROUND = '#dcd6c4', BG = '#2a3140';
 const ROAD = { arterial: '#f7f4ea', avenue: '#fbf9f2', street: '#fffdf8', boulevard: '#f4f1e4', ramp: '#f1ecdc' };      // boulevard / ramp: roadsV2 kinds
 const ROAD_EDGE = { arterial: '#b9b3a0', avenue: '#c7c1ae', street: '#d4cebb', boulevard: '#b3ad98', ramp: '#a39d88' };
-const MAJOR_LM = new Set(['cityHall', 'government', 'policeHQ', 'hospital', 'shoppingMall', 'departmentStore', 'stadium', 'university', 'museum', 'library', 'trainStation', 'shrine', 'temple', 'fireStation']);
+const MAJOR_LM = new Set(['cityHall', 'government', 'policeHQ', 'hospital', 'shoppingMall', 'departmentStore', 'stadium', 'university', 'museum', 'library', 'trainStation', 'shrine', 'temple', 'fireStation', 'lifestyleCenter']);
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 

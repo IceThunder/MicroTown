@@ -77,9 +77,10 @@ const TYPE_LABELS = {
   departmentStore: S('百货商场', 'Dept. Store', 'デパート'), library: S('图书馆', 'Library', '図書館'), museum: S('美术馆', 'Museum', '美術館'),
   shrine: S('道观', 'Taoist temple', '道観'), temple: S('寺庙', 'Temple', '寺院'), stadium: S('体育公园', 'Stadium', '運動公園'),
   communityHall: S('社区活动中心', 'Community Hall', '公民館'), parkHouse: S('公园管理处', 'Park House', '公園館'),
+  lifestyleCenter: S('潮流街区', 'Lifestyle district', 'ライフスタイル街区'),
 };
 const LM_ORDER = Object.keys(TYPE_LABELS);
-const LM_ICON = { shoppingMall: 'shop', departmentStore: 'shop', bank: 'link', postOffice: 'public' };
+const LM_ICON = { shoppingMall: 'shop', departmentStore: 'shop', lifestyleCenter: 'shop', bank: 'link', postOffice: 'public' };
 
 export const CATS = [
   { id: 'recent', label: S('最近位置', 'Recent positions', '最近の位置') },
@@ -116,7 +117,7 @@ export function getPlaces(ctx) {
   for (const lm of plan.landmarks) {
     if (lm.type !== 'trainStation') continue;
     const f = landmarkFront(lm);
-    add({ cat: 'transit', sub: S('枢纽 / 客运站', 'Hub & coach stations', 'ターミナル'), names: lm.names, x: lm.x, z: lm.z, spot: spotAt(f.x, f.z, f.facing, 5.5), icon: 'hub' });
+    add({ cat: 'transit', sub: S('枢纽 / 客运站', 'Hub & coach stations', 'ターミナル'), names: lm.names, x: lm.x, z: lm.z, spot: spotAt(f.x, f.z, f.facing, lm.role === 'coach' ? 3.5 : 5.5), icon: 'hub' });   // coach: stays on a 4 m avenue sidewalk
   }
 
   // ---- landmarks / public buildings ----
@@ -125,7 +126,7 @@ export function getPlaces(ctx) {
     const d = lm.lotId != null && openByLot.get(lm.lotId);
     let spot;
     if (d) spot = spotAt(d.x, d.z, d.facing);
-    else { const f = landmarkFront(lm); spot = spotAt(f.x, f.z, f.facing, 5); }
+    else { const f = landmarkFront(lm); spot = spotAt(f.x, f.z, f.facing, lm.scale === 'district' ? 4.5 : 5); }   // district: on the arterial sidewalk
     add({ cat: 'landmark', sub: TYPE_LABELS[lm.type], subOrder: LM_ORDER.indexOf(lm.type), names: lm.names, x: lm.x, z: lm.z, spot,
       icon: LM_ICON[lm.type] || 'public', type: lm.type });
   }

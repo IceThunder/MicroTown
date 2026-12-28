@@ -28,7 +28,7 @@ const RAIL = '#2c3038';
 const SIZE = 220;
 // Landmark types drawn as dots on the minimap
 const MAJOR = new Set(['cityHall', 'government', 'policeHQ', 'fireStation', 'hospital', 'shoppingMall',
-  'departmentStore', 'stadium', 'university', 'trainStation', 'museum', 'library', 'shrine', 'temple']);
+  'departmentStore', 'stadium', 'university', 'trainStation', 'museum', 'library', 'shrine', 'temple', 'lifestyleCenter']);
 
 function renderBase(plan, px) {
   const c = document.createElement('canvas');

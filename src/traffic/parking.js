@@ -173,7 +173,7 @@ export function buildParking(plan, { side = -1 } = {}) {
     return best ? best.a : null;
   };
   for (const b of plan.blocks) {
-    if (!b.lots.length) continue;
+    if (!b.lots.length || b.lots.some(id => plan.lots[id].use === 'lifestyleCenter')) continue;   // 三里屯 is pedestrian: no basement garage, no ramps through its pavilions
     let kind = -1, cap = 0, w = 0, res = 0;
     if (RES.has(b.zone)) {
       kind = KIND_HOME;

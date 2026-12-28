@@ -27,6 +27,7 @@ const TYPE_LABELS = {
   university: S('大学', 'University', '大学'),
   shoppingMall: S('购物中心', 'Mall', 'ショッピングモール'),
   departmentStore: S('百货商场', 'Dept. Store', 'デパート'),
+  lifestyleCenter: S('潮流街区', 'Lifestyle district', 'ライフスタイル街区'),
   supermarket: S('超市', 'Supermarket', 'スーパー'),
   convenienceStore: S('便利店', 'Convenience Store', 'コンビニ'),
   parkingGarage: S('立体停车楼', 'Parking Garage', '立体駐車場'),

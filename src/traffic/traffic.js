@@ -913,7 +913,7 @@ export async function buildTraffic(ctx) {
     if (!FAC.express.length) lotsTo('express', [...useOf(new Set(['postOffice'])), ...useOf(new Set(['warehouse']), 7)]);
     if (!FAC.logistics.length) lotsTo('logistics', useOf(new Set(['warehouse']), 3));
     if (!FAC.waste.length) lotsTo('waste', useOf(new Set(['factory']), 12));
-    lotsTo('commercial', useOf(new Set(['commercial', 'supermarket', 'shoppingMall', 'departmentStore', 'convenienceStore', 'office', 'bank', 'hotel'])));
+    lotsTo('commercial', useOf(new Set(['commercial', 'supermarket', 'shoppingMall', 'departmentStore', 'lifestyleCenter', 'convenienceStore', 'office', 'bank', 'hotel'])));
     for (const b of plan.blocks) {
       if (b.zone === 'park' || b.zone === 'lakePark') continue;
       FAC.blocks.push({ x: b.cx, z: b.cz });
