@@ -186,7 +186,8 @@ export function buildFacilities(plan, seed = plan.seed || 1, ghosts) {
   need('express_hub', 2, { x: 0, z: 0 }, () => around(0, 0, 8));
 
   // express points (快递驿站): in shop / mixed lots (frontage) and beside residential blocks
-  // ghosts (relocate.js): overwritten lots still take part in the spread, then hand their point to the nearest free shop lot,
+  // ghosts (relocate.js): overwritten lots still take part in the spread, then hand their point to the shop building that was moved
+  // (ghosts.heir), or else to the nearest free shop lot,
   // so the other points of the city and all facility ids stay as they are
   const isShop = (l) => (l.use === 'commercial' || l.use === 'mixed') && l.landmarkId == null && !blocks[l.blockId].stationDir;
   const shopLots = lots.map(l => ghosts?.get(l.id) || l).filter(isShop);
@@ -199,7 +200,7 @@ export function buildFacilities(plan, seed = plan.seed || 1, ghosts) {
   }
   spread.forEach((g, i) => {
     if (g === lots[g.id]) return;
-    const d = (l) => Math.hypot(l.x - g.x, l.z - g.z);
+    const d = (l) => (ghosts.heir === l.id ? -1 : Math.hypot(l.x - g.x, l.z - g.z));
     spread[i] = lots.filter(l => isShop(l) && !spread.includes(l)).sort((a, b) => d(a) - d(b) || a.id - b.id)[0];
   });
   for (const l of spread) {

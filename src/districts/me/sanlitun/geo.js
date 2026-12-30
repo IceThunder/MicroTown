@@ -99,8 +99,24 @@ export class Geo {
       if (cap && r1 > 0.001) this.tri([x, y1, z], pt(i, r1, y1), pt(i + 1, r1, y1), col, 0, 1, 0);
     }
   }
-  build() {
+  /** the triangles whose centroid passes keep(x, z); without keep all of them. Attributes are shared (attrs) between several parts of one writer */
+  build(keep = null) {
     if (!this.n) return null;
+    if (keep) {
+      const { P, I } = this, out = new Uint32Array(this.ni); let k = 0;
+      for (let i = 0; i < this.ni; i += 3) {
+        const a = I[i], b = I[i + 1], c = I[i + 2];
+        if (keep((P[a * 3] + P[b * 3] + P[c * 3]) / 3, (P[a * 3 + 2] + P[b * 3 + 2] + P[c * 3 + 2]) / 3)) { out[k++] = a; out[k++] = b; out[k++] = c; }
+      }
+      if (!k) return null;
+      const whole = (this.whole ||= this.build()), g = new THREE.BufferGeometry();
+      for (const n of Object.keys(whole.attributes)) g.setAttribute(n, whole.attributes[n]);
+      g.setIndex(new THREE.BufferAttribute(out.slice(0, k), 1));
+      const box = new THREE.Box3(), v = new THREE.Vector3();
+      for (let i = 0; i < k; i++) box.expandByPoint(v.fromArray(P, out[i] * 3));
+      g.boundingBox = box; g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+      return g;
+    }
     const g = new THREE.BufferGeometry(), n = this.n;
     g.setAttribute('position', new THREE.BufferAttribute(this.P.subarray(0, n * 3), 3));
     g.setAttribute('normal', new THREE.BufferAttribute(this.N.subarray(0, n * 3), 3));

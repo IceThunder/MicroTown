@@ -7,6 +7,7 @@
 import './ui.css';
 import { t } from '../core/i18n.js';
 import { roadLayers, isOblique, styleKey } from './roadLayers.js';
+import { sanlitunOn, drawSanlitunPlan } from './sanlitunPlan.js';
 
 /** Shared zone palette (also used by the HUD legend). */
 export const ZONE_COLORS = {
@@ -77,6 +78,8 @@ function renderBase(plan, px) {
     line(r.a, r.b);
   }
 
+  if (sanlitunOn(plan)) drawSanlitunPlan(g, X, Y, s, px / SIZE * 0.5);
+
   // district boundaries (arterial grid), thin dashed
   if (plan.districts) {
     g.save(); g.strokeStyle = 'rgba(40,50,70,.75)'; g.lineWidth = Math.max(1, px / SIZE); g.setLineDash([4 * px / SIZE, 3 * px / SIZE]);
@@ -93,7 +96,7 @@ function renderBase(plan, px) {
   // major landmark dots (stations included)
   const r = Math.max(2.2, 3 * px / SIZE);
   for (const lm of plan.landmarks) {
-    if (!MAJOR.has(lm.type)) continue;
+    if (!MAJOR.has(lm.type) || lm.id === plan.relocation?.district) continue;   // the district is drawn above
     g.beginPath();
     g.arc(X(lm.x), Y(lm.z), r, 0, Math.PI * 2);
     g.fillStyle = lm.type === 'trainStation' ? '#ffffff' : '#ffd166';

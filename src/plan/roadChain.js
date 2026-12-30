@@ -196,16 +196,20 @@ export class RoadNet {
     return out;
   }
   remove(rec) { rec.dead = true; }
+  /** Pedestrianise a street: removed like any cut, but it keeps its number in `seedId`, so the hashes of all later roads stay as they were. */
+  close(rec) { rec.dead = true; rec.closed = true; }
   /** dense ids, node.roads, geometry fields. Returns the plan.roads array. */
   finalize() {
     const live = this.recs.filter(r => !r.dead);
+    let seedId = 0;
+    for (const r of this.recs) if (!r.dead || r.closed) r.seedId = seedId++;
     const roads = [];
     for (const n of this.nodes) n.roads = [];
     live.forEach((r, id) => {
       const a = r.from, b = r.to;
       const len = hyp(b.x - a.x, b.z - a.z) || 1e-6;
       const road = {
-        id, type: r.type, axis: r.axis,
+        id, seedId: r.seedId, type: r.type, axis: r.axis,
         a: { x: a.x, z: a.z }, b: { x: b.x, z: b.z },
         from: a.id, to: b.id,
         width: r.width, carriageway: r.carriageway, lanes: r.lanes, sidewalk: r.sidewalk,

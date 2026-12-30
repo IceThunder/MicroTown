@@ -1,17 +1,26 @@
-// 三里屯 (showcase district inside ME): an open-air shopping village on four blocks around the crossing (1320,-120).
-// Layout: layout.js. Far layer 'sanlitun' (masses, always drawn, 4 meshes + night light pools), near layer 'sanlitunDetail' (fittings, furniture,
-// signs, water; LOD 500 m, 5 meshes; the light pools are in the far layer so night does not change at the switch). Own seeded RNG; explicit colliders; all emissive scales with nightFactor.
+// 三里屯 (showcase district inside ME), after the real 太古里: west mall, south zone, north zone and the 3.3 quarter.
+// Layout: layout.js. Far layer 'sanlitun' (masses, always drawn, 5 meshes + night light pools), near layer 'sanlitunDetail' (fittings, furniture,
+// signs, water; LOD 500 m, 5 meshes in two halves, one per compound, that are culled and switched on their own; the light pools are in the far layer so night does not change at the switch). Own seeded RNG; explicit colliders; all emissive scales with nightFactor.
 import * as THREE from 'three';
 import { mulberry32 } from '../../../core/rng.js';
 import { getColliders } from '../../../core/colliders.js';
 import { makeGlowMaterial } from '../../../buildings/landmarks/fx.js';
-import { BLOCKS, DECKS } from './layout.js';
+import { BLOCKS, PIECES, CROSSINGS, CROSS_STREET, DECKS, ENTRANCE, GROUND } from './layout.js';
 import { Geo, C } from './geo.js';
 import { makeSignAtlas } from './signs.js';
 import { buildPavilions } from './facades.js';
 import { buildDecks } from './decks.js';
 import { buildLandmarks } from './landmarks.js';
-import { buildPlaza } from './plaza.js';
+import { buildPlaza, makeSettTexture } from './plaza.js';
+import { buildEmerald } from './emerald.js';
+import { buildTower } from './corner.js';
+import { buildChevron } from './chevron.js';
+import { buildRooftop } from './rooftop.js';
+import { buildSlab } from './slab.js';
+import { buildMall } from './mall.js';
+import { buildHub } from './hub.js';
+import { buildPortals, portalWells } from './portals.js';
+import { buildTotems } from './wayfinding.js';
 
 export function buildSanlitun(kit) {
   const t0 = performance.now(), { ctx, plan } = kit;
@@ -20,7 +29,7 @@ export function buildSanlitun(kit) {
   const K = {
     ctx, plan, blocks, rng: mulberry32(0x3a11f00d),
     // far layer
-    far: new Geo(false, 65536, true), gloss: new Geo(), glass: new Geo(), glow: new Geo(),
+    far: new Geo(false, 65536, true), gloss: new Geo(false, 8192, true), glass: new Geo(), glow: new Geo(), setts: new Geo(true),
     // near layer
     solid: new Geo(false, 262144, true), lit: new Geo(), signs: new Geo(true), pools: new Geo(true), water: new Geo(false, 1024, true), jets: new Geo(),
     jetAt: new THREE.Vector3(),
@@ -32,17 +41,19 @@ export function buildSanlitun(kit) {
   const phases = {};
   let tp = performance.now();
   const lap = (n) => { const now = performance.now(); phases[n] = Math.round(now - tp); tp = now; };
-  buildPlaza(K); lap('plaza'); buildPavilions(K); lap('pavilions'); buildDecks(K); lap('decks'); buildLandmarks(K); lap('landmarks');
+  for (const [n, build] of Object.entries({ plaza: buildPlaza, pavilions: buildPavilions, decks: buildDecks, landmarks: buildLandmarks, emerald: buildEmerald, tower: buildTower, slab: buildSlab, mall: buildMall,
+    hub: buildHub, chevron: buildChevron, rooftop: buildRooftop, portals: buildPortals, totems: buildTotems })) { build(K); lap(n); }
 
   // ---------- shared vegetation and furniture ----------
   if (ctx.assets) {
-    // the blocks are ours; trees under the four street crossings of the deck would pierce it
-    for (const id of blocks) { const b = plan.blocks[id]; ctx.assets.removeIn(b.minX, b.maxX, b.minZ, b.maxZ); }
-    ctx.assets.removeIn(1256, 1276, -18, -6, 'tree');          // the view through the gate from the arterial
-    for (const [x, z, hx, hz] of [[1320, -88.5, 10, 6], [1320, -158, 10, 6], [1265, -120, 6, 10], [1353, -120, 6, 10]]) ctx.assets.removeIn(x - hx, x + hx, z - hz, z + hz, 'tree');
+    // the two pieces are ours (whole rects: the plan blocks leave a gap where the closed street was); no trees on the street before the open
+    // entrance on the corner, or on the street where the crossings and the skybridge are
+    for (const z of Object.values(PIECES)) ctx.assets.removeIn(z.x0, z.x1, z.z0, z.z1);
+    ctx.assets.removeIn(ENTRANCE.x, 1436, PIECES.south.z1, -4, 'tree');
+    for (const c of CROSSINGS) ctx.assets.removeIn(c.x0 - 4, c.x1 + 4, PIECES.north.z1 - 1, PIECES.south.z0 + 1, 'tree');
     for (const [kind, x, y, z, o] of assets) ctx.assets.add(kind, x, y, z, { ...o, solid: false });
     // one solid piece makes the registry rebuild its collider set, which drops the boxes of the trees removed above
-    ctx.assets.add('planterA', 1286.5, 0.18, -84.5, { solid: true });
+    ctx.assets.add('planterA', 1212.5, GROUND, -214, { solid: true });
   }
   lap('assets');
   getColliders(ctx).addSet('sanlitun', colliders);
@@ -59,46 +70,54 @@ export function buildSanlitun(kit) {
     lit: new THREE.MeshBasicMaterial({ vertexColors: true }),
     signs: new THREE.MeshBasicMaterial({ vertexColors: true, map: (lap('mats'), makeSignAtlas()), alphaTest: 0.22, side: THREE.FrontSide }),
     pools: makeGlowMaterial(),
+    setts: std({ roughness: 0.78, metalness: 0.04, map: makeSettTexture() }),
     water: std({ roughness: 0.05, metalness: 0.55, transparent: true, opacity: 0.78, depthWrite: false }),
     jets: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide }),
   };
   M.pools.vertexColors = true;
-  // night self-glow: the surface's own colour times the baked aGlow (0 by day)
+  // self-glow with the surface's own colour: aGlow > 0 at night only; aGlow < 0 also by day (pale stone and lit rooms stay warm in shade)
   const uNight = { value: 0 };
   const selfGlow = (sh) => {
     sh.uniforms.uNight = uNight;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow;\nvarying float vSelf;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSelf = aGlow;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying float vSelf;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * vSelf * uNight;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * (vSelf < 0.0 ? -vSelf * (1.0 + 0.5 * uNight) : vSelf * uNight);');
   };
-  for (const key of ['far', 'solid', 'water']) M[key].onBeforeCompile = selfGlow;
+  for (const key of ['far', 'gloss', 'solid', 'water']) M[key].onBeforeCompile = selfGlow;
   lap('atlas');
   const far = new THREE.Group(); far.name = 'sanlitun';
   const near = new THREE.Group(); near.name = 'sanlitunDetail';
+  // the two compounds: [group, centre of the LOD circle, which triangles]
+  const HALVES = Object.entries(PIECES).map(([id, p]) => {
+    const g = new THREE.Group(); g.name = 'sanlitunDetail:' + id; near.add(g);
+    return { g, center: new THREE.Vector3((p.x0 + p.x1) / 2, 6, (p.z0 + p.z1) / 2), keep: id === 'south' ? (x, z) => z >= CROSS_STREET.z : (x, z) => z < CROSS_STREET.z };
+  });
   const stats = { near: 0, far: 0, meshes: 0, per: {}, phases };
-  const meshes = {};
-  const mk = (key, group, cast = false, receive = false) => {
-    const g = K[key].build(); if (!g) return null;
-    stats.per[key] = K[key].tris;
+  const mk = (key, group, cast = false, receive = false, keep = null) => {
+    const g = K[key].build(keep); if (!g) return null;
+    const tris = g.index.count / 3;
+    stats.per[key] = (stats.per[key] || 0) + tris;
     const m = new THREE.Mesh(g, M[key]); m.name = 'sanlitun:' + key; m.castShadow = cast; m.receiveShadow = receive;
     m.matrixAutoUpdate = false; m.userData.noCollide = true; group.add(m);
-    stats.meshes++; stats.near += K[key].tris; if (group === far) stats.far += K[key].tris;
-    return (meshes[key] = m);
+    stats.meshes++; stats.near += tris; if (group === far) stats.far += tris;
+    return m;
   };
-  mk('far', far, true, true); mk('gloss', far, false, true); mk('glass', far); mk('glow', far);
+  mk('far', far, true, true); mk('setts', far, false, true); mk('gloss', far, false, true); mk('glass', far); mk('glow', far);
   const pools = mk('pools', far); if (pools) pools.renderOrder = 2;
-  mk('solid', near, true, true); mk('lit', near); mk('signs', near); mk('water', near, false, true);
-  const jets = mk('jets', near);
+  for (const { g, keep } of HALVES) { mk('solid', g, true, true, keep); mk('lit', g, false, false, keep); mk('signs', g, false, false, keep); mk('water', g, false, true, keep); }
+  const wells = portalWells(uNight);
+  if (wells) { far.add(wells); stats.meshes++; }
+  const jets = mk('jets', HALVES[0].g);
   if (jets) { jets.position.copy(K.jetAt); jets.updateMatrix(); }
 
   lap('meshes');
   ctx.addLayer('sanlitun', far);
   ctx.addLayer('sanlitunDetail', near);
-  ctx.lod?.register(near, { far: 500, center: new THREE.Vector3(1317.5, 6, -122), radius: 150 });
+  for (const { g, center } of HALVES) ctx.lod?.register(g, { far: 460, center, radius: 150 });
 
   // fountain: the jets breathe (scale only, nothing allocated)
-  if (jets) ctx.onUpdate?.((dt, t) => { if (!near.visible) return; jets.scale.y = 1 + 0.16 * Math.sin(t * 2.3) + 0.06 * Math.sin(t * 5.1); jets.updateMatrix(); jets.matrixWorldNeedsUpdate = true; });
+  if (jets) ctx.onUpdate?.((dt, t) => { if (!HALVES[0].g.visible) return; jets.scale.y = 1 + 0.16 * Math.sin(t * 2.3) + 0.06 * Math.sin(t * 5.1); jets.updateMatrix(); jets.matrixWorldNeedsUpdate = true; });
 
   ctx.onTimeChange?.((c) => {
     const n = c.nightFactor ?? 0;
