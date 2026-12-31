@@ -44,6 +44,7 @@ import { buildDoorInteraction } from './interaction/doorInteraction.js';
 import { buildDoorIcons } from './ui/doorIcons.js';
 import { buildTeleportList } from './ui/teleportList.js';
 import { buildCityMap } from './ui/cityMap.js';
+import { createMind } from './mind/index.js';
 import { createAssets, buildAssets } from './assets/index.js';
 import { buildDistrictDetails } from './districts/index.js';
 import { buildOpenInteriors } from './interior/open/manager.js';
@@ -163,6 +164,8 @@ ctx.spatial = createSpatial(ctx);
 /** picture quality: automatic or fixed (src/core/quality.js) */
 ctx.quality = createQuality(ctx, { composer, bloom, params });
 window.__city = ctx; // debug handle
+// Install capture before city input handlers so a dimension owns its controls.
+ctx.mind = createMind(ctx);
 
 // ---------- Day / night ----------
 const sunDir = new THREE.Vector3();
@@ -216,6 +219,7 @@ const pipeline = [
   ['assets', buildAssets],   // draws everything registered through ctx.assets.add (src/assets/README.md)
   ['hud', buildHUD], ['minimap', buildMinimap], ['underground', buildUnderground], ['undergroundToggle', buildUndergroundToggle], ['player', buildPlayer], ['transitRide', buildTransitRide], ['busRide', buildBusRide], ['driving', buildDriving], ['interior', async (c) => { createInteriorManager(c); }], ['interactables', async (c) => { const I = createInteractables(c, c.interior.scene); c.onUpdate((dt) => I.update(dt)); }], ['openInterior', buildOpenInteriors], ['doorInteraction', buildDoorInteraction], ['doorIcons', buildDoorIcons], ['teleportList', buildTeleportList], ['cityMap', buildCityMap],
   ['splitTiles', splitLarge],   // last: cuts city-wide merged meshes into tiles the camera can cull
+  ['mind', ctx.mind.install],
 ];
 ctx.assets = createAssets(ctx);
 const buildReport = [];
@@ -256,6 +260,10 @@ let elapsed = 0;
 // Debug/inspection: advance the simulation by n fixed steps without rendering, so headless
 // inspection (scripts/inspect.mjs) moves the player and traffic at true speed even at very low fps.
 ctx.debugStep = (dt = 1 / 30, n = 1) => {
+  if (ctx.mind.active) {
+    for (let k = 0; k < n; k++) ctx.mind.step(dt);
+    return;
+  }
   for (let k = 0; k < n; k++) {
     elapsed += dt; ctx.signals.time += dt;
     for (const fn of updaters) { try { fn(dt, elapsed); } catch (e) { console.error(e); } }
@@ -273,6 +281,13 @@ function updateCityEffects() {
 
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
+  if (ctx.mind.active) {
+    renderer.info.reset();
+    ctx.mind.step(dt);
+    ctx.mind.render();
+    requestAnimationFrame(frame);
+    return;
+  }
   elapsed += dt;
   if (ctx.timeSpeed > 0 && window.__ready) { ctx.time = (ctx.time + dt * ctx.timeSpeed) % 24; applyTime(); }
   renderer.info.reset();
