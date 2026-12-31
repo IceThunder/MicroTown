@@ -96,7 +96,7 @@ export const SHOP_AREA_WEIGHT = { retail: 91.5, food: 100, service: 72, entertai
 
 const USE_CAT = {
   house: 'residential', apartment: 'residential', apartmentLow: 'residential', residentialTower: 'residential', mixed: 'residential',
-  commercial: 'shop', supermarket: 'retail', convenienceStore: 'retail', shoppingMall: 'retail', departmentStore: 'retail',
+  commercial: 'shop', supermarket: 'retail', convenienceStore: 'retail', lifestyleCenter: 'retail', shoppingMall: 'retail', departmentStore: 'retail',
   hotel: 'lodging', office: 'office', bank: 'office',
   cityHall: 'public', government: 'public', policeHQ: 'public', policeBox: 'public', fireStation: 'public', hospital: 'public',
   schoolElementary: 'public', schoolJunior: 'public', schoolHigh: 'public', university: 'public', library: 'public',
@@ -112,7 +112,7 @@ export const NOMINAL_GFA = {
   cityHall: 24000, government: 18000, policeHQ: 9000, fireStation: 3500, hospital: 20000,
   schoolElementary: 2500, schoolJunior: 3500, schoolHigh: 5000, university: 40000, library: 12000,
   museum: 15000, shrine: 1500, temple: 1500, stadium: 3000, parkHouse: 1000, communityHall: 700,
-  shoppingMall: 35000, trainStation: 8000, parkingLot: 400, policeBox: 150,
+  shoppingMall: 35000, lifestyleCenter: 9000, trainStation: 8000, parkingLot: 400, policeBox: 150,
 };
 
 /** building GFA (m2) of a lot, before splitting between categories */

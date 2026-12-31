@@ -13,6 +13,7 @@
 import { RoadNet, ROAD_SPECS_V2, DECK_HIGH, GRADE_LEN, hyp, polyCum, polyAt, polyProject, minRadius, polyLength,
   rectPolyDist, segSegIntersect, clipHalfPlane, polyArea, pointInConvex } from './roadChain.js';
 import { planInterchange, approachY, NOSE_T } from './interchanges.js';
+import { CLOSED_STREETS } from './relocate.js';
 
 export const BLVD = { D0: 80, DMIN: 68, HALF_ROW: 20, SETBACK: 2, CHORD: 30 };   // offset d = 46 water + 14 greenway + 20 half ROW
 const TAP_MIN_GAP = 60, TAP_RIRO = 120, UNDER_CLEAR = 5.7;
@@ -938,6 +939,11 @@ let k1 = kL;                                     // highest point still beside t
     }
     chainIds.push(cid);
     boulevards.push({ id: boulevards.length, bank: bk.bank, chainIds, offsetProfile: bk.offsetProfile, length: +total.toFixed(1), minRadius: +bk.minR.toFixed(0), roadRecs: bRecs, gates: [n0.id, n1.id], protectedSites: bk.sites });
+  }
+
+  // ----- pedestrianised streets (relocate.js): plain grid pieces inside a car-free district ---------------------------------------------
+  for (const c of CLOSED_STREETS) for (const r of liveGrid()) {
+    if (r.type === 'street' && [r.from, r.to].every(n => n.x >= c.x0 && n.x <= c.x1 && n.z >= c.z0 && n.z <= c.z1)) net.close(r);
   }
 
   // ----- finalize ---------------------------------------------------------------------------------------------------------------------

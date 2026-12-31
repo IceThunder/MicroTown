@@ -16,6 +16,7 @@ import { metroEntranceRects } from '../hollow/city/metro.js';
 import { HOLLOW_S4_KEEPOUT } from '../hollow/samples/metroStationInfo.js';
 import { buildChains, poseAt, roadAt, intervalSet } from './curves.js';
 import { distToRiver } from '../plan/cityPlan.js';
+import { CROSSINGS } from '../districts/me/sanlitun/layout.js';
 import { planRoadSigns, GANTRY_D, ADVANCE_D } from '../signage/roadSignPlan.js';
 
 const LANE_W = 3.0, LANE_D = 8.0;      // walk-in lane of a hollow shop door: same numbers as src/hollow/city/shops.js
@@ -107,7 +108,7 @@ export function buildStreetProps(ctx) {
     for (let s = cA + phase; s <= L - cB; s += spacing) out.push(s);
     return out;
   }
-  const phaseOf = (road, spacing, salt) => hash2(road.id, salt, SEED) * spacing;
+  const phaseOf = (road, spacing, salt) => hash2(road.seedId ?? road.id, salt, SEED) * spacing;
 
   // RFC 0001 P5: elevated roads (bridge / viaduct / ramp decks) are NOT street-level roads: grid furniture skips them,
   // the curved-road sections below (deck lights, ramp trees ...) handle them.
@@ -332,6 +333,9 @@ export function buildStreetProps(ctx) {
   //    carries a small street lamp over the road (+ a light pool).
   // ------------------------------------------------------------------
   const wireBuckets = new Map();
+  // 三里屯: no pole on the zebra plazas, no wire through the skybridge above them
+  const walkways = plan.relocation?.district != null ? CROSSINGS : [];
+  const overWalkway = (ax, az, bx, bz) => walkways.some(c => Math.max(ax, bx) > c.x0 - 1 && Math.min(ax, bx) < c.x1 + 1 && Math.max(az, bz) > c.z0 - 1 && Math.min(az, bz) < c.z1 + 1);
   const addWire = (A, B) => {
     const sag = 0.012 * A.distanceTo(B);
     const k = tileKey(A.x, A.z);
@@ -348,7 +352,7 @@ export function buildStreetProps(ctx) {
   };
   for (const r of plan.roads) {
     if (r.isBridge || r.type !== 'street') continue;
-    const side = hash2(r.id, 21, SEED) > 0.5 ? 1 : -1;
+    const side = hash2(r.seedId ?? r.id, 21, SEED) > 0.5 ? 1 : -1;
     const o = r.carriageway / 2 + 0.9;
     const sn = sideNormal(r), Xw = V(sn.nx, 0, sn.nz); // crossarm runs across the road
     const fr = frameX(Xw);
@@ -357,6 +361,7 @@ export function buildStreetProps(ctx) {
       const p = pt(r, s, o, side);
       if (!ok(p.x, p.z)) { prev = null; continue; }
       if (hit(p.x, p.z, 0.5)) continue;          // trench / shop lane: drop this pole, the wires span over the gap
+      if (overWalkway(p.x, p.z, p.x, p.z)) continue;
       const cur = V(p.x, SW_Y, p.z);
       place('utilPole', p.x, p.z, mat(fr, cur), COL.wood);
       const I = inward(p);
@@ -364,7 +369,7 @@ export function buildStreetProps(ctx) {
       place('utilArm', p.x, p.z, mat(lf, cur), COL.metal);
       place('utilHead', p.x, p.z, mat(lf, cur), COL.lamp);
       addPool(p.x + I.x * 2.2, p.z + I.z * 2.2, 14, 0.6);
-      if (prev) {
+      if (prev && !overWalkway(prev.x, prev.z, cur.x, cur.z)) {
         for (const off of [-0.9, 0, 0.9]) {
           const A = prev.clone().addScaledVector(Xw, off).add(V(0, 8.35, 0));
           const B = cur.clone().addScaledVector(Xw, off).add(V(0, 8.35, 0));
@@ -385,7 +390,7 @@ export function buildStreetProps(ctx) {
       for (const s of stations(r, 15, phaseOf(r, 15, 41 + side))) {
         const p = free(r, s, o, side, 0.7, clearA(r), r.length - clearB(r), 3);
         if (!p || !ok(p.x, p.z) || inStop(p.x, p.z)) continue;
-        streetTree(r.id, p.x, SW_Y, p.z);
+        streetTree(r.seedId ?? r.id, p.x, SW_Y, p.z);
       }
     }
   }
@@ -423,8 +428,8 @@ export function buildStreetProps(ctx) {
   // 6. Guard rails on a few arterial edges
   // ------------------------------------------------------------------
   for (const r of plan.roads) {
-    if (r.isBridge || r.type !== 'arterial' || !grade(r) || hash2(r.id, 5, SEED) > 0.22) continue;
-    const side = hash2(r.id, 6, SEED) < 0.5 ? -1 : 1;
+    if (r.isBridge || r.type !== 'arterial' || !grade(r) || hash2(r.seedId ?? r.id, 5, SEED) > 0.22) continue;
+    const side = hash2(r.seedId ?? r.id, 6, SEED) < 0.5 ? -1 : 1;
     const o = r.carriageway / 2 + 0.3;
     const s0 = clearA(r) + 1, s1 = r.length - clearB(r) - 1;
     if (s1 - s0 < 4) continue;

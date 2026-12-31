@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { Builder, Local, C, STALL, TABLE, SIGN, stall, table, parasol, dock, dockFp, gate, stringLights, totem, shelter, trolleys, ticketMachines, queueRail, makeAtlas, signGeometry } from './me/parts.js';
 import { buildBlocks } from './places.js';
+import { buildSanlitun } from './me/sanlitun/index.js';
 
 const PAD_Y = 0.1, WALK_Y = 0.18;
 const roadT = (c, R) => R[c % 480 === 0 ? 'arterial' : c % 240 === 0 ? 'avenue' : 'street'];
@@ -144,8 +145,8 @@ export async function refine(kit) {
   }
   lap('sidewalk');
 
-  // =========================== 4. East Town Coach Station forecourt (lot 755) ===========================
-  const st = plan.landmarks.find(l => l.lotId === 755 || l.stationId === 'east' && l.role === 'coach');
+  // =========================== 4. East Town Coach Station forecourt ===========================
+  const st = plan.landmarks.find(l => l.stationId === 'east' && l.role === 'coach');
   if (st) {
     const bx0 = st.minX, bx1 = st.maxX, bz0 = st.minZ, bz1 = st.maxZ;   // block rect: the frontage ('faces') street is the forecourt side
     const sideAt = st.faces || 'south';
@@ -188,4 +189,7 @@ export async function refine(kit) {
   stats.tris = Math.round(B.tris + E.tris + scr.length * 2); stats.ph = ph;
   kit.stats = stats; ctx.meStats = stats;
   buildBlocks(kit, ['sports', 'allotment', 'picnic']);
+  lap('blocks');
+  buildSanlitun(kit);   // 三里屯: four-block open-air shopping village, own layers (src/districts/me/sanlitun/)
+  lap('sanlitun');
 }

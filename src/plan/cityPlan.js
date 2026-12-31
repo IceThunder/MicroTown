@@ -9,12 +9,13 @@
 // =====================================================================
 import { mulberry32, hash2 } from '../core/rng.js';
 import { N, pick as pickName, setNames } from '../core/i18n.js';
-import { generateDoors } from './doors.js';
+import { generateDoors, dropGhostDoors } from './doors.js';
 import * as PROFILE from './profile.js';
 import { planTransitSites, buildTransit } from './transit.js';
 import { buildFacilities, countFacilities } from './facilities.js';
 import { planCompounds, COMPOUND_FLOOR_H } from './compounds.js';
 import { buildDistricts } from './districts.js';
+import { relocatePlan, blockFacing } from './relocate.js';
 import { getRegion } from '../core/region.js';
 import { buildRoadsV2, widenB4Blocks, clipBlocksAndLots, roadsV2Plan, ROADS_V2_TYPES } from './riverRoads.js';
 const { LAYOUT: PL, COUNT, categoryOfUse } = PROFILE;
@@ -843,6 +844,9 @@ export function generatePlan(seed = SEED, opts = {}) {
     innLots.forEach(l => { l.innTier = l._t; delete l._t; });
   }
 
+  // ---------------- Relocation: four blocks move north, 三里屯 takes their place (relocate.js, no random numbers) ----------------
+  const relocation = relocatePlan({ blocks, lots, landmarks, stations: RAILWAY.stations, seed });
+
   // ---------------- Population & statistics ----------------
   // residents = residential GFA / 33 m2 (dataset 495万㎡ / 15万人); mixed buildings: ground floor is shops
   let population = 0, jobs = 0;
@@ -868,6 +872,7 @@ export function generatePlan(seed = SEED, opts = {}) {
     lake: LAKE,
     railway: { ...RAILWAY, deprecated: true, note: 'kept for compatibility; plan.transit supersedes it (see plan.transit.notes.replaces)' },
     center: CENTER,
+    relocation: relocation && { moves: relocation.moves, district: relocation.district },
     stats: {
       population, jobs,
       buildings: lots.filter(l => l.use !== 'parkingLot').length,
@@ -881,14 +886,12 @@ export function generatePlan(seed = SEED, opts = {}) {
   };
   // Block-scale landmarks get a single shared facing (exterior and doors read the same value).
   for (const lm of landmarks) {
-    if (lm.scale === 'block' && !lm.faces) {
-      const h = Math.floor(hash2(lm.id, lm.blockId, seed) * 4) % 4;
-      lm.faces = ['south', 'east', 'north', 'west'][h];
-    }
+    if (lm.scale === 'block' && !lm.faces) lm.faces = blockFacing(lm, seed);
   }
-  plan.doors = generateDoors(plan);
+  plan.doors = generateDoors(plan, relocation?.ghosts);
   plan.transit = buildTransit(plan, transitSites); // pushes station doors after the generated ones
-  plan.facilities = buildFacilities(plan);          // after transit: avoids sunken plazas
+  dropGhostDoors(plan);                             // doors of the lots relocate.js overwrote (no-op without a relocation)
+  plan.facilities = buildFacilities(plan, undefined, relocation?.ghosts); // after transit: avoids sunken plazas
   plan.stats.facilities = countFacilities(plan.facilities);
   plan.districts = buildDistricts(plan);           // after transit: stations get a districtId too (derived only, no RNG)
   plan.stats.districts = plan.districts.map(d => ({ key: d.key, name: d.name, blocks: d.stats.blocks, population: d.stats.population, stations: d.stats.stations }));

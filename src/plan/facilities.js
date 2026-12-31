@@ -71,7 +71,7 @@ const NAME = {
 const SIZE = { ebike_parking: [10, 4], ev_charging: [14, 6], battery_swap: [6, 5], ev_swap: [18, 10], express_point: [6, 5],
   express_hub: [30, 22], waste_station: [22, 16], cleaning_depot: [26, 18], fuel_station: [28, 18] };
 
-export function buildFacilities(plan, seed = plan.seed || 1) {
+export function buildFacilities(plan, seed = plan.seed || 1, ghosts) {
   const out = [];
   const { blocks, lots } = plan;
   const H = (a, b, s = 0) => hash2(a, b, seed + 900 + s);
@@ -186,7 +186,11 @@ export function buildFacilities(plan, seed = plan.seed || 1) {
   need('express_hub', 2, { x: 0, z: 0 }, () => around(0, 0, 8));
 
   // express points (快递驿站): in shop / mixed lots (frontage) and beside residential blocks
-  const shopLots = lots.filter(l => (l.use === 'commercial' || l.use === 'mixed') && l.landmarkId == null && !blocks[l.blockId].stationDir);
+  // ghosts (relocate.js): overwritten lots still take part in the spread, then hand their point to the shop building that was moved
+  // (ghosts.heir), or else to the nearest free shop lot,
+  // so the other points of the city and all facility ids stay as they are
+  const isShop = (l) => (l.use === 'commercial' || l.use === 'mixed') && l.landmarkId == null && !blocks[l.blockId].stationDir;
+  const shopLots = lots.map(l => ghosts?.get(l.id) || l).filter(isShop);
   const picked = shopLots.map(l => [l, H(l.id, 50)]).sort((a, b) => a[1] - b[1]);
   const spread = [];
   for (const [l] of picked) {
@@ -194,6 +198,11 @@ export function buildFacilities(plan, seed = plan.seed || 1) {
     if (spread.some(r => Math.hypot(r.x - l.x, r.z - l.z) < 150)) continue;
     spread.push(l);
   }
+  spread.forEach((g, i) => {
+    if (g === lots[g.id]) return;
+    const d = (l) => (ghosts.heir === l.id ? -1 : Math.hypot(l.x - g.x, l.z - g.z));
+    spread[i] = lots.filter(l => isShop(l) && !spread.includes(l)).sort((a, b) => d(a) - d(b) || a.id - b.id)[0];
+  });
   for (const l of spread) {
     const e = { north: [l.x, l.minZ], south: [l.x, l.maxZ], west: [l.minX, l.z], east: [l.maxX, l.z] }[l.frontage || 'south'];
     add('express_point', e[0], e[1], { lotId: l.id, capacity: 150 + Math.round(H(l.id, 51) * 250), facing: l.frontage || 'south', blockId: l.blockId });

@@ -28,6 +28,7 @@ export function createContactAO(composer, camera) {
         return exp2(texture2D(depthMap, p).r * logFar) - 1.;
       }
       float pairAO(vec2 stepUV, float z, float range) {
+        range = max(range, 1e-3);      // a surface right at the camera gives range 0, and 0 * inversesqrt(0) is NaN: bloom then spreads it over the whole screen
         vec2 delta = z - vec2(depthAt(vUv + stepUV), depthAt(vUv - stepUV));
         vec2 slope = delta * inversesqrt(delta * delta + range * range);
         float cutoff = max(abs(delta.x), abs(delta.y));

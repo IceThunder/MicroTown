@@ -13,6 +13,7 @@ import { ZONE_COLORS } from './minimap.js';
 import { roadLayers, isOblique, styleKey } from './roadLayers.js';
 import { getPlaces, goToPlace, placeName, teleportToSpot, pushRecent } from './places.js';
 import { ICON_KEYS, ICONS, drawIcon, iconURL } from './uiIcons.js';
+import { sanlitunOn, inSanlitunBlock, drawSanlitunPlan, sanlitunLabels, ZONE_LABEL_S, PIN_S, SANLITUN_CENTER } from './sanlitunPlan.js';
 import { openModal, closeModal, registerHotkey, addQuickButton } from './modal.js';
 
 const TXT = {
@@ -50,12 +51,13 @@ const ZONE_LABELS = {
 const GROUND = '#dcd6c4', BG = '#2a3140';
 const ROAD = { arterial: '#f7f4ea', avenue: '#fbf9f2', street: '#fffdf8', boulevard: '#f4f1e4', ramp: '#f1ecdc' };      // boulevard / ramp: roadsV2 kinds
 const ROAD_EDGE = { arterial: '#b9b3a0', avenue: '#c7c1ae', street: '#d4cebb', boulevard: '#b3ad98', ramp: '#a39d88' };
-const MAJOR_LM = new Set(['cityHall', 'government', 'policeHQ', 'hospital', 'shoppingMall', 'departmentStore', 'stadium', 'university', 'museum', 'library', 'trainStation', 'shrine', 'temple', 'fireStation']);
+const MAJOR_LM = new Set(['cityHall', 'government', 'policeHQ', 'hospital', 'shoppingMall', 'departmentStore', 'stadium', 'university', 'museum', 'library', 'trainStation', 'shrine', 'temple', 'fireStation', 'lifestyleCenter']);
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 export function buildCityMap(ctx) {
   const { plan } = ctx;
+  const sanlitun = sanlitunOn(plan);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const layers = { transit: true, places: true, doors: false, labels: true, districts: true, tint: true };
   buildDistrictHud(ctx);
@@ -147,7 +149,7 @@ export function buildCityMap(ctx) {
     if (s >= 0.45) { // building footprints
       bg.fillStyle = 'rgba(70,60,50,.16)';
       for (const l of plan.lots) {
-        if (l.maxX < x0 || l.minX > x1 || l.maxZ < z0 || l.minZ > z1) continue;
+        if (l.maxX < x0 || l.minX > x1 || l.maxZ < z0 || l.minZ > z1 || (sanlitun && inSanlitunBlock(l))) continue;
         bg.fillRect(X(l.minX) + 0.5, Y(l.minZ) + 0.5, Math.max(1, l.w * s - 1), Math.max(1, l.d * s - 1));
       }
     }
@@ -173,10 +175,15 @@ export function buildCityMap(ctx) {
     };
     seg(layers.grade, 0); seg(layers.grade, 1);
     seg(layers.raised, 0); seg(layers.raised, 1);
+    if (sanlitun) drawSanlitunPlan(bg, X, Y, s);   // over the roads: its skybridge crosses one
     baseView = { cx: view.cx, cz: view.cz, s: view.s, W, H };
   }
 
   // ---- overlays ----
+  function drawLabel(lb) {
+    g.lineWidth = 3.5; g.strokeStyle = 'rgba(255,255,255,.92)'; g.strokeText(lb.text, lb.sx, lb.sy);
+    g.fillStyle = '#1d2330'; g.fillText(lb.text, lb.sx, lb.sy);
+  }
   let hoverDist = -1, cardDist = -1;
   let hits = [];            // [{sx, sy, r, place|null, label, sub}] of the last paint
   const font = (px, w = 600) => `${w} ${px}px ${cjkFont()}`;
@@ -226,13 +233,14 @@ export function buildCityMap(ctx) {
       }
     }
     // places & stations
-    const labels = [];
+    const labels = [], onTop = [];   // onTop: drawn over the big district names
     const pinS = s < 0.1 ? 0 : s < 0.25 ? 16 : 24;
     for (const p of all) {
       const isT = p.cat === 'transit';
       if (isT ? !layers.transit : !layers.places) continue;
       if (p.cat === 'landmark' && s < 0.12 && !MAJOR_LM.has(p.type)) continue;
       if (p.cat === 'landmark' && s < 0.25 && (p.type === 'schoolElementary' || p.type === 'communityHall' || p.type === 'bank' || p.type === 'postOffice')) continue;
+      if (p.sanlitunSpot && s < PIN_S) continue;
       const sx = X(p.x), sy = Y(p.z); if (!inView(sx, sy)) continue;
       let rad;
       if (isT && p.icon === 'station') {
@@ -249,8 +257,10 @@ export function buildCityMap(ctx) {
       }
       hits.push({ sx, sy: pinS && p.icon && !p.noIcon && !(isT && p.icon === 'station') ? sy - pinS * 0.35 : sy, r: Math.max(9, rad + 4), place: p });
       const lim = isT ? (p.mode === 'lrt' ? 0.14 : 0.1) : p.cat === 'landmark' ? (MAJOR_LM.has(p.type) ? 0.14 : 0.4) : 0.2;
-      if (layers.labels && s >= lim) labels.push({ sx, sy: sy + (pinS && p.icon && !p.noIcon && !isT ? 6 : rad + 3), text: placeName(p), pri: isT ? 1 : 0 });
+      if (layers.labels && s >= lim && !p.sanlitunSpot && !(p.sanlitunGate && s >= ZONE_LABEL_S)) labels.push(p.sanlitunGate ? { sx: X(SANLITUN_CENTER.x), sy: Y(SANLITUN_CENTER.z) - 7, text: placeName(p), pri: 3, onTop: true }
+        : { sx, sy: sy + (pinS && p.icon && !p.noIcon && !isT ? 6 : rad + 3), text: placeName(p), pri: isT ? 1 : 0 });
     }
+    if (sanlitun && layers.places && layers.labels) labels.push(...sanlitunLabels(s, X, Y));
     // labels with simple overlap rejection
     if (labels.length) {
       g.font = font(s > 0.5 ? 13 : 11); g.textAlign = 'center'; g.textBaseline = 'top'; g.lineJoin = 'round';
@@ -259,10 +269,9 @@ export function buildCityMap(ctx) {
       for (const lb of labels) {
         const w = g.measureText(lb.text).width, h = 14;
         const bx = lb.sx - w / 2 - 2, by = lb.sy;
-        if (boxes.some((q) => bx < q[0] + q[2] && bx + w + 4 > q[0] && by < q[1] + q[3] && by + h > q[1])) continue;
+        if (!lb.keep && boxes.some((q) => bx < q[0] + q[2] && bx + w + 4 > q[0] && by < q[1] + q[3] && by + h > q[1])) continue;
         boxes.push([bx, by, w + 4, h]);
-        g.lineWidth = 3.5; g.strokeStyle = 'rgba(255,255,255,.92)'; g.strokeText(lb.text, lb.sx, lb.sy);
-        g.fillStyle = '#1d2330'; g.fillText(lb.text, lb.sx, lb.sy);
+        if (lb.onTop) onTop.push(lb); else drawLabel(lb);
       }
     }
     // large district names, fading out as you zoom in
@@ -280,6 +289,10 @@ export function buildCityMap(ctx) {
         }
         g.globalAlpha = 1;
       }
+    }
+    if (onTop.length) {
+      g.font = font(s > 0.5 ? 13 : 11); g.textAlign = 'center'; g.textBaseline = 'top'; g.lineJoin = 'round';
+      onTop.forEach(drawLabel);
     }
     // player (arrow) or camera target
     const P = ctx.player;

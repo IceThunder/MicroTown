@@ -1,6 +1,9 @@
 // =====================================================================
 //  Door / entrance data (INTERIORS.md section 2). Pure data, Node-safe.
-//  generateDoors(plan) -> doors[]
+//  generateDoors(plan, ghosts?) -> doors[]
+//  ghosts: Map lotId -> the lot that stood there before relocate.js overwrote it. Its doors are generated (flagged .ghost)
+//  and take part in the biz / tier sequences, so the shops of the rest of the city do not reshuffle. dropGhostDoors(plan)
+//  must run after buildTransit to remove them.
 //   { id, lotId, buildingId, kind:'open'|'room', floor, y, x, z, facing, roomId,
 //     tier, type, layoutId, unitIndex, duplex, biz? }
 //  biz (shop / mall doors only) = retail|food|service|entertainment: one shop door = one store unit of the
@@ -42,11 +45,14 @@ function buildingTier(lot) {
   return r < hi ? 'high' : r < hi + (1 - hi - lo) ? 'mid' : 'low';
 }
 
-export function generateDoors(plan) {
+export function generateDoors(plan, ghosts) {
   const doors = [];
-  const push = (d) => { d.id = doors.length; doors.push(d); };
+  let ghost = false;
+  const push = (d) => { d.id = doors.length; if (ghost) d.ghost = true; doors.push(d); };
 
-  for (const lot of plan.lots) {
+  for (const real of plan.lots) {
+    const lot = ghosts?.get(real.id) || real;
+    ghost = lot !== real;
     const use = lot.use;
     const facing = lot.frontage || (lot.landmarkId != null ? (plan.landmarks[lot.landmarkId].faces || 'south') : 'south');
     const floors = Math.max(1, lot.floors || 1);
@@ -158,6 +164,27 @@ export function generateDoors(plan) {
   }
   assignShops(doors);
   return doors;
+}
+
+/**
+ * Remove the ghost doors, keeping id === index. Door ids seed shop facades and room variations, so instead of renumbering
+ * everything after a hole, only the last doors of the list move into the holes; plan.transit references follow.
+ */
+export function dropGhostDoors(plan) {
+  const doors = plan.doors, n = doors.length - doors.filter(d => d.ghost).length;
+  const tail = doors.slice(n).filter(d => !d.ghost), moved = new Map();
+  for (let i = 0; i < n; i++) {
+    if (!doors[i].ghost) continue;
+    const d = tail.shift();
+    moved.set(d.id, i); d.id = i; doors[i] = d;
+  }
+  doors.length = n;
+  const follow = (o) => {
+    if (!o || typeof o !== 'object') return;
+    if (moved.has(o.doorId)) o.doorId = moved.get(o.doorId);   // new ids are < n, moved keys >= n: visiting twice is safe
+    for (const v of Object.values(o)) follow(v);
+  };
+  follow(plan.transit);
 }
 
 // biz + tier of every shop / mall door: golden-ratio sequences give exact profile shares, spatially mixed
